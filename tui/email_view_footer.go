@@ -21,6 +21,7 @@ const (
 	emailSendPatchIcon   = ""
 	emailLinkIcon        = ""
 	emailImagesIcon      = ""
+	emailCopyIcon        = ""
 )
 
 // emailRemoteLoadingNote stands in the footer while remote images load.
@@ -139,7 +140,11 @@ func (m *EmailView) actionEntries() []helpEntry {
 	if m.isPatch && m.patchInfo != nil && m.patchInfo.HasDiff {
 		entries = append(entries, helpItem(emailApplyPatchIcon, kbKey(kb.Email.ApplyPatch, "p"), "apply patch"))
 	}
-	return append(entries, helpItem(emailSendPatchIcon, kbKey(kb.Email.SendPatch, "P"), "send patch"))
+	return append(entries,
+		helpItem(emailSendPatchIcon, kbKey(kb.Email.SendPatch, "P"), "send patch"),
+		helpItem(emailCopyIcon, kbKey(kb.Email.YankBody, "y"), "yank body"),
+		helpItem(emailCopyIcon, kbKey(kb.Email.YankHeaders, "Y"), "yank headers"),
+	)
 }
 
 // remoteImageHints is the hint for the email's remote images, when the
