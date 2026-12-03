@@ -386,24 +386,43 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 		}
 	}
 
-	for _, c := range cache.Contacts {
-		if strings.Contains(strings.ToLower(c.Email), query) ||
-			strings.Contains(strings.ToLower(c.Name), query) {
-			if _, ok := contactUsageForAccount(c, accountID); ok {
-				matches = append(matches, c)
-			}
-		}
+	// Contacts from every account are offered. Contacts used with the
+	// sending account come first, then the rest by overall use.
+	type ranked struct {
+		contact  Contact
+		own      bool
+		useCount int
+		lastUsed time.Time
 	}
-
-	// Sort by use count (most used first), then by last used
-	sort.Slice(matches, func(i, j int) bool {
-		left, _ := contactUsageForAccount(matches[i], accountID)
-		right, _ := contactUsageForAccount(matches[j], accountID)
-		if left.UseCount != right.UseCount {
-			return left.UseCount > right.UseCount
+	rankedMatches := make([]ranked, 0, len(matches))
+	for _, m := range matches {
+		own, _ := contactUsageForAccount(m, accountID)
+		rankedMatches = append(rankedMatches, ranked{contact: m, own: true, useCount: own.UseCount, lastUsed: own.LastUsed})
+	}
+	for _, c := range cache.Contacts {
+		if !strings.Contains(strings.ToLower(c.Email), query) &&
+			!strings.Contains(strings.ToLower(c.Name), query) {
+			continue
 		}
-		return left.LastUsed.After(right.LastUsed)
+		usage, own := contactUsageForAccount(c, accountID)
+		if !own {
+			usage, _ = contactUsageForAccount(c, "")
+		}
+		rankedMatches = append(rankedMatches, ranked{contact: c, own: own, useCount: usage.UseCount, lastUsed: usage.LastUsed})
+	}
+	sort.SliceStable(rankedMatches, func(i, j int) bool {
+		if rankedMatches[i].own != rankedMatches[j].own {
+			return rankedMatches[i].own
+		}
+		if rankedMatches[i].useCount != rankedMatches[j].useCount {
+			return rankedMatches[i].useCount > rankedMatches[j].useCount
+		}
+		return rankedMatches[i].lastUsed.After(rankedMatches[j].lastUsed)
 	})
+	matches = make([]Contact, 0, len(rankedMatches))
+	for _, r := range rankedMatches {
+		matches = append(matches, r.contact)
+	}
 
 	// Limit to 5 suggestions
 	if len(matches) > 5 {
