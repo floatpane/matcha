@@ -386,12 +386,17 @@ func TestSearchContactsForAccountFiltersAndSortsByUsage(t *testing.T) {
 		t.Fatalf("SaveContactsCache() failed: %v", err)
 	}
 
+	// Contacts of the sending account come first, ordered by their use there.
+	// Contacts from other accounts follow even when used far more often.
 	matches := SearchContactsForAccount("ali", "account-1")
-	if len(matches) != 2 {
-		t.Fatalf("Expected 2 account-1 matches, got %d", len(matches))
+	if len(matches) != 3 {
+		t.Fatalf("Expected 3 matches, got %d", len(matches))
 	}
-	if matches[0].Email != "alina@example.com" {
-		t.Fatalf("Expected highest account-1 usage first, got %s", matches[0].Email)
+	want := []string{"alina@example.com", "alice@example.com", "alicia@example.com"}
+	for i, email := range want {
+		if matches[i].Email != email {
+			t.Fatalf("matches[%d] = %s, want %s", i, matches[i].Email, email)
+		}
 	}
 }
 
