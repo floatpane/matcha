@@ -2,7 +2,6 @@ package send
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -105,7 +104,8 @@ func BuildSendBody(body, signature, quotedText string) string {
 	return body
 }
 
-// InlineImages is a base64-encoded inline image keyed by its Content-ID.
+// InlineImages holds raw image bytes keyed by Content-ID. The sender
+// base64-encodes them once when it builds the MIME message.
 type InlineImages map[string][]byte
 
 // ExtractInlineImages finds markdown image references in body, reads the files,
@@ -124,7 +124,7 @@ func ExtractInlineImages(body string) (string, InlineImages) {
 			continue
 		}
 		cid := fmt.Sprintf("%s%s@%s", uuid.NewString(), filepath.Ext(imgPath), "matcha")
-		images[cid] = []byte(base64.StdEncoding.EncodeToString(imgData))
+		images[cid] = imgData
 		body = strings.Replace(body, imgPath, "cid:"+cid, 1)
 	}
 
