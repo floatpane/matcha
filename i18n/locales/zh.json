@@ -29,6 +29,8 @@
       "attachments": "附件",
       "attachments_none": "无",
       "enter_to_add": "按Enter添加",
+      "attachment_failed": "加载失败",
+      "attachment_failed_remove": "转发的附件无法加载。请在发送前移除。",
       "encrypt_smime": "加密邮件 (S/MIME)",
       "send": "发送",
       "switchable": "可切换",

@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -461,7 +462,9 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 			ext := filepath.Ext(strings.Split(cid, "@")[0])
 			mimeType := mime.TypeByExtension(ext)
 			if mimeType == "" {
-				mimeType = "application/octet-stream"
+				// Forwarded images keep their original Content-ID, which may
+				// carry no extension; detect the type from the bytes instead.
+				mimeType = http.DetectContentType(data)
 			}
 
 			imgHeader := textproto.MIMEHeader{}

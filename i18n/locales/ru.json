@@ -29,6 +29,8 @@
       "attachments": "Вложения",
       "attachments_none": "Нет",
       "enter_to_add": "Enter для добавления",
+      "attachment_failed": "не удалось загрузить",
+      "attachment_failed_remove": "Не удалось загрузить вложение из пересланного письма. Удалите его перед отправкой.",
       "encrypt_smime": "Зашифровать Письмо (S/MIME)",
       "send": "Отправить",
       "switchable": "переключаемый",

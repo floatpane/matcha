@@ -29,6 +29,8 @@
       "attachments": "Załączniki",
       "attachments_none": "Brak",
       "enter_to_add": "Enter aby dodać",
+      "attachment_failed": "nie udało się wczytać",
+      "attachment_failed_remove": "Załącznik z przekazanej wiadomości nie wczytał się. Usuń go przed wysłaniem.",
       "encrypt_smime": "Zaszyfruj Wiadomość (S/MIME)",
       "send": "Wyślij",
       "switchable": "przełączalny",

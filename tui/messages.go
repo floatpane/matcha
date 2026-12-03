@@ -45,14 +45,15 @@ type SendEmailMsg struct {
 	AttachmentPaths []string
 	InReplyTo       string
 	References      []string
-	AccountID       string // ID of the account to send from
-	FromOverride    string // Custom From address (used when account is catch-all)
-	QuotedText      string // Hidden quoted text appended when sending
-	Signature       string // Signature to append to email body
-	SignSMIME       bool   // Whether to sign the email using S/MIME
-	EncryptSMIME    bool   // Whether to encrypt the email using S/MIME
-	SignPGP         bool   // Whether to sign the email using PGP
-	EncryptPGP      bool   // Whether to encrypt the email using PGP
+	AccountID       string                   // ID of the account to send from
+	FromOverride    string                   // Custom From address (used when account is catch-all)
+	QuotedText      string                   // Hidden quoted text appended when sending
+	Forwarded       *config.ForwardedMessage // Original message appended to a forward
+	Signature       string                   // Signature to append to email body
+	SignSMIME       bool                     // Whether to sign the email using S/MIME
+	EncryptSMIME    bool                     // Whether to encrypt the email using S/MIME
+	SignPGP         bool                     // Whether to sign the email using PGP
+	EncryptPGP      bool                     // Whether to encrypt the email using PGP
 }
 
 type EmailQueuedMsg struct {
@@ -275,7 +276,19 @@ type ReplyAllEmailMsg struct {
 }
 
 type ForwardEmailMsg struct {
-	Email fetcher.Email
+	Email     fetcher.Email
+	AccountID string
+	Mailbox   MailboxKind
+}
+
+// ForwardReadyMsg opens a composer with the original message attached.
+type ForwardReadyMsg struct {
+	Subject   string
+	AccountID string
+	Forwarded config.ForwardedMessage
+	// Failed lists attachments that could not be loaded; they stay in
+	// Forwarded.Attachments with Err set so the user can remove them.
+	Failed []string
 }
 
 type SetComposerCursorToStartMsg struct{}

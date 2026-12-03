@@ -31,6 +31,8 @@
       "attachments": "Archivos adjuntos",
       "attachments_none": "Ninguno",
       "enter_to_add": "Enter para agregar",
+      "attachment_failed": "error al cargar",
+      "attachment_failed_remove": "No se pudo cargar un archivo adjunto reenviado. Elimínalo antes de enviar.",
       "encrypt_smime": "Cifrar Correo (S/MIME)",
       "send": "Enviar",
       "switchable": "intercambiable",

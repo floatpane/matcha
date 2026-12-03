@@ -29,6 +29,8 @@
       "attachments": "Anhänge",
       "attachments_none": "Keine",
       "enter_to_add": "Enter zum Hinzufügen",
+      "attachment_failed": "Fehler beim Laden",
+      "attachment_failed_remove": "Ein weitergeleiteter Anhang konnte nicht geladen werden. Entferne ihn vor dem Senden.",
       "encrypt_smime": "E-Mail Verschlüsseln (S/MIME)",
       "send": "Senden",
       "switchable": "wechselbar",

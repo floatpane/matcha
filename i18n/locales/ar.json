@@ -29,6 +29,8 @@
       "attachments": "المرفقات",
       "attachments_none": "لا يوجد",
       "enter_to_add": "اضغط Enter للإضافة",
+      "attachment_failed": "فشل التحميل",
+      "attachment_failed_remove": "تعذر تحميل مرفق من الرسالة المحالة. أزله قبل الإرسال.",
       "encrypt_smime": "تشفير البريد الإلكتروني (S/MIME)",
       "send": "إرسال",
       "switchable": "قابل للتبديل",

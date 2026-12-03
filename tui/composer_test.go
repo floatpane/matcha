@@ -906,3 +906,47 @@ func TestComposerMouseWheelScrollsBody(t *testing.T) {
 		t.Fatalf("wheel moved the caret from %d:%d to %d:%d", line, col, c.bodyInput.Line(), c.bodyInput.Column())
 	}
 }
+
+// Reopened drafts keep the forwarded message, and its files show up in the
+// attachment list where the delete key removes only the selected one.
+func TestComposerForwardSurvivesDraftAndDelete(t *testing.T) {
+	accounts := []config.Account{{ID: "account-1", Email: "me@example.com"}}
+	f := &config.ForwardedMessage{HeaderHTML: "<div>h</div>", HeaderText: "\n\nh\n", HTML: "<p>o</p>", Text: "o",
+		Attachments: []config.ForwardedAttachment{
+			{Filename: "r.pdf", Data: []byte("d")},
+			{Filename: "r.pdf", Data: []byte("d2")},
+		}}
+	composer := NewComposerWithAccounts(accounts, "account-1", "", "s", "", false)
+	composer.SetForwarded(f)
+	if !composer.HasContent() {
+		t.Fatal("a forward with attachments counts as content")
+	}
+	composer.addAttachments([]string{"/tmp/local.txt"})
+	composer.clampAttachmentCursor()
+	composer.attachmentCursor = 2 // second forwarded r.pdf
+	if got, _ := composer.attachmentLabelParts(2); got != "r.pdf" {
+		t.Fatalf("name(2) = %q", got)
+	}
+	composer.removeSelectedAttachment()
+	if composer.attachmentCount() != 2 || len(composer.GetForwarded().Attachments) != 1 {
+		t.Fatalf("count = %d, forwarded left = %d", composer.attachmentCount(), len(composer.GetForwarded().Attachments))
+	}
+
+	reopened := NewComposerFromDraft(composer.ToDraft(), accounts, false)
+	got := reopened.GetForwarded()
+	if got == nil || got.HTML != "<p>o</p>" || len(got.Attachments) != 1 || string(got.Attachments[0].Data) != "d" {
+		t.Fatalf("forward lost on draft round trip: %#v", got)
+	}
+	if reopened.attachmentCount() != 2 {
+		t.Fatalf("reopened count = %d", reopened.attachmentCount())
+	}
+
+	failed := NewComposerWithAccounts(accounts, "account-1", "you@example.com", "s", "", false)
+	failed.SetForwarded(&config.ForwardedMessage{HTML: "x", Attachments: []config.ForwardedAttachment{{Filename: "x.pdf", Err: "boom"}}})
+	if cmd := failed.sendCmd(); cmd == nil {
+		t.Fatal("send must be blocked while an attachment failed to load")
+	} else if msg, ok := cmd().(NotifyMsg); !ok || msg.Message == "" {
+		t.Fatalf("expected a notification, got %#v", cmd())
+	}
+}
+

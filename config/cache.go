@@ -597,26 +597,50 @@ func removeAccountFromContactsCache(accountID string) error {
 
 // --- Drafts Cache ---
 
+// ForwardedAttachment is an attachment carried over from a forwarded email.
+// Data is held in memory so the draft survives without the original file.
+type ForwardedAttachment struct {
+	Filename  string `json:"filename"`
+	MIMEType  string `json:"mime_type,omitempty"`
+	ContentID string `json:"content_id,omitempty"` // without angle brackets; set together with Inline
+	Inline    bool   `json:"inline,omitempty"`
+	Data      []byte `json:"data,omitempty"`
+	// Err is set when the attachment could not be loaded from the server.
+	// Sending is blocked until it is removed or the forward is retried.
+	Err string `json:"err,omitempty"`
+}
+
+// ForwardedMessage is the original message appended to a forward. It is kept
+// out of the editable body so its HTML is not run through Markdown.
+type ForwardedMessage struct {
+	HeaderHTML  string                `json:"header_html"`
+	HeaderText  string                `json:"header_text"`
+	HTML        string                `json:"html,omitempty"` // original HTML body, or the escaped plain-text body
+	Text        string                `json:"text,omitempty"` // plain-text version of the original
+	Attachments []ForwardedAttachment `json:"attachments,omitempty"`
+}
+
 // Draft stores a saved email draft.
 type Draft struct {
-	ID              string    `json:"id"`
-	To              string    `json:"to"`
-	Cc              string    `json:"cc,omitempty"`
-	Bcc             string    `json:"bcc,omitempty"`
-	Subject         string    `json:"subject"`
-	Body            string    `json:"body"`
-	AttachmentPaths []string  `json:"attachment_paths,omitempty"`
-	AccountID       string    `json:"account_id"`
-	FromOverride    string    `json:"from_override,omitempty"`
-	InReplyTo       string    `json:"in_reply_to,omitempty"`
-	References      []string  `json:"references,omitempty"`
-	QuotedText      string    `json:"quoted_text,omitempty"`
-	SignSMIME       bool      `json:"sign_smime,omitempty"`
-	EncryptSMIME    bool      `json:"encrypt_smime,omitempty"`
-	SignPGP         bool      `json:"sign_pgp,omitempty"`
-	EncryptPGP      bool      `json:"encrypt_pgp,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID              string            `json:"id"`
+	To              string            `json:"to"`
+	Cc              string            `json:"cc,omitempty"`
+	Bcc             string            `json:"bcc,omitempty"`
+	Subject         string            `json:"subject"`
+	Body            string            `json:"body"`
+	AttachmentPaths []string          `json:"attachment_paths,omitempty"`
+	AccountID       string            `json:"account_id"`
+	FromOverride    string            `json:"from_override,omitempty"`
+	InReplyTo       string            `json:"in_reply_to,omitempty"`
+	References      []string          `json:"references,omitempty"`
+	QuotedText      string            `json:"quoted_text,omitempty"`
+	SignSMIME       bool              `json:"sign_smime,omitempty"`
+	EncryptSMIME    bool              `json:"encrypt_smime,omitempty"`
+	SignPGP         bool              `json:"sign_pgp,omitempty"`
+	EncryptPGP      bool              `json:"encrypt_pgp,omitempty"`
+	Forwarded       *ForwardedMessage `json:"forwarded,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
 }
 
 // DraftsCache stores all saved drafts.

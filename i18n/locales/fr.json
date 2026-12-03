@@ -29,6 +29,8 @@
       "attachments": "Pièces jointes",
       "attachments_none": "Aucune",
       "enter_to_add": "Entrée pour ajouter",
+      "attachment_failed": "échec du chargement",
+      "attachment_failed_remove": "Une pièce jointe transférée n'a pas pu être chargée. Supprimez-la avant d'envoyer.",
       "encrypt_smime": "Chiffrer l'E-mail (S/MIME)",
       "send": "Envoyer",
       "switchable": "interchangeable",

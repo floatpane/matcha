@@ -294,7 +294,7 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	case kb.Email.ReplyAll:
 		return ReplyAllEmailMsg{Email: m.email}, true
 	case kb.Email.Forward:
-		return ForwardEmailMsg{Email: m.email}, true
+		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox}, true
 	}
 	return nil, false
 }

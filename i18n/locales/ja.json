@@ -29,6 +29,8 @@
       "attachments": "添付ファイル",
       "attachments_none": "なし",
       "enter_to_add": "Enterで追加",
+      "attachment_failed": "読み込み失敗",
+      "attachment_failed_remove": "転送メールの添付ファイルを読み込めませんでした。送信前に削除してください。",
       "encrypt_smime": "メールを暗号化 (S/MIME)",
       "send": "送信",
       "switchable": "切替可能",

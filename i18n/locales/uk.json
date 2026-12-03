@@ -29,6 +29,8 @@
       "attachments": "Вкладення",
       "attachments_none": "Немає",
       "enter_to_add": "Enter щоб додати",
+      "attachment_failed": "не вдалося завантажити",
+      "attachment_failed_remove": "Пересланий вкладення не вдалося завантажити. Вилучіть його перед надсиланням.",
       "encrypt_smime": "Зашифрувати лист (S/MIME)",
       "send": "Надіслати",
       "switchable": "можна змінити",

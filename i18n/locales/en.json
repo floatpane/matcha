@@ -31,6 +31,8 @@
       "attachments": "Attachments",
       "attachments_none": "None",
       "enter_to_add": "Enter to add",
+      "attachment_failed": "failed to load",
+      "attachment_failed_remove": "A forwarded attachment could not be loaded. Remove it before sending.",
       "encrypt_smime": "Encrypt Email (S/MIME)",
       "sign_smime": "Sign Email (S/MIME)",
       "sign_pgp": "Sign Email (PGP)",

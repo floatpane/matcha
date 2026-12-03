@@ -98,6 +98,7 @@ type Composer struct {
 	bodyInput        textarea.Model
 	signatureInput   textarea.Model
 	attachmentPaths  []string
+	forwarded        *config.ForwardedMessage // original message of a forward; its attachments follow attachmentPaths in the list
 	attachmentNames  map[string]string
 	attachmentCursor int
 	encryptSMIME     bool
@@ -1037,16 +1038,32 @@ func (m *Composer) attachmentDisplayName(path string) string {
 	return filepath.Base(path)
 }
 
+// attachmentCount is the number of picked files plus forwarded attachments.
+// Indexes below len(attachmentPaths) are files; the rest are forwarded parts.
+func (m *Composer) attachmentCount() int {
+	return len(m.attachmentPaths) + len(m.forwardedAttachments())
+}
+
+func (m *Composer) forwardedAttachments() []config.ForwardedAttachment {
+	if m.forwarded == nil {
+		return nil
+	}
+	return m.forwarded.Attachments
+}
+
+// forwardedAttachmentFailed reports whether a forwarded attachment cannot be
+// sent: it did not load, or it loaded empty.
+func forwardedAttachmentFailed(att config.ForwardedAttachment) bool {
+	return att.Err != "" || len(att.Data) == 0
+}
+
 func (m *Composer) clampAttachmentCursor() {
-	if len(m.attachmentPaths) == 0 {
-		m.attachmentCursor = 0
-		return
+	n := m.attachmentCount()
+	if m.attachmentCursor >= n {
+		m.attachmentCursor = n - 1
 	}
 	if m.attachmentCursor < 0 {
 		m.attachmentCursor = 0
-	}
-	if m.attachmentCursor >= len(m.attachmentPaths) {
-		m.attachmentCursor = len(m.attachmentPaths) - 1
 	}
 }
 
@@ -1435,7 +1452,7 @@ func (m *Composer) handlePopupKey(msg tea.KeyPressMsg) bool {
 // handleFormKey handles navigation and activation keys of the form itself.
 func (m *Composer) handleFormKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	kb := config.Keybinds
-	if n := len(m.attachmentPaths); m.focusIndex == focusAttachment && n > 0 {
+	if n := m.attachmentCount(); m.focusIndex == focusAttachment && n > 0 {
 		switch msg.String() {
 		case "up", kb.Global.NavUp:
 			m.attachmentCursor = (m.attachmentCursor - 1 + n) % n
@@ -1460,7 +1477,7 @@ func (m *Composer) handleFormKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	case kb.Composer.NextField, kb.Composer.PrevField:
 		return true, m.cycleFieldFocus(msg.String() == kb.Composer.PrevField)
 	case kb.Composer.Delete:
-		if m.focusIndex == focusAttachment && len(m.attachmentPaths) > 0 {
+		if m.focusIndex == focusAttachment && m.attachmentCount() > 0 {
 			m.removeSelectedAttachment()
 			return true, nil
 		}
@@ -1563,6 +1580,10 @@ func (m *Composer) sendCmd() tea.Cmd {
 		msg := t("composer.recipient_required")
 		return func() tea.Msg { return NotifyMsg{Message: msg} }
 	}
+	if m.hasFailedForwardedAttachment() {
+		msg := t("composer.attachment_failed_remove")
+		return func() tea.Msg { return NotifyMsg{Message: msg} }
+	}
 	acc := m.getSelectedAccount()
 	accountID := ""
 	if acc != nil {
@@ -1585,6 +1606,7 @@ func (m *Composer) sendCmd() tea.Cmd {
 			AccountID:       accountID,
 			FromOverride:    fromOverride,
 			QuotedText:      m.quotedText,
+			Forwarded:       m.forwarded,
 			InReplyTo:       m.inReplyTo,
 			References:      m.references,
 			Signature:       m.signatureInput.Value(),
@@ -1850,6 +1872,24 @@ func (m *Composer) SetQuotedText(text string) {
 	m.quotedText = text
 }
 
+// SetForwarded attaches the original message of a forward. Its body is sent
+// as-is below the user's text and its files join the attachment list.
+func (m *Composer) SetForwarded(f *config.ForwardedMessage) {
+	m.forwarded = f
+	m.clampAttachmentCursor()
+}
+
+// GetForwarded returns the forwarded original message, if any.
+func (m *Composer) GetForwarded() *config.ForwardedMessage {
+	return m.forwarded
+}
+
+// hasFailedForwardedAttachment reports whether a forwarded attachment did
+// not load or loaded empty, which blocks sending until it is removed.
+func (m *Composer) hasFailedForwardedAttachment() bool {
+	return slices.ContainsFunc(m.forwardedAttachments(), forwardedAttachmentFailed)
+}
+
 // GetQuotedText returns the hidden quoted text.
 func (m *Composer) GetQuotedText() string {
 	return m.quotedText
@@ -1899,7 +1939,7 @@ func (m *Composer) HasContent() bool {
 	return m.hasAnyRecipient() ||
 		strings.TrimSpace(m.subjectInput.Value()) != "" ||
 		strings.TrimSpace(m.bodyInput.Value()) != "" ||
-		len(m.attachmentPaths) > 0
+		m.attachmentCount() > 0
 }
 
 // ToDraft converts the composer state to a Draft for saving.
@@ -1917,6 +1957,7 @@ func (m *Composer) ToDraft() config.Draft {
 		InReplyTo:       m.inReplyTo,
 		References:      m.references,
 		QuotedText:      m.quotedText,
+		Forwarded:       m.forwarded,
 		SignSMIME:       m.signSMIME,
 		EncryptSMIME:    m.encryptSMIME,
 		SignPGP:         m.signPGP,
@@ -1942,6 +1983,7 @@ func NewComposerFromDraft(draft config.Draft, accounts []config.Account, hideTip
 	m.inReplyTo = draft.InReplyTo
 	m.references = draft.References
 	m.quotedText = draft.QuotedText
+	m.forwarded = draft.Forwarded
 	m.signSMIME = draft.SignSMIME
 	m.encryptSMIME = draft.EncryptSMIME
 	m.signPGP = draft.SignPGP
