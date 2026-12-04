@@ -15,6 +15,7 @@ Your selection is saved to `config.json` and persists across sessions.
 | Theme                | Description                                                             |
 | -------------------- | ----------------------------------------------------------------------- |
 | **Matcha**           | The default green theme                                                 |
+| **Native**           | Follows the system accent color on macOS                                |
 | **Rose**             | Soft pink and rose accents                                              |
 | **Lavender**         | Purple and violet tones                                                 |
 | **Ocean**            | Cool blue palette                                                       |
@@ -67,3 +68,23 @@ Create a file like `~/.config/matcha/themes/dracula.json`:
 | `contrast`    | Text on accent-colored backgrounds (e.g. active folder) |
 
 Colors can be specified as hex values (`#BD93F9`) or ANSI 256-color codes (`42`).
+
+### Optional Colors
+
+These keys can be left out. When they are missing, empty or not a valid color, Matcha derives them from your theme and the terminal's background color:
+
+| Property       | Used For                                   |
+| -------------- | ------------------------------------------ |
+| `border`       | Borders of panels that are not focused     |
+| `selection_bg` | Background of the selected row             |
+| `hover_bg`     | Background of the row under the mouse      |
+
+```json
+{
+  "name": "Dracula",
+  "accent": "#BD93F9",
+  "border": "#44475A",
+  "selection_bg": "#44475A",
+  "hover_bg": "#343746"
+}
+```

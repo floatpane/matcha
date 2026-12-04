@@ -71,10 +71,10 @@ func (p *Palette) HandleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 // HandleMouse routes a mouse event to the open palette. The wheel moves the
 // selection; a left click on a command row runs that command and closes the
-// palette (like enter); a left click outside the palette box closes it. The
-// palette is modal, so callers should not forward the event any further
-// while it is open. The geometry matches Render with the size last passed to
-// Open/UpdateSize.
+// palette (like enter); a left click outside the palette box closes it; the
+// scrollbar scrolls on click and drag. The palette is modal, so callers
+// should not forward the event any further while it is open. The geometry
+// matches Render with the size last passed to Open/UpdateSize.
 func (p *Palette) HandleMouse(msg tea.MouseMsg) tea.Cmd {
 	if p.CommandPalette == nil {
 		return nil
@@ -95,8 +95,33 @@ func (p *Palette) HandleMouse(msg tea.MouseMsg) tea.Cmd {
 		if !inside {
 			p.Close()
 		}
+	case tea.MouseMotionMsg:
+		if msg.Button == tea.MouseLeft {
+			p.DragTo(msg.Y)
+		}
+	case tea.MouseReleaseMsg:
+		p.EndDrag()
 	}
 	return nil
+}
+
+// Hover follows the pointer at screen cell (x, y) over the open palette:
+// the command under it becomes the selection. (-1, -1) means the pointer
+// left. It reports whether the palette needs redrawing.
+func (p *Palette) Hover(x, y int) bool {
+	if p.CommandPalette == nil {
+		return false
+	}
+	return p.HoverAt(x, y)
+}
+
+// PointerShape returns the mouse pointer shape for the cell under the
+// pointer: "pointer" over a command, "" otherwise.
+func (p *Palette) PointerShape() string {
+	if p.CommandPalette == nil {
+		return ""
+	}
+	return p.CommandPalette.PointerShape()
 }
 
 // Allowed reports whether the command palette may be opened for the active view.

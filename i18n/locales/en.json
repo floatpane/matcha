@@ -72,6 +72,13 @@
       "help_visual": "v: visual mode • d: delete • a: archive",
       "help_navigation": "j/k: navigate • enter: open • r: refresh"
     },
+    "key_hints": {
+      "navigate": "navigate",
+      "select": "select",
+      "jump": "jump",
+      "commands": "commands",
+      "quit": "quit"
+    },
     "choice": {
       "what_to_do": "What would you like to do?",
       "compose": "Compose Email",

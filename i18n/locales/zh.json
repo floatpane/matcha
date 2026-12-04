@@ -67,6 +67,13 @@
       "help_visual": "v: 视觉模式 • d: 删除 • a: 存档",
       "help_navigation": "j/k: 导航 • enter: 打开 • r: 刷新"
     },
+    "key_hints": {
+      "navigate": "导航",
+      "select": "选择",
+      "jump": "跳转",
+      "commands": "命令",
+      "quit": "退出"
+    },
     "choice": {
       "what_to_do": "您想做什么?",
       "compose": "撰写邮件",

@@ -73,8 +73,8 @@ func TestViewAppliesMouseModeToEveryScreen(t *testing.T) {
 
 	on := true
 	setMouse(t, &on)
-	if got := m.View().MouseMode; got != tea.MouseModeCellMotion {
-		t.Fatalf("mouse enabled: MouseMode = %v on the login screen, want cell motion", got)
+	if got := m.View().MouseMode; got != tea.MouseModeAllMotion {
+		t.Fatalf("mouse enabled: MouseMode = %v on the login screen, want all motion (hover needs it)", got)
 	}
 	off := false
 	setMouse(t, &off)

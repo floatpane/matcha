@@ -71,6 +71,13 @@
       "help_visual": "v: modo visual • d: eliminar • a: archivar",
       "help_navigation": "j/k: navegar • enter: abrir • r: actualizar"
     },
+    "key_hints": {
+      "navigate": "navegar",
+      "select": "seleccionar",
+      "jump": "saltar",
+      "commands": "comandos",
+      "quit": "salir"
+    },
     "choice": {
       "what_to_do": "¿Qué le gustaría hacer?",
       "compose": "Redactar Correo",

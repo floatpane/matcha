@@ -67,6 +67,13 @@
       "help_visual": "v: tryb wizualny • d: usuń • a: archiwizuj",
       "help_navigation": "j/k: nawigacja • enter: otwórz • r: odśwież"
     },
+    "key_hints": {
+      "navigate": "nawigacja",
+      "select": "wybierz",
+      "jump": "skocz",
+      "commands": "polecenia",
+      "quit": "wyjdź"
+    },
     "choice": {
       "what_to_do": "Co chciałbyś zrobić?",
       "compose": "Napisz Wiadomość",

@@ -13,6 +13,9 @@ import (
 func RebuildStyles() {
 	t := theme.ActiveTheme
 
+	// design.go: the tokens come first, styles below may be built from them.
+	ui = buildTokens(t)
+
 	// styles.go
 	DialogBoxStyle = lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

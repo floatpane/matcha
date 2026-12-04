@@ -1,6 +1,7 @@
 package palette
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -157,5 +158,84 @@ func TestRemoteImagesOfferedOnlyForEmailsThatHaveThem(t *testing.T) {
 func TestPaletteIsNotOfferedOnTheLoadingScreen(t *testing.T) {
 	if Allowed(tui.NewStatus("Fetching email content...")) {
 		t.Fatal("the command palette opens over the loading screen")
+	}
+}
+
+// TestHoverFollowsPointer hovers a command row of the rendered palette and
+// expects it to become the selection that enter runs.
+func TestHoverFollowsPointer(t *testing.T) {
+	const screenW, screenH = 100, 30
+	p := New()
+	if p.Hover(10, 10) || p.PointerShape() != "" {
+		t.Fatal("a closed palette has nothing to hover")
+	}
+	p.Open([]tui.PaletteCommand{
+		{Title: "First", Action: func() tea.Msg { return "first" }},
+		{Title: "Second", Action: func() tea.Msg { return "second" }},
+	}, screenW, screenH)
+
+	box := strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
+	x, y := -1, -1
+	for row, line := range box {
+		if i := strings.Index(line, "Second"); i >= 0 {
+			x, y = len([]rune(line[:i])), row
+		}
+	}
+	if y < 0 {
+		t.Fatal("rendered palette has no \"Second\" row")
+	}
+	if !p.Hover(x, y) {
+		t.Fatal("hovering another command should redraw the palette")
+	}
+	if p.PointerShape() != "pointer" {
+		t.Fatalf("pointer shape over a command = %q", p.PointerShape())
+	}
+	if got := p.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})(); got != "second" {
+		t.Fatalf("enter after hovering ran %v, want \"second\"", got)
+	}
+	if p.Hover(-1, -1) || p.PointerShape() != "" {
+		t.Fatal("a pointer that left changes nothing and has the default shape")
+	}
+}
+
+// TestHandleMouseDragsTheScrollbar drags the scrollbar of a long command
+// list from the bottom of its track back to the top.
+func TestHandleMouseDragsTheScrollbar(t *testing.T) {
+	const screenW, screenH = 100, 30
+	cmds := make([]tui.PaletteCommand, 0, 30)
+	for i := range 30 {
+		cmds = append(cmds, tui.PaletteCommand{Title: fmt.Sprintf("Command %02d", i)})
+	}
+	p := New()
+	p.Open(cmds, screenW, screenH)
+	lines := strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
+	var x, top, bottom int
+	top = -1
+	for y, line := range lines {
+		if r := []rune(line); strings.Contains(line, "Command") && len(r) > 0 {
+			x = len(r) - 1
+			if top < 0 {
+				top = y
+			}
+			bottom = y
+		}
+	}
+	if !strings.Contains(lines[top], "Command 00") {
+		t.Fatalf("expected the list to start at the first command: %q", lines[top])
+	}
+
+	p.HandleMouse(tea.MouseClickMsg{X: x, Y: bottom, Button: tea.MouseLeft})
+	if !p.IsOpen() {
+		t.Fatal("a click on the scrollbar closed the palette")
+	}
+	lines = strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
+	if !strings.Contains(lines[bottom], "Command 29") {
+		t.Fatalf("clicking the end of the track should show the last command, got %q", lines[bottom])
+	}
+	p.HandleMouse(tea.MouseMotionMsg{X: x, Y: top, Button: tea.MouseLeft})
+	p.HandleMouse(tea.MouseReleaseMsg{X: x, Y: top, Button: tea.MouseLeft})
+	lines = strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
+	if !strings.Contains(lines[top], "Command 00") {
+		t.Fatalf("dragging the thumb to the top should show the first command, got %q", lines[top])
 	}
 }

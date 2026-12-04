@@ -67,6 +67,13 @@
       "help_visual": "v: الوضع المرئي • d: حذف • a: أرشفة",
       "help_navigation": "j/k: التنقل • enter: فتح • r: تحديث"
     },
+    "key_hints": {
+      "navigate": "التنقل",
+      "select": "اختيار",
+      "jump": "القفز",
+      "commands": "الأوامر",
+      "quit": "خروج"
+    },
     "choice": {
       "what_to_do": "ماذا تريد أن تفعل؟",
       "compose": "إنشاء بريد إلكتروني",

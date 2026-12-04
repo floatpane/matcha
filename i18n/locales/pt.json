@@ -67,6 +67,13 @@
       "help_visual": "v: modo visual • d: excluir • a: arquivar",
       "help_navigation": "j/k: navegar • enter: abrir • r: atualizar"
     },
+    "key_hints": {
+      "navigate": "navegar",
+      "select": "selecionar",
+      "jump": "pular",
+      "commands": "comandos",
+      "quit": "sair"
+    },
     "choice": {
       "what_to_do": "O que você gostaria de fazer?",
       "compose": "Redigir E-mail",

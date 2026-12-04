@@ -146,6 +146,21 @@ type Model struct {
 	showPluginNotif    bool
 	pluginNotifGen     int
 
+	// Pointer hover (see pointer.go): the pointer's last cell, (-1, -1)
+	// when it is off the views' area. pointerKnown is false until the
+	// pointer moves and again after a key press.
+	pointerX, pointerY int
+	pointerKnown       bool
+	// pointerShapes is the pointer shape (OSC 22) last sent to the terminal.
+	pointerShapes tui.PointerShapes
+	// frame is the last rendered screen. reuseView tells View to return it
+	// as is, because the update since it was rendered changed nothing on
+	// screen: a pointer move over nothing new, or a pointer shape write
+	// handed back by Bubble Tea.
+	frame     tea.View
+	hasFrame  bool
+	reuseView bool
+
 	// graphics keeps out-of-band (Kitty/Sixel) images in sync with the view.
 	graphics *tui.GraphicsPainter
 	// quitting is set once quitCmd has removed the images for good;
@@ -408,7 +423,10 @@ func (m *Model) resolveProvider(acct *config.Account) backend.Provider {
 }
 
 func (m *Model) Init() tea.Cmd {
-	cmd := m.current.Init()
+	// Ask for the terminal's background color: the selection, hover and
+	// border colors are derived from it (see the tea.BackgroundColorMsg
+	// case in reconcile).
+	cmd := tea.Batch(m.current.Init(), tea.RequestBackgroundColor)
 	if m.showLogPanel && m.logCh != nil {
 		cmd = tea.Batch(cmd, waitForLogEntry(m.logCh))
 	}
@@ -1271,9 +1289,20 @@ func (m *Model) restoreView() {
 
 // Update handles all incoming Bubble Tea messages and orchestrates the TUI.
 // After every message it reconciles out-of-band images with the new screen
-// and schedules background chores that the handlers flagged.
+// and schedules background chores that the handlers flagged. Pointer moves
+// without a button take a fast path instead (see hover).
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer logPanic("update")
+	m.reuseView = false
+	if cmd, ok := m.pointerShapes.Written(msg); ok {
+		// The terminal received a pointer shape: nothing else changed.
+		m.reuseView = true
+		return m, guardCmd(cmd)
+	}
+	if motion, ok := msg.(tea.MouseMotionMsg); ok && motion.Button == tea.MouseNone {
+		return m, guardCmd(m.hover(motion.X, motion.Y))
+	}
+	m.notePointer(msg)
 	model, cmd := m.reconcile(msg)
 	return model, guardCmd(cmd)
 }
@@ -1306,6 +1335,18 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 	case tea.BlurMsg:
 		return m, nil // focus is only reported for the images
+	case tea.BackgroundColorMsg:
+		// The terminal answered Init's query: derive the selection, hover
+		// and border colors from its real background.
+		tui.SetTerminalBackground(msg.Color, msg.IsDark())
+		tui.RebuildStyles()
+		return m, nil
+	case tea.ColorProfileMsg:
+		// Sent at startup: on terminals with a limited palette the derived
+		// colors are picked from that palette.
+		tui.SetColorProfile(msg.Profile)
+		tui.RebuildStyles()
+		return m, nil
 	case badgeSyncMsg:
 		if msg.gen != m.badgeGen {
 			return m, nil
@@ -1319,17 +1360,24 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		pre = m.graphics.Reset(true)
 	}
 
-	previous := m.current
+	previous, paletteOpen := m.current, m.palette.IsOpen()
 	model, cmd := m.update(msg)
 
 	cmds := []tea.Cmd{pre, cmd}
-	if m.width > 0 && viewChanged(previous, m.current) {
-		// Views only receive resize events while they are active; one that
-		// comes back (e.g. the folder list after viewing an email) may
-		// still be laid out for an older terminal size.
-		var sizeCmd tea.Cmd
-		m.current, sizeCmd = m.current.Update(m.currentWindowSize())
-		cmds = append(cmds, sizeCmd)
+	switch {
+	case viewChanged(previous, m.current):
+		if m.width > 0 {
+			// Views only receive resize events while they are active; one
+			// that comes back (e.g. the folder list after viewing an email)
+			// may still be laid out for an older terminal size.
+			var sizeCmd tea.Cmd
+			m.current, sizeCmd = m.current.Update(m.currentWindowSize())
+			cmds = append(cmds, sizeCmd)
+		}
+		leave(previous)
+		m.rehover()
+	case m.palette.IsOpen() != paletteOpen:
+		m.rehover()
 	}
 	if m.badgeDirty {
 		m.badgeDirty = false
@@ -1338,24 +1386,33 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !m.quitting {
 		// After quitCmd removed the images, placing them again would leave
 		// them drawn on the user's shell.
-		cmds = append(cmds, m.graphics.Sync(m.visibleImages()))
+		cmds = append(cmds, m.graphics.Sync(m.visibleImages()), m.pointerShapeCmd())
 	}
 	return model, tea.Batch(cmds...)
 }
 
-// quitCmd quits the program. Kitty images on screen are removed first and
-// the quit waits one frame so the removal reaches the terminal (the program
-// does not flush pending output when it shuts down). Called again, it
-// returns the same command: the painter has forgotten the images by then,
-// and the first command may be queued behind a pending action.
+// quitCmd quits the program. Kitty images on screen are removed and a
+// changed mouse pointer is restored first, and the quit waits one frame so
+// that output reaches the terminal (the program does not flush pending
+// output when it shuts down). Called again, it returns the same command: the
+// painter has forgotten the images by then, and the first command may be
+// queued behind a pending action.
 func (m *Model) quitCmd() tea.Cmd {
 	if m.finalQuit != nil {
 		return m.finalQuit
 	}
 	m.quitting = true
 	m.finalQuit = tea.Quit
+	var cleanup []tea.Cmd
 	if clearImages := m.graphics.Shutdown(); clearImages != nil {
-		m.finalQuit = tea.Sequence(clearImages, tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return tea.QuitMsg{} }))
+		cleanup = append(cleanup, clearImages)
+	}
+	if resetPointer := m.pointerShapes.Reset(); resetPointer != nil {
+		cleanup = append(cleanup, resetPointer)
+	}
+	if len(cleanup) > 0 {
+		wait := tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return tea.QuitMsg{} })
+		m.finalQuit = tea.Sequence(append(cleanup, wait)...)
 	}
 	return m.finalQuit
 }
@@ -3287,9 +3344,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	return m, tea.Batch(cmds...)
 }
 
-// View renders the current TUI view with overlays.
+// View renders the current TUI view with overlays. Right after an update
+// that changed nothing on screen (a pointer move over nothing new, or a
+// pointer shape write handed back) it returns the previous frame instead.
 func (m *Model) View() tea.View {
 	defer logPanic("view")
+	if m.reuseView && m.hasFrame {
+		m.reuseView = false
+		return m.frame
+	}
+	m.reuseView = false
+	m.frame, m.hasFrame = m.render(), true
+	return m.frame
+}
+
+// render composes the current view with the log panel and overlays.
+func (m *Model) render() tea.View {
 	v := m.current.View()
 	if m.showLogPanel {
 		v.Content = m.renderWithLogPanel(v.Content)
@@ -3313,9 +3383,10 @@ func (m *Model) View() tea.View {
 	// Inside tmux, focus-in tells that a terminal attached (see reconcile).
 	v.ReportFocus = os.Getenv("TMUX") != ""
 	// Mouse reporting is a global setting; applying it here keeps every
-	// screen consistent (individual views used to forget it).
+	// screen consistent (individual views used to forget it). All motion
+	// reports pointer moves without a button too, which drive hover.
 	if config.MouseEnabled != nil && *config.MouseEnabled {
-		v.MouseMode = tea.MouseModeCellMotion
+		v.MouseMode = tea.MouseModeAllMotion
 	} else {
 		v.MouseMode = tea.MouseModeNone
 	}

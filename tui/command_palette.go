@@ -6,8 +6,8 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	overlay "github.com/floatpane/bubble-overlay"
-	"github.com/floatpane/matcha/theme"
 )
 
 // paletteMaxVisible caps how many command rows are drawn at once; the visible
@@ -37,6 +37,48 @@ type CommandPalette struct {
 	top      int   // first visible row (index into filtered)
 	width    int
 	height   int
+
+	// geom is where Render last drew the box; hover and pointer shapes
+	// hit-test it, so they always match what is on screen.
+	geom paletteGeometry
+	// pointer is the last hovered cell, for PointerShape.
+	pointer pointerPos
+	// scroll is the scrollbar drawn on the box's right border when more
+	// commands match than fit; it keeps the hover and drag state.
+	scroll Scrollbar
+}
+
+// paletteGeometry locates the drawn palette on the screen.
+type paletteGeometry struct {
+	valid bool
+	// left, top, width and height bound the box, border included.
+	left, top, width, height int
+	// rowX0 and rowX1 bound the command rows' columns (rowX1 exclusive);
+	// rowY0 is the screen row of the first visible command.
+	rowX0, rowX1, rowY0 int
+	// rows is the number of visible commands and first the index (into
+	// filtered) of the topmost one.
+	rows, first int
+	// scrollX is the column of the scrollbar, -1 when none is drawn.
+	scrollX int
+}
+
+// contains reports whether screen cell (x, y) lies on the box.
+func (g paletteGeometry) contains(x, y int) bool {
+	return g.valid && x >= g.left && x < g.left+g.width && y >= g.top && y < g.top+g.height
+}
+
+// rowAt returns the visible command row (0 = topmost) at screen cell (x, y).
+func (g paletteGeometry) rowAt(x, y int) (int, bool) {
+	if !g.valid || x < g.rowX0 || x >= g.rowX1 || y < g.rowY0 || y >= g.rowY0+g.rows {
+		return 0, false
+	}
+	return y - g.rowY0, true
+}
+
+// onScrollbar reports whether screen cell (x, y) lies on the drawn scrollbar.
+func (g paletteGeometry) onScrollbar(x, y int) bool {
+	return g.valid && g.scrollX >= 0 && x == g.scrollX && y >= g.rowY0 && y < g.rowY0+g.rows
 }
 
 // NewCommandPalette builds a palette over the given commands sized to the
@@ -177,25 +219,24 @@ func (p *CommandPalette) boxWidth() int {
 func (p *CommandPalette) frameStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(theme.ActiveTheme.Accent).
+		BorderForeground(ui.BorderFocus).
 		Padding(1, 2)
 }
 
 // content renders the palette body (without its frame) and returns the body
 // row of the first command row.
 func (p *CommandPalette) content() (string, int) {
-	t := theme.ActiveTheme
 	inner := p.boxWidth()
 	p.input.SetWidth(inner - lipgloss.Width(p.input.Prompt))
 
 	var b strings.Builder
 	header := p.input.View() + "\n" +
-		lipgloss.NewStyle().Foreground(t.DimText).Render(strings.Repeat("─", inner))
+		lipgloss.NewStyle().Foreground(ui.Border).Render(strings.Repeat("─", inner))
 	b.WriteString(header)
 	b.WriteString("\n")
 
 	if len(p.filtered) == 0 {
-		b.WriteString(lipgloss.NewStyle().Foreground(t.MutedText).Render("No matching commands"))
+		b.WriteString(lipgloss.NewStyle().Foreground(ui.FgMuted).Render("No matching commands"))
 	} else {
 		end := min(p.top+paletteMaxVisible, len(p.filtered))
 		for i := p.top; i < end; i++ {
@@ -207,69 +248,172 @@ func (p *CommandPalette) content() (string, int) {
 	}
 
 	b.WriteString("\n")
-	b.WriteString(lipgloss.NewStyle().Foreground(t.SubtleText).Render("↑/↓ navigate · enter run · esc close"))
+	b.WriteString(lipgloss.NewStyle().Foreground(ui.FgFaint).Render("↑/↓ navigate · enter run · esc close"))
 
 	return b.String(), lipgloss.Height(header)
 }
 
+// visibleRows returns how many command rows are drawn.
+func (p *CommandPalette) visibleRows() int {
+	return max(0, min(len(p.filtered), p.top+paletteMaxVisible)-p.top)
+}
+
+// box renders the framed palette and returns the box row of the first
+// command. When more commands match than fit, a scrollbar replaces the right
+// border next to the command rows.
+func (p *CommandPalette) box() (string, int) {
+	body, firstRow := p.content()
+	frame := p.frameStyle()
+	box := frame.Render(body)
+	firstRow += frame.GetBorderTopSize() + frame.GetPaddingTop()
+
+	p.scroll.Total, p.scroll.Visible = len(p.filtered), paletteMaxVisible
+	p.scroll.Offset, p.scroll.Height = p.top, p.visibleRows()
+	if !p.scroll.Needed() {
+		return box, firstRow
+	}
+	lines := strings.Split(box, "\n")
+	for i, cell := range p.scroll.Render() {
+		line := lines[firstRow+i]
+		lines[firstRow+i] = ansi.Truncate(line, ansi.StringWidth(line)-1, "") + cell
+	}
+	return strings.Join(lines, "\n"), firstRow
+}
+
 // View renders the palette box on its own (without the background).
 func (p *CommandPalette) View() string {
-	body, _ := p.content()
-	return p.frameStyle().Render(body)
+	box, _ := p.box()
+	return box
+}
+
+// layout renders the box and places it centered on a screenW × screenH
+// screen, exactly where Render's overlay.Center draws it.
+func (p *CommandPalette) layout(screenW, screenH int) (string, paletteGeometry) {
+	box, firstRow := p.box()
+	frame := p.frameStyle()
+	g := paletteGeometry{valid: true, width: lipgloss.Width(box), height: lipgloss.Height(box), scrollX: -1}
+	g.left = max(0, (screenW-g.width)/2)
+	g.top = max(0, (screenH-g.height)/2)
+	g.rowX0 = g.left + frame.GetBorderLeftSize() + frame.GetPaddingLeft()
+	g.rowX1 = g.left + g.width - frame.GetBorderRightSize() - frame.GetPaddingRight()
+	g.rowY0 = g.top + firstRow
+	g.rows, g.first = p.visibleRows(), p.top
+	if p.scroll.Needed() {
+		g.scrollX = g.left + g.width - 1
+	}
+	return box, g
 }
 
 // ClickAt handles a click at screen cell (x, y), using the same geometry as
 // Render: the box centered on the width × height screen the palette was
 // sized to (NewCommandPalette / SetSize). A click on a command row selects
-// that command and reports hit; inside reports whether the cell lies within
-// the palette box at all, so callers can dismiss the palette on a click
-// outside it.
+// that command and reports hit; a click on the scrollbar scrolls the list
+// (and starts dragging it); inside reports whether the cell lies within the
+// palette box at all, so callers can dismiss the palette on a click outside
+// it.
 func (p *CommandPalette) ClickAt(x, y int) (hit, inside bool) {
-	body, firstRow := p.content()
-	frame := p.frameStyle()
-	box := frame.Render(body)
-	boxW, boxH := lipgloss.Width(box), lipgloss.Height(box)
-	left := max(0, (p.width-boxW)/2)
-	top := max(0, (p.height-boxH)/2)
-	if x < left || x >= left+boxW || y < top || y >= top+boxH {
+	g := p.sizedGeometry()
+	if !g.contains(x, y) {
 		return false, false
 	}
-
-	row := y - top - frame.GetBorderTopSize() - frame.GetPaddingTop() - firstRow
-	col := x - left - frame.GetBorderLeftSize() - frame.GetPaddingLeft()
-	visible := min(len(p.filtered), p.top+paletteMaxVisible) - p.top
-	if row < 0 || row >= visible || col < 0 || col >= boxW-frame.GetHorizontalFrameSize() {
+	if g.onScrollbar(x, y) {
+		p.scrollTo(p.scroll.Press(y - g.rowY0))
 		return false, true
 	}
-	p.cursor = p.top + row
+	row, ok := g.rowAt(x, y)
+	if !ok {
+		return false, true
+	}
+	p.cursor = g.first + row
 	return true, true
 }
 
-func (p *CommandPalette) renderRow(cmd PaletteCommand, selected bool, inner int) string {
-	t := theme.ActiveTheme
-	title := cmd.Title
-	prefix := "  "
-	titleStyle := lipgloss.NewStyle().Foreground(t.DimText)
-	if selected {
-		prefix = "▌ "
-		titleStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	}
+// sizedGeometry is the palette's placement on the screen it was sized to,
+// which mouse clicks and drags hit-test.
+func (p *CommandPalette) sizedGeometry() paletteGeometry {
+	_, g := p.layout(p.width, p.height)
+	return g
+}
 
-	rendered := titleStyle.Render(prefix + title)
-	if cmd.Hint == "" {
-		return rendered
+// DragTo continues a scrollbar drag started by ClickAt with the pointer at
+// screen row y, and reports whether the list scrolled.
+func (p *CommandPalette) DragTo(y int) bool {
+	if !p.scroll.Dragging() {
+		return false
 	}
-	hint := lipgloss.NewStyle().Foreground(t.MutedText).Render(cmd.Hint)
-	gap := inner - lipgloss.Width(prefix+title) - lipgloss.Width(cmd.Hint)
-	if gap < 1 {
-		gap = 1
+	before := p.top
+	p.scrollTo(p.scroll.Drag(y - p.sizedGeometry().rowY0))
+	return p.top != before
+}
+
+// EndDrag ends a scrollbar drag and reports whether one was in progress.
+func (p *CommandPalette) EndDrag() bool {
+	return p.scroll.Release()
+}
+
+// scrollTo shows the commands from offset on, keeping the cursor on a
+// visible row so enter runs a command the user can see.
+func (p *CommandPalette) scrollTo(offset int) {
+	p.top = min(max(0, offset), max(0, len(p.filtered)-paletteMaxVisible))
+	p.cursor = min(max(p.cursor, p.top), p.top+paletteMaxVisible-1)
+}
+
+// HoverAt follows the pointer at screen cell (x, y), as last drawn by Render:
+// over a command it moves the cursor there, the way VS Code's palette
+// follows the mouse, and over the scrollbar it highlights the thumb.
+// (-1, -1) means the pointer left. It reports whether the palette needs
+// redrawing.
+func (p *CommandPalette) HoverAt(x, y int) bool {
+	p.pointer.set(x, y)
+	changed := p.scroll.SetHovered(p.geom.onScrollbar(x, y))
+	row, ok := p.geom.rowAt(x, y)
+	if !ok {
+		return changed
 	}
-	return rendered + strings.Repeat(" ", gap) + hint
+	idx := p.geom.first + row
+	if idx >= len(p.filtered) || idx == p.cursor {
+		return changed
+	}
+	p.cursor = idx
+	return true
+}
+
+// PointerShape returns "pointer" while the pointer is over a command or the
+// scrollbar, which are clickable.
+func (p *CommandPalette) PointerShape() string {
+	if !p.pointer.inside {
+		return ""
+	}
+	if _, ok := p.geom.rowAt(p.pointer.x, p.pointer.y); ok || p.geom.onScrollbar(p.pointer.x, p.pointer.y) {
+		return "pointer"
+	}
+	return ""
+}
+
+// renderRow draws one command row at exactly inner cells: the selection
+// marker, the title and the hint aligned right, on the selection background
+// when selected.
+func (p *CommandPalette) renderRow(cmd PaletteCommand, selected bool, inner int) string {
+	titleStyle := lipgloss.NewStyle().Foreground(ui.Fg).Bold(selected)
+	hintStyle := lipgloss.NewStyle().Foreground(ui.FgFaint)
+	if selected {
+		hintStyle = hintStyle.Foreground(ui.FgMuted)
+	}
+	const prefixWidth = 2 // marker and a space
+	row := selectionMarker(selected) + " " + titleStyle.Render(cmd.Title)
+	if cmd.Hint != "" {
+		gap := max(1, inner-prefixWidth-lipgloss.Width(cmd.Title)-lipgloss.Width(cmd.Hint))
+		row += strings.Repeat(" ", gap) + hintStyle.Render(cmd.Hint)
+	}
+	return paintRow(row, inner, selected, false)
 }
 
 // Render composites the palette box as a floating layer centered over the given
 // background using overlay.Center from github.com/floatpane/bubble-overlay.
 // The background is preserved on all sides; only the box's own cells are replaced.
+// It remembers where the box landed, for HoverAt and PointerShape.
 func (p *CommandPalette) Render(background string, screenW, screenH int) string {
-	return overlay.Center(background, p.View(), screenW, screenH)
+	box, g := p.layout(screenW, screenH)
+	p.geom = g
+	return overlay.Center(background, box, screenW, screenH)
 }
