@@ -54,6 +54,7 @@ Configuration is stored in `~/.config/matcha/config.json`.
   "disable_spell_suggestions": false,
   "show_cc_bcc_by_default": true,
   "mouse_enabled": true,
+  "suggest_contacts_from_all_accounts": false,
   "body_cache_threshold_mb": 100,
   "undo_delay_seconds": 5
 }
@@ -76,6 +77,8 @@ Configuration is stored in `~/.config/matcha/config.json`.
 `show_cc_bcc_by_default` (default `false`) controls whether CC and BCC fields are visible when composing new emails. When set to `false`, the fields are hidden by default but can be toggled on/off via the command palette (`ctrl+k` → "Toggle CC/BCC fields"; not offered while the original email is shown beside a reply) or, with mouse support on, shown by clicking the `Cc · Bcc` link at the end of the To row. Toggle via Settings → General → Show CC/BCC by Default.
 
 `mouse_enabled` (default `false`) turns on [mouse support](/Features/UI#mouse-support): clicks, hover highlights, wheel scrolling and draggable scrollbars. The first-run setup guide asks about it and saves your answer here. Toggle via Settings → General → Mouse Support. That change takes effect at once. A change in this file takes effect the next time you start Matcha. With [app encryption](/Features/Encryption) on, Matcha skips the setup guide, so turn it on in Settings.
+
+`suggest_contacts_from_all_accounts` (default `false`) controls which contacts the composer suggests. When `false`, only contacts used with the sending account are suggested, so work and personal accounts stay separate. When `true`, contacts from all accounts are suggested. Contacts used with the sending account still come first. Toggle via Settings → General → Suggest Contacts from All Accounts.
 
 `body_cache_threshold_mb` sets the maximum size (in megabytes) for the local email body cache. When this limit is reached, least recently accessed cached emails are evicted across all folders to make room for new ones. Defaults to `100` MB if not specified.
 
