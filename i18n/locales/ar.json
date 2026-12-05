@@ -171,7 +171,8 @@
       "title": "إعدادات الحسابات",
       "no_accounts": "لم يتم تكوين حسابات.",
       "add_account": "إضافة حساب جديد",
-      "help": "↑/↓: التنقل • enter: تعديل إعدادات التشفير • e: تعديل الخادم • s: تعديل التوقيع • d: حذف"
+      "help": "↑/↓: التنقل • enter: تعديل إعدادات التشفير • e: تعديل الخادم • s: تعديل التوقيع • d: حذف",
+      "delete_confirm": "حذف الحساب؟"
     },
     "settings_theme": {
       "title": "المظهر",
@@ -234,7 +235,8 @@
       "strength_strong": "قوي",
       "error_empty": "لا يمكن أن تكون كلمة المرور فارغة",
       "error_mismatch": "كلمات المرور غير متطابقة",
-      "help": "tab: التالي • enter: حفظ"
+      "help": "tab: التالي • enter: حفظ",
+      "help_enabled": "enter: تعطيل"
     },
     "password_prompt": {
       "title": "Matcha مقفل",
@@ -280,6 +282,41 @@
       "install_author": "بواسطة {author}",
       "unverified_warning": "مؤلف غير موثق. التثبيت على مسؤوليتك الخاصة.",
       "help": "{NavVim}: التنقل • enter: تثبيت • d: حذف • {Cancel}: رجوع"
+    },
+    "drafts": {
+      "title": "المسودات",
+      "no_subject": "(بدون موضوع)",
+      "no_recipient": "(بدون مستلم)",
+      "to": "إلى: {to}",
+      "empty": "لا توجد مسودات محفوظة.",
+      "empty_hint": "اضغط {Cancel} للرجوع.",
+      "no_matches": "لا توجد مسودات تطابق عامل التصفية.",
+      "filter_placeholder": "تصفية المسودات",
+      "delete_confirm": "حذف هذه المسودة؟",
+      "open": "فتح",
+      "delete": "حذف",
+      "apply_filter": "تطبيق التصفية",
+      "cancel_filter": "إلغاء",
+      "clear_filter": "مسح التصفية",
+      "back": "رجوع"
+    },
+    "filepicker": {
+      "title": "اختيار ملف",
+      "save_title": "تصدير البريد — اختيار مكان الحفظ",
+      "go_to": "انتقال إلى:",
+      "go_to_placeholder": "اكتب مسارًا واضغط Enter...",
+      "go_to_hint": "الانتقال إلى مسار",
+      "go_to_help": "enter: الانتقال إلى المسار • esc: إلغاء",
+      "export_as": "تصدير باسم:",
+      "filename_placeholder": "اسم الملف...",
+      "no_filename": "(فارغ)",
+      "empty_dir": "(مجلد فارغ)",
+      "no_subdirs": "(لا توجد مجلدات فرعية — اضغط 's' للحفظ هنا)",
+      "help": "↑/↓: التنقل • enter: اختيار • backspace: للأعلى • /: الانتقال إلى مسار • ~: المجلد الرئيسي • h: {hidden} • esc: إلغاء",
+      "save_help": "↑/↓: التنقل • enter: فتح المجلد • s: كتابة اسم الملف • backspace: للأعلى • ~: المجلد الرئيسي • h: {hidden} • esc: إلغاء",
+      "save_editing_help": "enter: حفظ • esc: إلغاء التحرير",
+      "show_hidden": "إظهار المخفية",
+      "hide_hidden": "عدم إظهار المخفية"
     },
     "time": {
       "just_now": "الآن",

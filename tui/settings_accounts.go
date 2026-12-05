@@ -101,7 +101,7 @@ func (m *Settings) enterCryptoConfig() {
 	m.pgpPublicKeyInput.SetValue(acc.PGPPublicKey)
 	m.pgpPrivateKeyInput.SetValue(acc.PGPPrivateKey)
 	if acc.PGPKeySource == "" {
-		m.pgpKeySource = "file"
+		m.pgpKeySource = pgpKeySourceFile
 	} else {
 		m.pgpKeySource = acc.PGPKeySource
 	}
@@ -116,58 +116,76 @@ func (m *Settings) enterCryptoConfig() {
 }
 
 // accountsPage lists the configured accounts followed by "Add New Account".
+// The rows are drawn when shown.
 func (m *Settings) accountsPage() settingsPage {
 	if m.isCryptoConfig {
 		return m.cryptoPage()
 	}
 
-	header := titleStyle.Render(t("settings_accounts.title")) + "\n"
-	if len(m.cfg.Accounts) == 0 {
-		header += "\n" + accountEmailStyle.Render("  "+t("settings_accounts.no_accounts")) + "\n"
+	accounts, signatures, selected := m.cfg.Accounts, m.accountSignatures, m.pageSelection(m.accountsCursor)
+	header := ""
+	if len(accounts) == 0 {
+		header = lsStyles.muted.Render(t("settings_accounts.no_accounts")) + "\n"
 	}
-
-	body := make([]string, 0, len(m.cfg.Accounts)+1)
-	for i, account := range m.cfg.Accounts {
-		displayName := account.Email
-		if account.Name != "" {
-			displayName = fmt.Sprintf("%s (%s)", account.Name, account.FetchEmail)
-		}
-
-		providerInfo := account.ServiceProvider
-		if account.ServiceProvider == "custom" {
-			providerInfo = fmt.Sprintf("custom: %s", account.IMAPServer)
-		}
-
-		if account.SMIMECert != "" && account.SMIMEKey != "" {
-			providerInfo += " [S/MIME Configured]"
-		}
-		if account.PGPPublicKey != "" && account.PGPPrivateKey != "" {
-			providerInfo += " [PGP Configured]"
-		}
-		if config.HasAccountSignature(&account) {
-			providerInfo += " [Signature]"
-		}
-		if account.CatchAll {
-			providerInfo += " [Catch-All]"
-		}
-
-		line := fmt.Sprintf("%s - %s", displayName, accountEmailStyle.Render(providerInfo))
-
-		selected := m.accountsCursor == i
-		body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+line))
+	var inert []string
+	if m.accountsCursor == len(accounts) {
+		// The add row has no account to edit or delete: enter adds one.
+		inert = []string{keyEnter, "e", "s", "d"}
 	}
-
-	// Add Account option
-	selected := m.accountsCursor == len(m.cfg.Accounts)
-	body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+t("settings_accounts.add_account")))
-
 	return settingsPage{
 		key:      "accounts",
 		header:   header,
-		body:     body,
+		bodyLen:  len(accounts) + 1,
 		focusTop: m.accountsCursor,
 		focusBot: m.accountsCursor,
-		footer:   "\n" + helpStyle.Render(t("settings_accounts.help")),
+		help:     t("settings_accounts.help"),
+		inert:    inert,
 		rows:     true,
+		selected: selected,
+		line: func(i int) string {
+			if i == len(accounts) {
+				return settingsAddRow(t("settings_accounts.add_account"), i == selected)
+			}
+			return accountRow(accounts[i], signatures[accounts[i].ID], i == selected)
+		},
 	}
+}
+
+// accountRow draws an account's row: its name and address, then its
+// provider and what is configured for it.
+func accountRow(account config.Account, hasSignature, selected bool) string {
+	displayName := account.Email
+	if account.Name != "" {
+		displayName = fmt.Sprintf("%s (%s)", account.Name, account.FetchEmail)
+	}
+
+	providerInfo := account.ServiceProvider
+	if account.ServiceProvider == "custom" {
+		providerInfo = fmt.Sprintf("custom: %s", account.IMAPServer)
+	}
+
+	if account.SMIMECert != "" && account.SMIMEKey != "" {
+		providerInfo += " [S/MIME Configured]"
+	}
+	if account.PGPPublicKey != "" && account.PGPPrivateKey != "" {
+		providerInfo += " [PGP Configured]"
+	}
+	if hasSignature {
+		providerInfo += " [Signature]"
+	}
+	if account.CatchAll {
+		providerInfo += " [Catch-All]"
+	}
+
+	rest := " " + lsStyles.muted.Render("- "+providerInfo)
+	return settingsRow(displayName, rest, selected)
+}
+
+// settingsAddRow builds the row that adds an entry to a list: a plus in the
+// accent before the label.
+func settingsAddRow(label string, selected bool) string {
+	if selected {
+		label = lsStyles.bold.Render(label)
+	}
+	return selectionMarker(selected) + " " + lsStyles.mark.Render("+") + " " + label
 }

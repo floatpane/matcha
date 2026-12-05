@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -66,34 +65,38 @@ func (m *Settings) editMailingListCmd() tea.Cmd {
 	}
 }
 
-// mailingListsPage lists the mailing lists followed by "Add New Mailing List".
+// mailingListsPage lists the mailing lists followed by "Add New Mailing
+// List". The rows are drawn when shown.
 func (m *Settings) mailingListsPage() settingsPage {
-	header := titleStyle.Render(t("settings_mailing_lists.title")) + "\n"
-	if len(m.cfg.MailingLists) == 0 {
-		header += "\n" + accountEmailStyle.Render("  "+t("settings_mailing_lists.no_lists")) + "\n"
+	lists, selected := m.cfg.MailingLists, m.pageSelection(m.listsCursor)
+	header := ""
+	if len(lists) == 0 {
+		header = lsStyles.muted.Render(t("settings_mailing_lists.no_lists")) + "\n"
 	}
-
-	body := make([]string, 0, len(m.cfg.MailingLists)+1)
-	for i, list := range m.cfg.MailingLists {
-		addrCount := tn("settings_mailing_lists.address_count", len(list.Addresses), map[string]interface{}{
-			keyCount: len(list.Addresses),
-		})
-		line := fmt.Sprintf("%s - %s", list.Name, accountEmailStyle.Render(addrCount))
-
-		selected := m.listsCursor == i
-		body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+line))
+	var inert []string
+	if m.listsCursor == len(lists) {
+		// The add row has no list to edit or delete.
+		inert = []string{"e", "d"}
 	}
-
-	selected := m.listsCursor == len(m.cfg.MailingLists)
-	body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+t("settings_mailing_lists.add_list")))
-
 	return settingsPage{
 		key:      "lists",
 		header:   header,
-		body:     body,
+		bodyLen:  len(lists) + 1,
 		focusTop: m.listsCursor,
 		focusBot: m.listsCursor,
-		footer:   "\n" + helpStyle.Render(t("settings_mailing_lists.help")),
+		help:     t("settings_mailing_lists.help"),
+		inert:    inert,
 		rows:     true,
+		selected: selected,
+		line: func(i int) string {
+			if i == len(lists) {
+				return settingsAddRow(t("settings_mailing_lists.add_list"), i == selected)
+			}
+			addrCount := tn("settings_mailing_lists.address_count", len(lists[i].Addresses), map[string]interface{}{
+				keyCount: len(lists[i].Addresses),
+			})
+			rest := " " + lsStyles.muted.Render("- "+addrCount)
+			return settingsRow(lists[i].Name, rest, i == selected)
+		},
 	}
 }

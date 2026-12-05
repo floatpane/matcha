@@ -162,7 +162,8 @@
       "title": "Paramètres des Comptes",
       "no_accounts": "Aucun compte configuré.",
       "add_account": "Ajouter un Nouveau Compte",
-      "help": "↑/↓: naviguer • entrée: modifier config. crypto • e: modifier serveur • s: modifier signature • d: supprimer"
+      "help": "↑/↓: naviguer • entrée: modifier config. crypto • e: modifier serveur • s: modifier signature • d: supprimer",
+      "delete_confirm": "Supprimer le compte ?"
     },
     "settings_theme": {
       "title": "Thème",
@@ -223,7 +224,8 @@
       "strength_strong": "fort",
       "error_empty": "Le mot de passe ne peut pas être vide",
       "error_mismatch": "Les mots de passe ne correspondent pas",
-      "help": "tab: suivant • entrée: enregistrer"
+      "help": "tab: suivant • entrée: enregistrer",
+      "help_enabled": "entrée: désactiver"
     },
     "password_prompt": {
       "title": "Matcha est verrouillé",
@@ -269,6 +271,41 @@
       "install_author": "par {author}",
       "unverified_warning": "Auteur non vérifié. Installation à vos propres risques.",
       "help": "{NavVim}: naviguer • entrée: installer • d: supprimer • {Cancel}: retour"
+    },
+    "drafts": {
+      "title": "Brouillons",
+      "no_subject": "(sans objet)",
+      "no_recipient": "(sans destinataire)",
+      "to": "À : {to}",
+      "empty": "Aucun brouillon enregistré.",
+      "empty_hint": "Appuyez sur {Cancel} pour revenir.",
+      "no_matches": "Aucun brouillon ne correspond au filtre.",
+      "filter_placeholder": "filtrer les brouillons",
+      "delete_confirm": "Supprimer ce brouillon ?",
+      "open": "ouvrir",
+      "delete": "supprimer",
+      "apply_filter": "appliquer le filtre",
+      "cancel_filter": "annuler",
+      "clear_filter": "effacer le filtre",
+      "back": "retour"
+    },
+    "filepicker": {
+      "title": "Sélectionner un fichier",
+      "save_title": "Exporter l’e-mail — Choisir l’emplacement",
+      "go_to": "Aller à :",
+      "go_to_placeholder": "Saisissez un chemin et appuyez sur Entrée...",
+      "go_to_hint": "aller à un chemin",
+      "go_to_help": "enter: aller au chemin • esc: annuler",
+      "export_as": "Exporter sous :",
+      "filename_placeholder": "nom du fichier...",
+      "no_filename": "(vide)",
+      "empty_dir": "(dossier vide)",
+      "no_subdirs": "(aucun sous-dossier — appuyez sur « s » pour enregistrer ici)",
+      "help": "↑/↓: naviguer • enter: sélectionner • backspace: remonter • /: aller à un chemin • ~: accueil • h: {hidden} • esc: annuler",
+      "save_help": "↑/↓: naviguer • enter: ouvrir le dossier • s: saisir le nom • backspace: remonter • ~: accueil • h: {hidden} • esc: annuler",
+      "save_editing_help": "enter: enregistrer • esc: arrêter la saisie",
+      "show_hidden": "afficher les fichiers cachés",
+      "hide_hidden": "masquer les fichiers cachés"
     },
     "time": {
       "just_now": "à l'instant",

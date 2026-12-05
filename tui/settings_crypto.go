@@ -1,12 +1,10 @@
 package tui
 
 import (
-	"fmt"
-
 	tea "charm.land/bubbletea/v2"
 )
 
-const cryptoConfigMaxFocus = 9
+const cryptoConfigMaxFocus = cryptoFieldCancel
 
 // cryptoAccountValid reports whether the account being edited still exists.
 func (m *Settings) cryptoAccountValid() bool {
@@ -54,15 +52,15 @@ func (m *Settings) cryptoSetFocus(next int) tea.Cmd {
 	m.pgpPINInput.Blur()
 
 	switch m.cryptoFocusIndex {
-	case 0:
+	case cryptoFieldSMIMECert:
 		return m.smimeCertInput.Focus()
-	case 1:
+	case cryptoFieldSMIMEKey:
 		return m.smimeKeyInput.Focus()
-	case 3:
+	case cryptoFieldPGPPublic:
 		return m.pgpPublicKeyInput.Focus()
-	case 4:
+	case cryptoFieldPGPPrivate:
 		return m.pgpPrivateKeyInput.Focus()
-	case 6:
+	case cryptoFieldPIN:
 		return m.pgpPINInput.Focus()
 	}
 	return nil
@@ -83,11 +81,11 @@ func (m *Settings) cryptoNavigate(s string) tea.Cmd {
 			m.cryptoFocusIndex = 0
 		}
 	}
-	if m.cryptoFocusIndex == 6 && m.pgpKeySource != keyYubikey {
+	if m.cryptoFocusIndex == cryptoFieldPIN && m.pgpKeySource != keyYubikey {
 		if back {
-			m.cryptoFocusIndex = 5
+			m.cryptoFocusIndex = cryptoFieldKeySource
 		} else {
-			m.cryptoFocusIndex = 7
+			m.cryptoFocusIndex = cryptoFieldPGPSign
 		}
 	}
 	return m.cryptoSetFocus(m.cryptoFocusIndex)
@@ -96,7 +94,7 @@ func (m *Settings) cryptoNavigate(s string) tea.Cmd {
 // cryptoHandleEnter saves (row 8), cancels (row 9), or advances focus.
 func (m *Settings) cryptoHandleEnter() tea.Cmd {
 	switch m.cryptoFocusIndex {
-	case 8: // Save
+	case cryptoFieldSave:
 		acct := &m.cfg.Accounts[m.editingAccountIdx]
 		acct.SMIMECert = m.smimeCertInput.Value()
 		acct.SMIMEKey = m.smimeKeyInput.Value()
@@ -106,16 +104,43 @@ func (m *Settings) cryptoHandleEnter() tea.Cmd {
 		acct.PGPPIN = m.pgpPINInput.Value()
 		m.isCryptoConfig = false
 		return m.saveConfig()
-	case 9: // Cancel
+	case cryptoFieldCancel:
 		m.isCryptoConfig = false
 		return nil
 	default:
 		next := m.cryptoFocusIndex + 1
-		if next == 6 && m.pgpKeySource != keyYubikey {
-			next = 7
+		if next == cryptoFieldPIN && m.pgpKeySource != keyYubikey {
+			next = cryptoFieldPGPSign
 		}
 		return m.cryptoSetFocus(next)
 	}
+}
+
+// pgpKeySourceFile is the PGP key source that reads the private key from a
+// file; the other one is a YubiKey (keyYubikey).
+const pgpKeySourceFile = "file"
+
+// cryptoKeySources are the options of the Key Source choice, in the order
+// it draws them.
+var cryptoKeySources = []string{pgpKeySourceFile, keyYubikey}
+
+// cryptoPick acts on option of the focused field's control, as a click on
+// it does: it picks that key source on the Key Source row and flips the
+// switch of a Sign By Default row.
+func (m *Settings) cryptoPick(option int) {
+	if m.cryptoFocusIndex == cryptoFieldKeySource {
+		if option >= 0 && option < len(cryptoKeySources) {
+			m.pgpKeySource = cryptoKeySources[option]
+		}
+		return
+	}
+	m.cryptoToggle()
+}
+
+// cryptoToggleField reports whether field is one space toggles: a Sign By
+// Default switch or the Key Source choice.
+func cryptoToggleField(field int) bool {
+	return field == cryptoFieldSMIMESign || field == cryptoFieldKeySource || field == cryptoFieldPGPSign
 }
 
 // cryptoToggle flips the boolean/choice rows (Sign By Default, Key Source).
@@ -123,15 +148,15 @@ func (m *Settings) cryptoHandleEnter() tea.Cmd {
 func (m *Settings) cryptoToggle() bool {
 	acct := &m.cfg.Accounts[m.editingAccountIdx]
 	switch m.cryptoFocusIndex {
-	case 2:
+	case cryptoFieldSMIMESign:
 		acct.SMIMESignByDefault = !acct.SMIMESignByDefault
-	case 5:
-		if m.pgpKeySource == "file" {
+	case cryptoFieldKeySource:
+		if m.pgpKeySource == pgpKeySourceFile {
 			m.pgpKeySource = keyYubikey
 		} else {
-			m.pgpKeySource = "file"
+			m.pgpKeySource = pgpKeySourceFile
 		}
-	case 7:
+	case cryptoFieldPGPSign:
 		acct.PGPSignByDefault = !acct.PGPSignByDefault
 	default:
 		return false
@@ -144,93 +169,134 @@ func (m *Settings) cryptoToggle() bool {
 func (m *Settings) cryptoForwardInput(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	switch m.cryptoFocusIndex {
-	case 0:
+	case cryptoFieldSMIMECert:
 		m.smimeCertInput, cmd = m.smimeCertInput.Update(msg)
-	case 1:
+	case cryptoFieldSMIMEKey:
 		m.smimeKeyInput, cmd = m.smimeKeyInput.Update(msg)
-	case 3:
+	case cryptoFieldPGPPublic:
 		m.pgpPublicKeyInput, cmd = m.pgpPublicKeyInput.Update(msg)
-	case 4:
+	case cryptoFieldPGPPrivate:
 		m.pgpPrivateKeyInput, cmd = m.pgpPrivateKeyInput.Update(msg)
-	case 6:
+	case cryptoFieldPIN:
 		m.pgpPINInput, cmd = m.pgpPINInput.Update(msg)
 	}
 	return cmd
+}
+
+// Fields of the crypto form, in focus order (see cryptoFocusIndex).
+const (
+	cryptoFieldSMIMECert = iota
+	cryptoFieldSMIMEKey
+	cryptoFieldSMIMESign
+	cryptoFieldPGPPublic
+	cryptoFieldPGPPrivate
+	cryptoFieldKeySource
+	cryptoFieldPIN
+	cryptoFieldPGPSign
+	cryptoFieldSave
+	cryptoFieldCancel
+)
+
+// cryptoForm builds the body of the crypto form: each field is a label row,
+// a value row and a blank row, and the form ends with the Save and Cancel
+// buttons.
+type cryptoForm struct {
+	m     *Settings
+	page  settingsPage
+	lines []string
+}
+
+// section adds a section heading, in line with the field labels.
+func (c *cryptoForm) section(title string) {
+	c.lines = append(c.lines, settingsIndent(lsStyles.bold.Render(title)))
+}
+
+// field adds field i, keeping it on screen while it has the focus. controls
+// are the switch or the choice options its value draws, in columns of the
+// value.
+func (c *cryptoForm) field(i int, label, value string, controls ...settingsControl) {
+	focused := c.m.fieldFocused(c.m.cryptoFocusIndex, i)
+	row := len(c.lines)
+	if c.m.cryptoFocusIndex == i {
+		c.page.focusTop, c.page.focusBot = row, row+1
+	}
+	c.page.fields[row], c.page.fields[row+1] = i, i
+	for k := range controls {
+		controls[k].x += settingsRowLead // the value row is indented
+	}
+	if len(controls) > 0 {
+		c.page.controls[row+1] = controls
+	}
+	c.lines = append(c.lines, settingsFieldLabel(label, focused), settingsIndent(value), "")
+}
+
+// switchField adds field i, a switch that is on or off.
+func (c *cryptoForm) switchField(i int, label string, on bool) {
+	value := lsSwitch(on)
+	c.field(i, label, value, switchControl(0, value)...)
 }
 
 // cryptoPage renders the S/MIME and PGP form of the account being edited,
 // keeping the focused field (label and value) in view.
 func (m *Settings) cryptoPage() settingsPage {
 	if !m.cryptoAccountValid() {
-		return settingsPage{focusTop: -1, focusBot: -1}
+		return settingsPage{focusTop: -1, focusBot: -1, selected: -1}
 	}
 	account := m.cfg.Accounts[m.editingAccountIdx]
-
-	body := make([]string, 0, 32)
-	focusTop, focusBot := -1, -1
-	field := func(index int, label, content string) {
-		style := settingsBlurredStyle
-		if m.cryptoFocusIndex == index {
-			style = m.contentFocusStyle()
-			focusTop, focusBot = len(body), len(body)+1
-		}
-		body = append(body, style.Render(label), content, "")
+	email := account.FetchEmail
+	if email == "" {
+		email = account.Email
 	}
-
-	// S/MIME
-	body = append(body, settingsFocusedStyle.Render("S/MIME"))
-	field(0, "Certificate (PEM) Path:", m.smimeCertInput.View())
-	field(1, "Private Key (PEM) Path:", m.smimeKeyInput.View())
-	smimeSign := "OFF"
-	if account.SMIMESignByDefault {
-		smimeSign = "ON"
-	}
-	field(2, "Sign By Default:", smimeSign)
-
-	// PGP
-	body = append(body, settingsFocusedStyle.Render("PGP"))
-	field(3, "Public Key Path:", m.pgpPublicKeyInput.View())
-	field(4, "Private Key Path:", m.pgpPrivateKeyInput.View())
-
-	keySource := "File"
-	if m.pgpKeySource == keyYubikey {
-		keySource = "YubiKey"
-	}
-	field(5, "Key Source:", keySource)
-
-	if m.pgpKeySource == keyYubikey {
-		field(6, "YubiKey PIN:", m.pgpPINInput.View())
-	}
-
-	pgpSign := "OFF"
-	if account.PGPSignByDefault {
-		pgpSign = "ON"
-	}
-	field(7, "Sign By Default:", pgpSign)
-
-	saveBtn := "[ Save ]"
-	cancelBtn := "[ Cancel ]"
-	if m.cryptoFocusIndex == 8 {
-		saveBtn = m.contentFocusStyle().Render(saveBtn)
-	} else {
-		saveBtn = settingsBlurredStyle.Render(saveBtn)
-	}
-	if m.cryptoFocusIndex == 9 {
-		cancelBtn = m.contentFocusStyle().Render(cancelBtn)
-	} else {
-		cancelBtn = settingsBlurredStyle.Render(cancelBtn)
-	}
-	if m.cryptoFocusIndex == 8 || m.cryptoFocusIndex == 9 {
-		focusTop, focusBot = len(body), len(body)
-	}
-	body = append(body, saveBtn+"  "+cancelBtn)
-
-	return settingsPage{
+	form := cryptoForm{m: m, page: settingsPage{
 		key:      "crypto",
-		header:   titleStyle.Render(fmt.Sprintf("Crypto Config: %s", account.FetchEmail)) + "\n",
-		body:     body,
-		focusTop: focusTop,
-		focusBot: focusBot,
-		footer:   "\n" + helpStyle.Render("tab: next • enter: next/save • space: toggle • esc: cancel"),
+		title:    settingsCategoryLabel(CategoryAccounts) + " › " + email,
+		focusTop: -1,
+		focusBot: -1,
+		selected: -1,
+		fields:   make(map[int]int),
+		buttons:  make(map[int][]settingsButton),
+		controls: make(map[int][]settingsControl),
+		help:     "tab: next • enter: next/save • space: toggle • esc: cancel",
+	}}
+	if !cryptoToggleField(m.cryptoFocusIndex) {
+		// Space types into a path field: its hint toggles nothing there.
+		form.page.inert = []string{keySpaceBar}
 	}
+
+	form.section("S/MIME")
+	form.field(cryptoFieldSMIMECert, "Certificate (PEM) Path:", m.smimeCertInput.View())
+	form.field(cryptoFieldSMIMEKey, "Private Key (PEM) Path:", m.smimeKeyInput.View())
+	form.switchField(cryptoFieldSMIMESign, "Sign By Default:", account.SMIMESignByDefault)
+
+	form.section("PGP")
+	form.field(cryptoFieldPGPPublic, "Public Key Path:", m.pgpPublicKeyInput.View())
+	form.field(cryptoFieldPGPPrivate, "Private Key Path:", m.pgpPrivateKeyInput.View())
+	source, sources := keySourceChoice(m.pgpKeySource == keyYubikey)
+	form.field(cryptoFieldKeySource, "Key Source:", source, sources...)
+	if m.pgpKeySource == keyYubikey {
+		form.field(cryptoFieldPIN, "YubiKey PIN:", m.pgpPINInput.View())
+	}
+	form.switchField(cryptoFieldPGPSign, "Sign By Default:", account.PGPSignByDefault)
+
+	row := len(form.lines)
+	if m.cryptoFocusIndex == cryptoFieldSave || m.cryptoFocusIndex == cryptoFieldCancel {
+		form.page.focusTop, form.page.focusBot = row, row
+	}
+	form.page.buttons[row] = []settingsButton{
+		{label: t("common.save"), field: cryptoFieldSave, focused: m.fieldFocused(m.cryptoFocusIndex, cryptoFieldSave)},
+		{label: t("common.cancel"), field: cryptoFieldCancel, focused: m.fieldFocused(m.cryptoFocusIndex, cryptoFieldCancel)},
+	}
+	form.page.setBody(append(form.lines, ""))
+	return form.page
+}
+
+// keySourceChoice draws the PGP key source as a choice between a key file
+// and a YubiKey (cryptoKeySources), the chosen one marked, and returns
+// where each option is drawn.
+func keySourceChoice(yubikey bool) (string, []settingsControl) {
+	chosen := 0
+	if yubikey {
+		chosen = 1
+	}
+	return settingsChoice([]string{"File", "YubiKey"}, chosen)
 }

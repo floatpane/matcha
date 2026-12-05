@@ -162,7 +162,8 @@
       "title": "Kontoeinstellungen",
       "no_accounts": "Keine Konten konfiguriert.",
       "add_account": "Neues Konto Hinzufügen",
-      "help": "↑/↓: navigieren • enter: Krypto-Konfig. bearbeiten • e: Server bearbeiten • s: Signatur bearbeiten • d: löschen"
+      "help": "↑/↓: navigieren • enter: Krypto-Konfig. bearbeiten • e: Server bearbeiten • s: Signatur bearbeiten • d: löschen",
+      "delete_confirm": "Konto löschen?"
     },
     "settings_theme": {
       "title": "Design",
@@ -223,7 +224,8 @@
       "strength_strong": "stark",
       "error_empty": "Passwort darf nicht leer sein",
       "error_mismatch": "Passwörter stimmen nicht überein",
-      "help": "tab: nächstes • enter: speichern"
+      "help": "tab: nächstes • enter: speichern",
+      "help_enabled": "enter: deaktivieren"
     },
     "password_prompt": {
       "title": "Matcha ist gesperrt",
@@ -269,6 +271,41 @@
       "install_author": "von {author}",
       "unverified_warning": "Ungeprüfter Autor. Installation auf eigenes Risiko.",
       "help": "{NavVim}: navigieren • enter: installieren • d: löschen • {Cancel}: zurück"
+    },
+    "drafts": {
+      "title": "Entwürfe",
+      "no_subject": "(kein Betreff)",
+      "no_recipient": "(kein Empfänger)",
+      "to": "An: {to}",
+      "empty": "Keine Entwürfe gespeichert.",
+      "empty_hint": "Drücke {Cancel}, um zurückzugehen.",
+      "no_matches": "Keine Entwürfe passen zum Filter.",
+      "filter_placeholder": "Entwürfe filtern",
+      "delete_confirm": "Diesen Entwurf löschen?",
+      "open": "öffnen",
+      "delete": "löschen",
+      "apply_filter": "Filter anwenden",
+      "cancel_filter": "abbrechen",
+      "clear_filter": "Filter löschen",
+      "back": "zurück"
+    },
+    "filepicker": {
+      "title": "Datei auswählen",
+      "save_title": "E-Mail exportieren — Speicherort wählen",
+      "go_to": "Gehe zu:",
+      "go_to_placeholder": "Pfad eingeben und Enter drücken...",
+      "go_to_hint": "zu Pfad springen",
+      "go_to_help": "enter: zu Pfad springen • esc: abbrechen",
+      "export_as": "Exportieren als:",
+      "filename_placeholder": "Dateiname...",
+      "no_filename": "(leer)",
+      "empty_dir": "(leeres Verzeichnis)",
+      "no_subdirs": "(keine Unterverzeichnisse — drücke 's', um hier zu speichern)",
+      "help": "↑/↓: navigieren • enter: auswählen • backspace: nach oben • /: zu Pfad springen • ~: Home • h: {hidden} • esc: abbrechen",
+      "save_help": "↑/↓: navigieren • enter: Ordner öffnen • s: Dateiname eingeben • backspace: nach oben • ~: Home • h: {hidden} • esc: abbrechen",
+      "save_editing_help": "enter: speichern • esc: Bearbeitung abbrechen",
+      "show_hidden": "versteckte anzeigen",
+      "hide_hidden": "versteckte ausblenden"
     },
     "time": {
       "just_now": "gerade eben",

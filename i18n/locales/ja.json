@@ -159,7 +159,8 @@
       "title": "アカウント設定",
       "no_accounts": "アカウントが設定されていません。",
       "add_account": "新しいアカウントを追加",
-      "help": "↑/↓: 移動 • enter: 暗号化設定を編集 • e: サーバーを編集 • s: 署名を編集 • d: 削除"
+      "help": "↑/↓: 移動 • enter: 暗号化設定を編集 • e: サーバーを編集 • s: 署名を編集 • d: 削除",
+      "delete_confirm": "アカウントを削除しますか？"
     },
     "settings_theme": {
       "title": "テーマ",
@@ -219,7 +220,8 @@
       "strength_strong": "強い",
       "error_empty": "パスワードを空にすることはできません",
       "error_mismatch": "パスワードが一致しません",
-      "help": "tab: 次へ • enter: 保存"
+      "help": "tab: 次へ • enter: 保存",
+      "help_enabled": "enter: 無効にする"
     },
     "password_prompt": {
       "title": "Matchaはロックされています",
@@ -265,6 +267,41 @@
       "install_author": "作者: {author}",
       "unverified_warning": "認証されていない作者です。自己責任でインストールしてください。",
       "help": "{NavVim}: 移動 • enter: インストール • d: 削除 • {Cancel}: 戻る"
+    },
+    "drafts": {
+      "title": "下書き",
+      "no_subject": "(件名なし)",
+      "no_recipient": "(宛先なし)",
+      "to": "宛先: {to}",
+      "empty": "保存された下書きはありません。",
+      "empty_hint": "{Cancel} を押すと戻ります。",
+      "no_matches": "フィルタに一致する下書きはありません。",
+      "filter_placeholder": "下書きをフィルタ",
+      "delete_confirm": "この下書きを削除しますか？",
+      "open": "開く",
+      "delete": "削除",
+      "apply_filter": "フィルタを適用",
+      "cancel_filter": "キャンセル",
+      "clear_filter": "フィルタを解除",
+      "back": "戻る"
+    },
+    "filepicker": {
+      "title": "ファイルを選択",
+      "save_title": "メールをエクスポート — 保存先を選択",
+      "go_to": "移動先:",
+      "go_to_placeholder": "パスを入力して Enter を押す...",
+      "go_to_hint": "パスへ移動",
+      "go_to_help": "enter: パスへ移動 • esc: キャンセル",
+      "export_as": "エクスポート名:",
+      "filename_placeholder": "ファイル名...",
+      "no_filename": "(空)",
+      "empty_dir": "(空のディレクトリ)",
+      "no_subdirs": "(サブディレクトリなし — 's' でここに保存)",
+      "help": "↑/↓: 移動 • enter: 選択 • backspace: 上へ • /: パスへ移動 • ~: ホーム • h: {hidden} • esc: キャンセル",
+      "save_help": "↑/↓: 移動 • enter: フォルダを開く • s: ファイル名を入力 • backspace: 上へ • ~: ホーム • h: {hidden} • esc: キャンセル",
+      "save_editing_help": "enter: 保存 • esc: 編集をやめる",
+      "show_hidden": "隠しファイルを表示",
+      "hide_hidden": "隠しファイルを隠す"
     },
     "time": {
       "just_now": "たった今",

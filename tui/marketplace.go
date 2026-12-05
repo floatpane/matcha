@@ -10,27 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/internal/marketplace"
 	"github.com/floatpane/matcha/plugins"
-)
-
-var (
-	mpTitleStyle     lipgloss.Style
-	mpItemNameStyle  lipgloss.Style
-	mpItemDescStyle  lipgloss.Style
-	mpInstalledStyle lipgloss.Style
-	mpSelectedStyle  lipgloss.Style
-	mpCursorStyle    lipgloss.Style
-	mpStatusStyle    lipgloss.Style
-	mpErrorStyle     lipgloss.Style
-	mpFooterStyle    lipgloss.Style
-	mpAuthorStyle    lipgloss.Style
-	mpVerifiedStyle  lipgloss.Style
 )
 
 type marketplaceState int
@@ -76,16 +62,30 @@ const (
 	mpErrorTTL = 8 * time.Second
 	// mpEntryHeight is the number of rows one plugin entry takes.
 	mpEntryHeight = 2
-	// mpDoubleClick is the longest gap between two clicks on the same row
-	// that still counts as a double click.
-	mpDoubleClick = 500 * time.Millisecond
+	// mpDescIndent is the cells before an entry's description, which sits
+	// under its title.
+	mpDescIndent = 4
+	// mpMinEntries is how many entries the panel keeps room for before the
+	// logo above it gives way.
+	mpMinEntries = 3
+	// mpFooterRows is the rows below the panel: the status line and the
+	// key help.
+	mpFooterRows = 2
 )
 
+// mpGap separates the parts of an entry's title row.
+const mpGap = "  "
+
+// mpVerifiedGlyph follows the name of a verified author.
+const mpVerifiedGlyph = "✓"
+
+// Marketplace lists the plugins of the plugin registry to install or
+// delete. It is a value: Update returns it changed.
 type Marketplace struct {
 	entries           []plugins.PluginEntry
 	installed         map[string]bool
 	cursor            int
-	offset            int // scroll offset
+	offset            int // first entry on screen; window keeps the cursor in view
 	width             int
 	height            int
 	state             marketplaceState
@@ -93,44 +93,64 @@ type Marketplace struct {
 	statusSeq         int    // bumped on every status change so stale clears are ignored
 	statusBusy        bool   // status describes a running install/delete
 	standalone        bool   // true when launched via `matcha marketplace` (not from main menu)
-	lastClickTime     time.Time
-	lastClickEntry    int  // entry of the last click, for double-click detection
+	clicks            clickTracker
 	confirmingInstall bool // true when prompting the user to confirm plugin installation
 	installTarget     plugins.PluginEntry
 	confirmingDelete  bool   // true when prompting the user to confirm plugin removal
 	deleteTarget      string // name of the plugin pending deletion
+	// spin animates the loading screen.
+	spin spinner.Model
+	// mouse is the state the pointer changes, shared by every copy of the
+	// marketplace (see mpMouse). A zero Marketplace has none: it shows no
+	// hover and its scrollbar only jumps.
+	mouse *mpMouse
 }
 
+// mpMouse is the marketplace's mouse state. The marketplace is a value that
+// Update hands back changed, but Hover hands nothing back: what the pointer
+// changes, its position and the end of a scrollbar drag, lives behind a
+// pointer every copy of the marketplace shares.
+type mpMouse struct {
+	pointer pointerPos
+	// bar holds the drag state of the entries' scrollbar.
+	bar Scrollbar
+	// hover is what lies under the pointer, kept until Update changes the
+	// marketplace (see hoverState).
+	hover *mpHover
+}
+
+// mpHover is the frame the pointer was last mapped through and what lies
+// under the pointer in it. It is kept while the marketplace stays as it is,
+// so pointer moves lay nothing out (the logo is drawn to be measured) and
+// PointerShape reuses what Hover found.
+type mpHover struct {
+	frame  mpFrame
+	target mpTarget
+}
+
+// NewMarketplace creates the marketplace, loading the plugin registry.
 func NewMarketplace(standalone bool) Marketplace {
 	return Marketplace{
 		installed:  installedPlugins(),
 		standalone: standalone,
+		spin:       spinner.New(spinner.WithSpinner(spinner.Dot)),
+		mouse:      &mpMouse{},
 	}
 }
 
+// Init fetches the registry and starts the loading spinner.
 func (m Marketplace) Init() tea.Cmd {
-	// Try new marketplace API first, fallback to old registry
+	// Try the new marketplace API first; it falls back to the old registry.
+	if m.spinning() {
+		return tea.Batch(fetchFromNewMarketplace, m.spin.Tick)
+	}
 	return fetchFromNewMarketplace
 }
 
-// headerView renders the logo and title drawn above the plugin list,
-// including the blank line that separates them from the entries.
-func (m Marketplace) headerView() string {
-	return renderLogo(choiceLogo) + "\n" + mpTitleStyle.Render(" "+t("marketplace.title")+" ") + "\n"
-}
-
-// itemsStartY returns the screen row of the first visible entry, derived from
-// the rendered header so a plugin banner of any height maps clicks correctly.
-func (m Marketplace) itemsStartY() int {
-	return docStyle.GetMarginTop() + m.headerHeight()
-}
-
-// innerWidth is the usable width inside docStyle's margins (0 = unknown).
-func (m Marketplace) innerWidth() int {
-	if m.width <= 0 {
-		return 0
-	}
-	return max(1, m.width-docStyle.GetHorizontalMargins())
+// spinning reports whether the loading spinner runs: while the registry
+// loads, in a marketplace that has one.
+func (m Marketplace) spinning() bool {
+	return m.state == marketplaceLoading && len(m.spin.Spinner.Frames) > 0
 }
 
 // dialogOpen reports whether a confirmation prompt is on screen. Prompts are
@@ -176,15 +196,11 @@ func (m *Marketplace) moveCursor(delta int) {
 	m.offset, _ = m.window()
 }
 
-// entryAt maps a screen row to the entry drawn there, if any. Rows below the
-// last visible entry (footer, padding) map to nothing.
-func (m Marketplace) entryAt(y int) (int, bool) {
-	row := y - m.itemsStartY()
-	start, end := m.window()
-	if row < 0 || row >= (end-start)*mpEntryHeight {
-		return 0, false
-	}
-	return start + row/mpEntryHeight, true
+// scrollTo shows the entries from offset on, as the scrollbar asks, moving
+// the cursor along when it would leave the screen.
+func (m *Marketplace) scrollTo(offset, visible int) {
+	m.offset = max(0, min(offset, len(m.entries)-visible))
+	m.cursor = max(m.offset, min(m.cursor, m.offset+visible-1))
 }
 
 // promptInstall asks to install the entry under the cursor.
@@ -245,7 +261,13 @@ func fetchRegistry() tea.Msg {
 	return RegistryFetchedMsg{Entries: entries, Err: err}
 }
 
+// Update handles the registry and plugin results, the status line, the
+// spinner, the screen size, the mouse and the keys. The kept hover is
+// dropped first: the message may change what is drawn where.
 func (m Marketplace) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.mouse != nil {
+		m.mouse.hover = nil
+	}
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
 		if m.state != marketplaceReady || m.dialogOpen() {
@@ -261,23 +283,25 @@ func (m Marketplace) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || m.state != marketplaceReady || m.dialogOpen() {
-			return m, nil
-		}
-		entryIdx, ok := m.entryAt(msg.Y)
-		if !ok {
-			return m, nil
-		}
-		now := time.Now()
-		isDoubleClick := entryIdx == m.lastClickEntry && now.Sub(m.lastClickTime) < mpDoubleClick
-		m.lastClickTime = now
-		m.lastClickEntry = entryIdx
-		m.moveCursor(entryIdx - m.cursor)
-		if isDoubleClick {
-			m.lastClickTime = time.Time{} // a third click starts a new pair
-			return m.promptInstall()
+		return m.handleClick(msg)
+
+	case tea.MouseMotionMsg:
+		return m.dragScrollbar(msg.Y), nil
+
+	case tea.MouseReleaseMsg:
+		if m.mouse != nil {
+			m.mouse.bar.Release()
 		}
 		return m, nil
+
+	case spinner.TickMsg:
+		if !m.spinning() {
+			// Loaded: let the spinner's ticks stop.
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -417,50 +441,79 @@ func (m Marketplace) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// headerHeight is the number of rows above the first entry (logo, title and
-// the blank line below it).
-func (m Marketplace) headerHeight() int {
-	return blockHeight(m.headerView())
+// mpFrame is the marketplace laid out at its size: the logo, the panel of
+// entries, the status line and the key help. The view draws a frame and the
+// mouse is mapped through the same frame, so what is drawn is what is hit.
+// Building one reads the model and never changes it.
+type mpFrame struct {
+	width, height int
+	// logo is the logo, or a plugin's banner, drawn from screen cell
+	// (logoX, logoY); none when the screen has no room for it.
+	logo         []string
+	logoX, logoY int
+	// panel is drawn from screen row panelY. Its entry rows are the listW
+	// x listRows cells from screen cell (listX, listY).
+	panel                         Panel
+	panelY                        int
+	listX, listY, listW, listRows int
+	// visible is how many entries fit; start..end of the total entries
+	// are on screen.
+	visible, start, end, total int
+	// statusY and hintsY are the rows of the status line and the key help.
+	statusY, hintsY int
+	hints           []keyHint
+	// dialog is the open confirmation, if any.
+	dialog *lsConfirmBox
 }
 
-// footerView renders the rows pinned to the bottom: scroll position, the
-// transient status and the keybind help, each fitted to the screen width.
-func (m Marketplace) footerView() string {
-	width := m.innerWidth()
-	var lines []string
-	// scroll position indicator (shown whenever there are entries)
-	if m.state == marketplaceReady && len(m.entries) > 0 {
-		lines = append(lines, mpFooterStyle.Render(fmt.Sprintf("  %d/%d", m.cursor+1, len(m.entries))))
+// mpLogo returns the logo drawn above the entries (the plugin banner when
+// one is set) without the blank lines around it, and its width.
+func mpLogo() ([]string, int) {
+	lines := strings.Split(renderLogo(choiceLogo), "\n")
+	blank := func(line string) bool { return strings.TrimSpace(ansi.Strip(line)) == "" }
+	for len(lines) > 0 && blank(lines[0]) {
+		lines = lines[1:]
 	}
-	// transient status line
-	if m.status != "" {
-		status := "  " + m.status
-		if width > 0 {
-			status = ansi.Truncate(status, width, "…")
-		}
-		lines = append(lines, mpStatusStyle.Render(status))
+	for len(lines) > 0 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
 	}
-	// keybind help (always present)
-	lines = append(lines, helpStyle.Render(wrapBlock(keybindHelp("marketplace.help"), width)))
-	return strings.Join(lines, "\n")
+	width := 0
+	for _, line := range lines {
+		width = max(width, ansi.StringWidth(line))
+	}
+	return lines, width
 }
 
-func (m Marketplace) footerHeight() int {
-	return blockHeight(m.footerView())
-}
-
-// visibleRows is how many entries fit between the header and the footer.
-func (m Marketplace) visibleRows() int {
-	available := m.height - docStyle.GetVerticalMargins() - m.headerHeight() - m.footerHeight()
-	// Each entry takes mpEntryHeight lines (name + description)
-	return max(1, available/mpEntryHeight)
+// mpGeometry lays out a w x h screen: the logo centred at the top, between
+// blank rows, when the screen has room for it and still mpMinEntries
+// entries; the panel of entries below it; and the status line and the key
+// help on the last two rows.
+func mpGeometry(w, h int) mpFrame {
+	f := mpFrame{width: w, height: h, statusY: h - 2, hintsY: h - 1}
+	top := 0
+	logo, logoW := mpLogo()
+	if len(logo) > 0 && logoW <= w && h-mpFooterRows-len(logo)-2 >= 2+mpMinEntries*mpEntryHeight {
+		f.logo, f.logoX, f.logoY = logo, (w-logoW)/2, 1
+		top = len(logo) + 2
+	}
+	f.panelY = top
+	f.panel = Panel{Title: t("marketplace.title"), Width: w, Height: max(0, h-mpFooterRows-top)}
+	x, y, iw, ih := f.panel.Inner()
+	f.listX, f.listY, f.listW, f.listRows = x, top+y, iw, ih
+	f.visible = max(1, ih/mpEntryHeight)
+	return f
 }
 
 // window returns the range of entries on screen. The stored offset is
-// clamped so the cursor stays visible even after the footer grew or the
-// terminal shrank; the view and click mapping share it.
+// clamped so the cursor stays visible even after the terminal shrank; the
+// view and the click mapping share it.
 func (m Marketplace) window() (start, end int) {
-	visible := m.visibleRows()
+	w, h := lsScreenSize(m.width, m.height)
+	return m.windowOf(mpGeometry(w, h).visible)
+}
+
+// windowOf is window for a panel with room for visible entries.
+func (m Marketplace) windowOf(visible int) (start, end int) {
 	start = m.offset
 	if m.cursor >= start+visible {
 		start = m.cursor - visible + 1
@@ -470,6 +523,67 @@ func (m Marketplace) window() (start, end int) {
 	}
 	start = max(0, min(start, len(m.entries)-visible))
 	return start, min(len(m.entries), start+visible)
+}
+
+// frame lays the screen out at its current size.
+func (m Marketplace) frame() mpFrame {
+	w, h := lsScreenSize(m.width, m.height)
+	f := mpGeometry(w, h)
+	f.hints = hintsFromHelp(keybindHelp("marketplace.help"))
+	if m.state == marketplaceReady {
+		f.total = len(m.entries)
+		f.start, f.end = m.windowOf(f.visible)
+		if len(m.entries) > 0 {
+			f.panel.Footer = fmt.Sprintf("%d/%d", m.cursor+1, len(m.entries))
+		}
+	}
+	if lines := m.dialogLines(); len(lines) > 0 {
+		box := lsConfirm{Lines: lines}.layout(w, h)
+		f.dialog = &box
+	}
+	return f
+}
+
+// dialogLines are the lines of the open confirmation: what to delete, or
+// what to install, by whom and, for an unverified author, a warning.
+func (m Marketplace) dialogLines() []lsLine {
+	switch {
+	case m.confirmingDelete:
+		return []lsLine{
+			{Text: t("marketplace.delete_confirm"), Style: lsStyles.dangerBold},
+			{Text: m.deleteTarget, Style: lsStyles.muted},
+		}
+	case m.confirmingInstall:
+		entry := m.installTarget
+		question := lsLine{Text: tpl("marketplace.install_confirm", map[string]interface{}{"title": entry.Title}), Style: lsStyles.accentBold}
+		lines := []lsLine{question}
+		if !entry.AuthorVerified {
+			lines[0].Style = lsStyles.dangerBold
+			lines = append(lines, lsLine{Text: t("marketplace.unverified_warning"), Style: lsStyles.danger})
+		}
+		if entry.AuthorDisplayName != "" {
+			lines = append(lines, lsLine{Text: tpl("marketplace.install_author", map[string]interface{}{"author": entry.AuthorDisplayName}), Style: lsStyles.muted})
+		}
+		return lines
+	default:
+		return nil
+	}
+}
+
+// scrollbar returns the entries' scrollbar for frame f: the window of
+// entries, the drag state of drag and the hover state.
+func (f mpFrame) scrollbar(drag Scrollbar, hovered bool) Scrollbar {
+	bar := drag
+	bar.Total, bar.Visible, bar.Offset = f.total, f.visible, f.start
+	bar.SetHovered(hovered)
+	return bar
+}
+
+// scrollPanel returns the panel with bar drawn on its right border.
+func (f mpFrame) scrollPanel(bar *Scrollbar) Panel {
+	panel := f.panel
+	panel.Scroll = bar
+	return panel
 }
 
 func getPluginInfo(name string) *marketplace.PluginInfo {
@@ -579,117 +693,275 @@ func installedPlugins() map[string]bool {
 	return installed
 }
 
-func (m Marketplace) View() tea.View {
-	width := m.innerWidth()
-	fit := func(line string) string {
-		if width > 0 {
-			return ansi.Truncate(line, width, "…")
-		}
-		return line
+// mpTargetKind is the kind of thing under the pointer.
+type mpTargetKind int
+
+const (
+	mpTargetNone mpTargetKind = iota
+	// mpTargetEntry is an entry, by its index.
+	mpTargetEntry
+	// mpTargetScrollbar is the entries' scrollbar.
+	mpTargetScrollbar
+	// mpTargetHint is a key hint of the footer.
+	mpTargetHint
+	// mpTargetDialog is a button of the open confirmation.
+	mpTargetDialog
+)
+
+// mpTarget is what lies under the pointer: its kind and which one.
+type mpTarget struct {
+	kind  mpTargetKind
+	index int
+}
+
+// targetAt returns what frame f draws at screen cell (x, y). Only things a
+// click acts on are targets.
+func (m Marketplace) targetAt(f mpFrame, x, y int) mpTarget {
+	if x < 0 || y < 0 || x >= f.width || y >= f.height {
+		return mpTarget{}
 	}
+	if f.dialog != nil {
+		if button := f.dialog.buttonAt(x, y); button >= 0 {
+			return mpTarget{kind: mpTargetDialog, index: button}
+		}
+		return mpTarget{}
+	}
+	if y == f.hintsY {
+		_, hits := renderHints(f.hints, f.width-2, -1)
+		if i := hintAt(hits, x-1); i >= 0 && hits[i].Press != "" {
+			return mpTarget{kind: mpTargetHint, index: i}
+		}
+		return mpTarget{}
+	}
+	if m.state != marketplaceReady {
+		return mpTarget{}
+	}
+	bar := f.scrollbar(Scrollbar{}, false)
+	if _, ok := f.scrollPanel(&bar).HitScrollbar(x, y-f.panelY); ok {
+		return mpTarget{kind: mpTargetScrollbar}
+	}
+	if i, ok := f.entryAt(x, y); ok {
+		return mpTarget{kind: mpTargetEntry, index: i}
+	}
+	return mpTarget{}
+}
 
-	// headerView ends with the blank line above the entries.
-	lines := strings.Split(m.headerView(), "\n")
+// entryAt maps a screen cell to the entry drawn there, if any. Cells below
+// the last entry on screen map to nothing.
+func (f mpFrame) entryAt(x, y int) (int, bool) {
+	row := y - f.listY
+	if x < f.listX || x >= f.listX+f.listW || row < 0 || row >= min(f.listRows, (f.end-f.start)*mpEntryHeight) {
+		return 0, false
+	}
+	return f.start + row/mpEntryHeight, true
+}
 
+// Hover highlights what lies under the pointer (see Hoverer), reporting a
+// change only when the highlight drawn changes. Pure motion also proves the
+// mouse button is up, so it ends a scrollbar drag whose release was lost. A
+// zero Marketplace has nowhere to keep the pointer and shows no hover.
+func (m Marketplace) Hover(x, y int) bool {
+	if m.mouse == nil {
+		return false
+	}
+	ended := m.mouse.bar.Release()
+	h := m.hoverState()
+	before := m.drawnHover(h.target)
+	if !m.mouse.pointer.set(x, y) {
+		return ended
+	}
+	h.target = m.hoverTarget(h.frame)
+	return ended || m.drawnHover(h.target) != before
+}
+
+// drawnHover is the hover drawn for target: none over the selected entry,
+// whose selection colors win, so Hover reports only changes on screen.
+func (m Marketplace) drawnHover(target mpTarget) mpTarget {
+	if target.kind == mpTargetEntry && target.index == m.cursor {
+		return mpTarget{}
+	}
+	return target
+}
+
+// hoverState returns the hover kept for the marketplace as it is, laying
+// the screen out first when Update changed it since. The marketplace must
+// have mouse state.
+func (m Marketplace) hoverState() *mpHover {
+	if m.mouse.hover == nil {
+		f := m.frame()
+		m.mouse.hover = &mpHover{frame: f, target: m.hoverTarget(f)}
+	}
+	return m.mouse.hover
+}
+
+// hoverTarget is what lies under the pointer in frame f.
+func (m Marketplace) hoverTarget(f mpFrame) mpTarget {
+	if m.mouse == nil || !m.mouse.pointer.inside {
+		return mpTarget{}
+	}
+	return m.targetAt(f, m.mouse.pointer.x, m.mouse.pointer.y)
+}
+
+// PointerShape asks for the pointer hand over what a click acts on.
+func (m Marketplace) PointerShape() string {
+	if m.mouse == nil || m.hoverState().target.kind == mpTargetNone {
+		return ""
+	}
+	return listScreenPointer
+}
+
+// dragState is the scrollbar's drag state.
+func (m Marketplace) dragState() Scrollbar {
+	if m.mouse == nil {
+		return Scrollbar{}
+	}
+	return m.mouse.bar
+}
+
+// handleClick acts on a left click: it answers the confirmation, presses
+// the key of a hint, scrolls with the scrollbar, or selects an entry (and
+// asks to install it on a double click).
+func (m Marketplace) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseLeft {
+		return m, nil
+	}
+	f := m.frame()
+	target := m.targetAt(f, msg.X, msg.Y)
+	switch target.kind {
+	case mpTargetDialog:
+		key := "n"
+		if target.index == lsDialogYes {
+			key = "y"
+		}
+		press, _ := keyPressFromString(key)
+		return m.handleKeyPress(press)
+	case mpTargetHint:
+		return m, lsPress(f.hints[target.index].Press)
+	case mpTargetScrollbar:
+		bar := f.scrollbar(m.dragState(), true)
+		top, _ := f.scrollPanel(&bar).ScrollTrack()
+		offset := bar.Press(msg.Y - f.panelY - top)
+		if m.mouse != nil {
+			m.mouse.bar = bar
+		}
+		m.scrollTo(offset, f.visible)
+	case mpTargetEntry:
+		m.moveCursor(target.index - m.cursor)
+		if m.clicks.Double(target.index, time.Now()) {
+			return m.promptInstall()
+		}
+	case mpTargetNone:
+	}
+	return m, nil
+}
+
+// dragScrollbar scrolls to where the scrollbar's thumb is dragged, at
+// screen row y.
+func (m Marketplace) dragScrollbar(y int) Marketplace {
+	if m.mouse == nil || !m.mouse.bar.Dragging() || m.state != marketplaceReady {
+		return m
+	}
+	f := m.frame()
+	bar := f.scrollbar(m.mouse.bar, true)
+	top, _ := f.scrollPanel(&bar).ScrollTrack()
+	offset := bar.Drag(y - f.panelY - top)
+	m.mouse.bar = bar
+	m.scrollTo(offset, f.visible)
+	return m
+}
+
+// View draws the screen at exactly its size: the logo, the entries in a
+// panel (or what keeps them from showing), the status line and the key
+// help, with what lies under the pointer highlighted and the open
+// confirmation on top. It only reads the model.
+func (m Marketplace) View() tea.View {
+	f := m.frame()
+	return tea.NewView(m.render(f, m.hoverTarget(f)))
+}
+
+// render draws frame f with target hover highlighted.
+func (m Marketplace) render(f mpFrame, hover mpTarget) string {
+	rows := make([]string, f.height)
+	put := func(y int, line string) {
+		if y >= 0 && y < len(rows) {
+			rows[y] = line
+		}
+	}
+	for i, line := range f.logo {
+		put(f.logoY+i, strings.Repeat(" ", f.logoX)+line)
+	}
+	bar := f.scrollbar(m.dragState(), hover.kind == mpTargetScrollbar)
+	panel := f.scrollPanel(&bar)
+	panel.Lines = m.panelLines(f, hover)
+	for i, line := range strings.Split(panel.Render(), "\n") {
+		put(f.panelY+i, line)
+	}
+	if m.status != "" {
+		put(f.statusY, " "+lsStyles.muted.Render(truncateLines(m.status, max(1, f.width-2))))
+	}
+	hint := -1
+	if hover.kind == mpTargetHint {
+		hint = hover.index
+	}
+	footer, _ := renderHints(f.hints, f.width-2, hint)
+	put(f.hintsY, " "+footer)
+	screen := strings.Join(fitLines(rows, f.width, f.height), "\n")
+	if f.dialog != nil {
+		button := -1
+		if hover.kind == mpTargetDialog {
+			button = hover.index
+		}
+		screen = f.dialog.place(screen, button)
+	}
+	return screen
+}
+
+// panelLines draws the panel's content: the entries on screen, or, centred,
+// the loading spinner or the error.
+func (m Marketplace) panelLines(f mpFrame, hover mpTarget) []string {
+	var note string
 	switch m.state {
 	case marketplaceLoading:
-		lines = append(lines, itemStyle.Render(t("common.loading")))
+		note = t("common.loading")
+		if len(m.spin.Spinner.Frames) > 0 {
+			// The frames carry their own trailing space; trimming it keeps
+			// one space before the text and the line truly centred.
+			note = lsStyles.accent.Render(strings.TrimSpace(m.spin.View())) + " " + note
+		}
 	case marketplaceError:
-		lines = append(lines, itemStyle.Render(mpErrorStyle.Render(t("common.error"))))
+		note = lsStyles.danger.Render(t("common.error"))
 	case marketplaceReady:
-		start, end := m.window()
-		for i := start; i < end; i++ {
-			entry := m.entries[i]
-			cursor := "  "
-			nameStyle := mpItemNameStyle
-			if i == m.cursor {
-				cursor = mpCursorStyle.Render("▌ ")
-				nameStyle = mpSelectedStyle
-			}
+		lines := make([]string, 0, (f.end-f.start)*mpEntryHeight)
+		for i := f.start; i < f.end; i++ {
+			selected := i == m.cursor
+			hovered := hover == mpTarget{kind: mpTargetEntry, index: i}
+			title, desc := m.entryRows(m.entries[i], f.listW, selected)
+			lines = append(lines, paintRow(title, f.listW, selected, hovered), paintRow(desc, f.listW, selected, hovered))
+		}
+		return lines
+	}
+	return append(make([]string, max(0, (f.listRows-1)/2)), lsCenter(note, f.listW))
+}
 
-			name := nameStyle.Render(entry.Title)
-			if m.installed[entry.Name] {
-				name += " " + mpInstalledStyle.Render(" "+t("marketplace.installed")+" ")
-			}
-			if entry.AuthorDisplayName != "" {
-				author := mpAuthorStyle.Render(" by " + entry.AuthorDisplayName)
-				if entry.AuthorVerified {
-					author += " " + mpVerifiedStyle.Render("✓")
-				}
-				name += author
-			}
-
-			// One row each, never wrapped: click mapping counts on it.
-			lines = append(lines,
-				fit(cursor+name),
-				fit("    "+mpItemDescStyle.Render(entry.Description)))
+// entryRows builds the two rows of entry e for a panel width cells wide:
+// the selection marker and the title (bold when selected), whether it is
+// installed and who wrote it (checked when verified), and the description
+// under the title.
+func (m Marketplace) entryRows(e plugins.PluginEntry, width int, selected bool) (title, desc string) {
+	name := fitLabel(e.Title, max(0, width-2))
+	if selected {
+		name = lsStyles.bold.Render(name)
+	}
+	title = selectionMarker(selected) + " " + name
+	if m.installed[e.Name] {
+		title += mpGap + lsStyles.success.Render(t("marketplace.installed"))
+	}
+	if e.AuthorDisplayName != "" {
+		title += mpGap + lsStyles.muted.Render(tpl("marketplace.install_author", map[string]interface{}{"author": e.AuthorDisplayName}))
+		if e.AuthorVerified {
+			title += " " + lsStyles.success.Render(mpVerifiedGlyph)
 		}
 	}
-
-	// Footer bar: scroll position + transient status, always pinned to the bottom
-	// so the keybind help line stays visible regardless of list length.
-	content := strings.Join(lines, "\n")
-	help := m.footerView()
-
-	// Pin the footer to the bottom: pad the body so it fills the available
-	// height, leaving the footer as the last visible rows.
-	gap := 2
-	if m.height > 0 {
-		usable := m.height - docStyle.GetVerticalMargins()
-		gap = max(1, usable-blockHeight(content)-blockHeight(help)+1)
-	}
-
-	rendered := docStyle.Render(content + strings.Repeat("\n", gap) + help)
-
-	// Confirmation overlay: prompt the user before deleting an installed plugin.
-	if m.confirmingDelete {
-		dialog := DialogBoxStyle.Render(
-			lipgloss.JoinVertical(lipgloss.Center,
-				dangerStyle.Render(t("marketplace.delete_confirm")),
-				accountEmailStyle.Render(m.deleteTarget),
-				helpStyle.Render("(y/n)"),
-			),
-		)
-		if m.width > 0 && m.height > 0 {
-			rendered = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, dialog, lipgloss.WithWhitespaceChars(" "))
-		} else {
-			rendered = "\n\n" + dialog
-		}
-	}
-
-	// Confirmation overlay: prompt the user before installing a plugin.
-	if m.confirmingInstall {
-		entry := m.installTarget
-		var lines []string
-		if entry.AuthorVerified {
-			lines = append(lines, mpSelectedStyle.Render(tpl("marketplace.install_confirm", map[string]interface{}{
-				"title": entry.Title,
-			})))
-		} else {
-			lines = append(lines, dangerStyle.Render(tpl("marketplace.install_confirm", map[string]interface{}{
-				"title": entry.Title,
-			})))
-			lines = append(lines, dangerStyle.Render(t("marketplace.unverified_warning")))
-		}
-		if entry.AuthorDisplayName != "" {
-			lines = append(lines, accountEmailStyle.Render(tpl("marketplace.install_author", map[string]interface{}{
-				"author": entry.AuthorDisplayName,
-			})))
-		}
-		lines = append(lines, helpStyle.Render("(y/n)"))
-		dialog := DialogBoxStyle.Render(
-			lipgloss.JoinVertical(lipgloss.Center, lines...),
-		)
-		if m.width > 0 && m.height > 0 {
-			rendered = lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, dialog, lipgloss.WithWhitespaceChars(" "))
-		} else {
-			rendered = "\n\n" + dialog
-		}
-	}
-
-	v := tea.NewView(rendered)
-	if config.MouseEnabled != nil && *config.MouseEnabled {
-		v.MouseMode = tea.MouseModeCellMotion
-	}
-	return v
+	desc = strings.Repeat(" ", mpDescIndent) + lsStyles.muted.Render(fitLabel(e.Description, max(0, width-mpDescIndent)))
+	return truncateLines(title, width), desc
 }

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 )
@@ -78,20 +80,36 @@ func TestEmailHelpKeepsDefaultWording(t *testing.T) {
 	}
 }
 
+// TestDraftsHelpShowsCustomKeys checks the key help the drafts screen
+// draws in its footer: it names the configured open and delete keys, and a
+// click on either hint presses that key.
 func TestDraftsHelpShowsCustomKeys(t *testing.T) {
 	setKeybinds(t, func(kb *config.KeybindsConfig) {
 		kb.Drafts.Open = "o"
 		kb.Drafts.Delete = "shift+d"
 	})
 
-	bindings := NewDrafts(nil).list.AdditionalShortHelpKeys()
-	got := make([]string, 0, len(bindings))
-	for _, b := range bindings {
-		got = append(got, b.Help().Key+": "+b.Help().Desc)
-	}
-	joined := strings.Join(got, " • ")
-	if !strings.Contains(joined, "\ue5fe o: open") || !strings.Contains(joined, "\uea81 shift+d: delete") {
-		t.Errorf("drafts help missing custom keys, got %q", joined)
+	d := newTestDrafts(3)
+	frame := d.View().Content
+	lines := strings.Split(ansi.Strip(frame), "\n")
+	footer := lines[len(lines)-1]
+	for _, hint := range []struct{ text, press string }{
+		{"o: " + i18nT("drafts.open"), "o"},
+		{"shift+d: " + i18nT("drafts.delete"), "shift+d"},
+	} {
+		x := strings.Index(footer, hint.text)
+		if x < 0 {
+			t.Errorf("the drafts footer does not show %q: %q", hint.text, footer)
+			continue
+		}
+		_, cmd := d.Update(tea.MouseClickMsg{X: ansi.StringWidth(footer[:x]), Y: len(lines) - 1, Button: tea.MouseLeft})
+		if cmd == nil {
+			t.Errorf("a click on %q pressed nothing", hint.text)
+			continue
+		}
+		if key, ok := cmd().(tea.KeyPressMsg); !ok || key.String() != hint.press {
+			t.Errorf("a click on %q pressed %v, want %q", hint.text, cmd(), hint.press)
+		}
 	}
 }
 

@@ -171,7 +171,8 @@
       "title": "Account Settings",
       "no_accounts": "No accounts configured.",
       "add_account": "Add New Account",
-      "help": "↑/↓: navigate • enter: edit crypto config • e: edit server • s: edit signature • d: delete"
+      "help": "↑/↓: navigate • enter: edit crypto config • e: edit server • s: edit signature • d: delete",
+      "delete_confirm": "Delete account?"
     },
     "settings_theme": {
       "title": "Theme",
@@ -234,7 +235,8 @@
       "strength_strong": "strong",
       "error_empty": "Password cannot be empty",
       "error_mismatch": "Passwords do not match",
-      "help": "tab: next • enter: save"
+      "help": "tab: next • enter: save",
+      "help_enabled": "enter: disable"
     },
     "password_prompt": {
       "title": "Matcha is locked",
@@ -280,6 +282,41 @@
       "install_author": "by {author}",
       "unverified_warning": "Unverified author. Install at your own risk.",
       "help": "{NavVim}: navigate • enter: install • d: delete • {Cancel}: back"
+    },
+    "drafts": {
+      "title": "Drafts",
+      "no_subject": "(no subject)",
+      "no_recipient": "(no recipient)",
+      "to": "To: {to}",
+      "empty": "No drafts saved.",
+      "empty_hint": "Press {Cancel} to go back.",
+      "no_matches": "No drafts match the filter.",
+      "filter_placeholder": "filter drafts",
+      "delete_confirm": "Delete this draft?",
+      "open": "open",
+      "delete": "delete",
+      "apply_filter": "apply filter",
+      "cancel_filter": "cancel",
+      "clear_filter": "clear filter",
+      "back": "back"
+    },
+    "filepicker": {
+      "title": "Select a File",
+      "save_title": "Export Email — Choose Save Location",
+      "go_to": "Go to:",
+      "go_to_placeholder": "Type a path and press Enter...",
+      "go_to_hint": "go to path",
+      "go_to_help": "enter: go to path • esc: cancel",
+      "export_as": "Export as:",
+      "filename_placeholder": "filename...",
+      "no_filename": "(empty)",
+      "empty_dir": "(empty directory)",
+      "no_subdirs": "(no subdirectories — press 's' to save here)",
+      "help": "↑/↓: navigate • enter: select • backspace: up • /: go to path • ~: home • h: {hidden} • esc: cancel",
+      "save_help": "↑/↓: navigate • enter: open dir • s: type filename • backspace: up • ~: home • h: {hidden} • esc: cancel",
+      "save_editing_help": "enter: save • esc: cancel editing",
+      "show_hidden": "show hidden",
+      "hide_hidden": "hide hidden"
     },
     "time": {
       "just_now": "just now",

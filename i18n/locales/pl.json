@@ -168,7 +168,8 @@
       "title": "Ustawienia Kont",
       "no_accounts": "Brak skonfigurowanych kont.",
       "add_account": "Dodaj Nowe Konto",
-      "help": "↑/↓: nawigacja • enter: edytuj konfigurację szyfrowania • e: edytuj serwer • s: edytuj podpis • d: usuń"
+      "help": "↑/↓: nawigacja • enter: edytuj konfigurację szyfrowania • e: edytuj serwer • s: edytuj podpis • d: usuń",
+      "delete_confirm": "Usunąć konto?"
     },
     "settings_theme": {
       "title": "Motyw",
@@ -231,7 +232,8 @@
       "strength_strong": "silne",
       "error_empty": "Hasło nie może być puste",
       "error_mismatch": "Hasła nie pasują do siebie",
-      "help": "tab: następny • enter: zapisz"
+      "help": "tab: następny • enter: zapisz",
+      "help_enabled": "enter: wyłącz"
     },
     "password_prompt": {
       "title": "Matcha jest zablokowana",
@@ -277,6 +279,41 @@
       "install_author": "autor: {author}",
       "unverified_warning": "Niezweryfikowany autor. Instalujesz na własne ryzyko.",
       "help": "{NavVim}: nawigacja • enter: instaluj • d: usuń • {Cancel}: wstecz"
+    },
+    "drafts": {
+      "title": "Szkice",
+      "no_subject": "(brak tematu)",
+      "no_recipient": "(brak odbiorcy)",
+      "to": "Do: {to}",
+      "empty": "Brak zapisanych szkiców.",
+      "empty_hint": "Naciśnij {Cancel}, aby wrócić.",
+      "no_matches": "Żaden szkic nie pasuje do filtra.",
+      "filter_placeholder": "filtruj szkice",
+      "delete_confirm": "Usunąć ten szkic?",
+      "open": "otwórz",
+      "delete": "usuń",
+      "apply_filter": "zastosuj filtr",
+      "cancel_filter": "anuluj",
+      "clear_filter": "wyczyść filtr",
+      "back": "wstecz"
+    },
+    "filepicker": {
+      "title": "Wybierz plik",
+      "save_title": "Eksportuj e-mail — wybierz miejsce zapisu",
+      "go_to": "Przejdź do:",
+      "go_to_placeholder": "Wpisz ścieżkę i naciśnij Enter...",
+      "go_to_hint": "przejdź do ścieżki",
+      "go_to_help": "enter: przejdź do ścieżki • esc: anuluj",
+      "export_as": "Eksportuj jako:",
+      "filename_placeholder": "nazwa pliku...",
+      "no_filename": "(puste)",
+      "empty_dir": "(pusty katalog)",
+      "no_subdirs": "(brak podkatalogów — naciśnij 's', aby zapisać tutaj)",
+      "help": "↑/↓: nawigacja • enter: wybierz • backspace: w górę • /: przejdź do ścieżki • ~: katalog domowy • h: {hidden} • esc: anuluj",
+      "save_help": "↑/↓: nawigacja • enter: otwórz katalog • s: wpisz nazwę pliku • backspace: w górę • ~: katalog domowy • h: {hidden} • esc: anuluj",
+      "save_editing_help": "enter: zapisz • esc: przerwij edycję",
+      "show_hidden": "pokaż ukryte",
+      "hide_hidden": "nie pokazuj ukrytych"
     },
     "time": {
       "just_now": "właśnie teraz",

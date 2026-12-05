@@ -159,7 +159,8 @@
       "title": "账户设置",
       "no_accounts": "未配置账户。",
       "add_account": "添加新账户",
-      "help": "↑/↓: 导航 • enter: 编辑加密配置 • e: 编辑服务器 • s: 编辑签名 • d: 删除"
+      "help": "↑/↓: 导航 • enter: 编辑加密配置 • e: 编辑服务器 • s: 编辑签名 • d: 删除",
+      "delete_confirm": "删除账户？"
     },
     "settings_theme": {
       "title": "主题",
@@ -219,7 +220,8 @@
       "strength_strong": "强",
       "error_empty": "密码不能为空",
       "error_mismatch": "密码不匹配",
-      "help": "tab: 下一项 • enter: 保存"
+      "help": "tab: 下一项 • enter: 保存",
+      "help_enabled": "enter: 禁用"
     },
     "password_prompt": {
       "title": "Matcha已锁定",
@@ -265,6 +267,41 @@
       "install_author": "作者：{author}",
       "unverified_warning": "未验证的作者。安装风险自负。",
       "help": "{NavVim}: 导航 • enter: 安装 • d: 删除 • {Cancel}: 返回"
+    },
+    "drafts": {
+      "title": "草稿",
+      "no_subject": "(无主题)",
+      "no_recipient": "(无收件人)",
+      "to": "收件人：{to}",
+      "empty": "没有已保存的草稿。",
+      "empty_hint": "按 {Cancel} 返回。",
+      "no_matches": "没有符合筛选条件的草稿。",
+      "filter_placeholder": "筛选草稿",
+      "delete_confirm": "删除此草稿？",
+      "open": "打开",
+      "delete": "删除",
+      "apply_filter": "应用筛选",
+      "cancel_filter": "取消",
+      "clear_filter": "清除筛选",
+      "back": "返回"
+    },
+    "filepicker": {
+      "title": "选择文件",
+      "save_title": "导出邮件 — 选择保存位置",
+      "go_to": "转到：",
+      "go_to_placeholder": "输入路径并按 Enter...",
+      "go_to_hint": "转到路径",
+      "go_to_help": "enter: 转到路径 • esc: 取消",
+      "export_as": "导出为：",
+      "filename_placeholder": "文件名...",
+      "no_filename": "(空)",
+      "empty_dir": "(空目录)",
+      "no_subdirs": "(没有子目录 — 按 's' 保存在此处)",
+      "help": "↑/↓: 导航 • enter: 选择 • backspace: 上一级 • /: 转到路径 • ~: 主目录 • h: {hidden} • esc: 取消",
+      "save_help": "↑/↓: 导航 • enter: 打开目录 • s: 输入文件名 • backspace: 上一级 • ~: 主目录 • h: {hidden} • esc: 取消",
+      "save_editing_help": "enter: 保存 • esc: 取消编辑",
+      "show_hidden": "显示隐藏文件",
+      "hide_hidden": "不显示隐藏文件"
     },
     "time": {
       "just_now": "刚刚",

@@ -48,12 +48,7 @@ func RebuildStyles() {
 	selectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Accent)
 
 	// settings.go
-	accountItemStyle = lipgloss.NewStyle().PaddingLeft(2)
-	selectedAccountItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Accent).Bold(true)
 	accountEmailStyle = lipgloss.NewStyle().Foreground(t.Secondary)
-	dangerStyle = lipgloss.NewStyle().Foreground(t.Danger)
-	settingsFocusedStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	settingsBlurredStyle = lipgloss.NewStyle().Foreground(t.Secondary)
 
 	// composer.go
 	suggestionStyle = lipgloss.NewStyle().Foreground(t.Secondary)
@@ -69,42 +64,8 @@ func RebuildStyles() {
 	// inbox_styles.go: the mail screen (inbox, sidebar, folder overlays).
 	rebuildInboxStyles()
 
-	// filepicker.go
-	filePickerItemStyle = lipgloss.NewStyle().PaddingLeft(2)
-	filePickerSelectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Accent)
-	directoryStyle = lipgloss.NewStyle().Foreground(t.Directory)
-	fileSizeStyle = lipgloss.NewStyle().Foreground(t.Secondary)
-
-	// marketplace.go
-	mpTitleStyle = lipgloss.NewStyle().
-		Foreground(t.AccentText).
-		Background(t.AccentDark).
-		Padding(0, 1)
-	mpItemNameStyle = lipgloss.NewStyle().
-		Foreground(t.Secondary).
-		Bold(true)
-	mpItemDescStyle = lipgloss.NewStyle().
-		Foreground(t.SubtleText)
-	mpInstalledStyle = lipgloss.NewStyle().
-		Foreground(t.AccentDark).
-		Background(t.Accent).
-		Padding(0, 1)
-	mpSelectedStyle = lipgloss.NewStyle().
-		Foreground(t.Accent).
-		Bold(true)
-	mpCursorStyle = lipgloss.NewStyle().
-		Foreground(t.Accent)
-	mpStatusStyle = lipgloss.NewStyle().
-		Foreground(t.Tip)
-	mpErrorStyle = lipgloss.NewStyle().
-		Foreground(t.Danger)
-	mpFooterStyle = lipgloss.NewStyle().
-		Foreground(t.SubtleText)
-	mpAuthorStyle = lipgloss.NewStyle().
-		Foreground(t.SubtleText)
-	mpVerifiedStyle = lipgloss.NewStyle().
-		Foreground(t.Accent).
-		Bold(true)
+	// list_screens.go
+	rebuildListScreenStyles()
 }
 
 // ThemedTextInputStyles returns textinput.Styles using the active theme colors.

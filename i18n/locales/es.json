@@ -168,7 +168,8 @@
       "title": "Configuración de Cuentas",
       "no_accounts": "No hay cuentas configuradas.",
       "add_account": "Agregar Nueva Cuenta",
-      "help": "↑/↓: navegar • enter: editar config. de cifrado • e: editar servidor • s: editar firma • d: eliminar"
+      "help": "↑/↓: navegar • enter: editar config. de cifrado • e: editar servidor • s: editar firma • d: eliminar",
+      "delete_confirm": "¿Eliminar cuenta?"
     },
     "settings_theme": {
       "title": "Tema",
@@ -231,7 +232,8 @@
       "strength_strong": "fuerte",
       "error_empty": "La contraseña no puede estar vacía",
       "error_mismatch": "Las contraseñas no coinciden",
-      "help": "tab: siguiente • enter: guardar"
+      "help": "tab: siguiente • enter: guardar",
+      "help_enabled": "enter: deshabilitar"
     },
     "password_prompt": {
       "title": "Matcha está bloqueado",
@@ -277,6 +279,41 @@
       "install_author": "por {author}",
       "unverified_warning": "Autor no verificado. Instala bajo tu propia responsabilidad.",
       "help": "{NavVim}: navegar • enter: instalar • d: eliminar • {Cancel}: atrás"
+    },
+    "drafts": {
+      "title": "Borradores",
+      "no_subject": "(sin asunto)",
+      "no_recipient": "(sin destinatario)",
+      "to": "Para: {to}",
+      "empty": "No hay borradores guardados.",
+      "empty_hint": "Pulsa {Cancel} para volver.",
+      "no_matches": "Ningún borrador coincide con el filtro.",
+      "filter_placeholder": "filtrar borradores",
+      "delete_confirm": "¿Eliminar este borrador?",
+      "open": "abrir",
+      "delete": "eliminar",
+      "apply_filter": "aplicar filtro",
+      "cancel_filter": "cancelar",
+      "clear_filter": "quitar filtro",
+      "back": "atrás"
+    },
+    "filepicker": {
+      "title": "Seleccionar un archivo",
+      "save_title": "Exportar correo — Elegir ubicación",
+      "go_to": "Ir a:",
+      "go_to_placeholder": "Escribe una ruta y pulsa Enter...",
+      "go_to_hint": "ir a una ruta",
+      "go_to_help": "enter: ir a la ruta • esc: cancelar",
+      "export_as": "Exportar como:",
+      "filename_placeholder": "nombre de archivo...",
+      "no_filename": "(vacío)",
+      "empty_dir": "(directorio vacío)",
+      "no_subdirs": "(sin subdirectorios — pulsa 's' para guardar aquí)",
+      "help": "↑/↓: navegar • enter: seleccionar • backspace: subir • /: ir a una ruta • ~: inicio • h: {hidden} • esc: cancelar",
+      "save_help": "↑/↓: navegar • enter: abrir carpeta • s: escribir nombre • backspace: subir • ~: inicio • h: {hidden} • esc: cancelar",
+      "save_editing_help": "enter: guardar • esc: dejar de editar",
+      "show_hidden": "mostrar ocultos",
+      "hide_hidden": "esconder ocultos"
     },
     "time": {
       "just_now": "justo ahora",

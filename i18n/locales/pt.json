@@ -162,7 +162,8 @@
       "title": "Configurações de Contas",
       "no_accounts": "Nenhuma conta configurada.",
       "add_account": "Adicionar Nova Conta",
-      "help": "↑/↓: navegar • enter: editar config. de criptografia • e: editar servidor • s: editar assinatura • d: excluir"
+      "help": "↑/↓: navegar • enter: editar config. de criptografia • e: editar servidor • s: editar assinatura • d: excluir",
+      "delete_confirm": "Excluir conta?"
     },
     "settings_theme": {
       "title": "Tema",
@@ -223,7 +224,8 @@
       "strength_strong": "forte",
       "error_empty": "A senha não pode estar vazia",
       "error_mismatch": "As senhas não coincidem",
-      "help": "tab: próximo • enter: salvar"
+      "help": "tab: próximo • enter: salvar",
+      "help_enabled": "enter: desativar"
     },
     "password_prompt": {
       "title": "Matcha está bloqueado",
@@ -269,6 +271,41 @@
       "install_author": "por {author}",
       "unverified_warning": "Autor não verificado. Instale por sua conta e risco.",
       "help": "{NavVim}: navegar • enter: instalar • d: excluir • {Cancel}: voltar"
+    },
+    "drafts": {
+      "title": "Rascunhos",
+      "no_subject": "(sem assunto)",
+      "no_recipient": "(sem destinatário)",
+      "to": "Para: {to}",
+      "empty": "Nenhum rascunho salvo.",
+      "empty_hint": "Pressione {Cancel} para voltar.",
+      "no_matches": "Nenhum rascunho corresponde ao filtro.",
+      "filter_placeholder": "filtrar rascunhos",
+      "delete_confirm": "Excluir este rascunho?",
+      "open": "abrir",
+      "delete": "excluir",
+      "apply_filter": "aplicar filtro",
+      "cancel_filter": "cancelar",
+      "clear_filter": "limpar filtro",
+      "back": "voltar"
+    },
+    "filepicker": {
+      "title": "Selecionar um arquivo",
+      "save_title": "Exportar e-mail — Escolher local para salvar",
+      "go_to": "Ir para:",
+      "go_to_placeholder": "Digite um caminho e pressione Enter...",
+      "go_to_hint": "ir para um caminho",
+      "go_to_help": "enter: ir para o caminho • esc: cancelar",
+      "export_as": "Exportar como:",
+      "filename_placeholder": "nome do arquivo...",
+      "no_filename": "(vazio)",
+      "empty_dir": "(diretório vazio)",
+      "no_subdirs": "(sem subdiretórios — pressione 's' para salvar aqui)",
+      "help": "↑/↓: navegar • enter: selecionar • backspace: subir • /: ir para um caminho • ~: início • h: {hidden} • esc: cancelar",
+      "save_help": "↑/↓: navegar • enter: abrir pasta • s: digitar nome • backspace: subir • ~: início • h: {hidden} • esc: cancelar",
+      "save_editing_help": "enter: salvar • esc: parar de editar",
+      "show_hidden": "mostrar ocultos",
+      "hide_hidden": "esconder ocultos"
     },
     "time": {
       "just_now": "agora mesmo",
