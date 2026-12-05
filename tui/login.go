@@ -2,12 +2,9 @@ package tui
 
 import (
 	"strconv"
-	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/floatpane/matcha/theme"
 )
 
 // Supported account protocols.
@@ -18,8 +15,8 @@ const (
 	protocolMaildir = "maildir"
 )
 
-// loginProtocols are the selectable protocols shown in the protocol combobox,
-// in cycle order.
+// loginProtocols are the selectable protocols shown in the protocol control
+// (see renderProtocol), in cycle order.
 var loginProtocols = []string{protocolIMAP, protocolJMAP, protocolPOP3, protocolMaildir}
 
 // Login holds the state for the login/add account form.
@@ -35,6 +32,14 @@ type Login struct {
 	height     int
 
 	oauthStatus []string
+
+	// freeScroll is set while the user scrolls the form with the mouse
+	// (wheel or scrollbar): scroll is then the first form row drawn.
+	// Otherwise the form follows the focused field (see loginLayout).
+	freeScroll bool
+	scroll     int
+	scrollbar  Scrollbar
+	pointer    pointerPos
 }
 
 const (
@@ -67,76 +72,61 @@ func NewLogin(hideTips bool) *Login {
 	}
 
 	tiStyles := ThemedTextInputStyles()
-	var t textinput.Model
 	for i := range m.inputs {
-		t = textinput.New()
-		t.CharLimit = 128
-		t.SetStyles(tiStyles)
+		in := textinput.New()
+		in.CharLimit = 128
+		in.Prompt = "" // the label column names the field instead
+		in.Placeholder = loginPlaceholder(i)
+		in.SetStyles(tiStyles)
 
 		switch i {
 		case inputProtocol:
-			// Rendered as a combobox (see viewProtocolCombobox); the textinput
-			// is only used to hold the selected value. Seed a default so a
+			// Drawn as the protocol control (see renderProtocol); the
+			// textinput only holds the selected value. Seed a default so a
 			// protocol is always selected.
-			t.SetValue(loginProtocols[0])
-			t.Prompt = "🌐 > "
-		case inputProvider:
-			t.Placeholder = "Provider (gmail, outlook, icloud, or custom)"
-			t.Prompt = "🏢 > "
-		case inputName:
-			t.Placeholder = "Display Name"
-			t.Prompt = "👤 > "
-		case inputEmail:
-			t.Placeholder = "Username"
-			t.Prompt = "🏠 > "
-		case inputFetchEmail:
-			t.Placeholder = "Email Address (comma-separated for multiple)"
-			t.Prompt = "📧 > "
-		case inputSendAsEmail:
-			t.Placeholder = "Send As Email (optional From header override)"
-			t.Prompt = "✉️ > "
-		case inputAuthMethod:
-			t.Placeholder = "Auth Method (password, oauth2, or token)"
-			t.Prompt = "🔐 > "
+			in.SetValue(loginProtocols[0])
 		case inputPassword:
-			t.Placeholder = "Password / App Password"
-			t.EchoMode = textinput.EchoPassword
-			t.Prompt = "🔑 > "
-		case inputIMAPServer:
-			t.Placeholder = "IMAP Server (e.g., imap.example.com)"
-			t.Prompt = "📥 > "
-		case inputIMAPPort:
-			t.Placeholder = "IMAP Port (default: 993)"
-			t.Prompt = "🔢 > "
-		case inputSMTPServer:
-			t.Placeholder = "SMTP Server (e.g., smtp.example.com)"
-			t.Prompt = "📤 > "
-		case inputSMTPPort:
-			t.Placeholder = "SMTP Port (default: 587)"
-			t.Prompt = "🔢 > "
-		case inputInsecure:
-			t.Placeholder = "Insecure (true/false) - Skip TLS verification"
-			t.Prompt = "🔓 > "
-		case inputCatchAll:
-			t.Placeholder = "Catch-All (true/false) - Show all inbox messages"
-			t.Prompt = "📬 > "
-		case inputJMAPEndpoint:
-			t.Placeholder = "JMAP Session URL (e.g., https://api.fastmail.com/jmap/session)"
-			t.Prompt = "🔗 > "
-		case inputPOP3Server:
-			t.Placeholder = "POP3 Server (e.g., pop.example.com)"
-			t.Prompt = "📥 > "
-		case inputPOP3Port:
-			t.Placeholder = "POP3 Port (default: 995)"
-			t.Prompt = "🔢 > "
-		case inputMaildirPath:
-			t.Placeholder = "Maildir Path (e.g., ~/Mail or /var/mail/user)"
-			t.Prompt = "📁 > "
+			in.EchoMode = textinput.EchoPassword
 		}
-		m.inputs[i] = t
+		m.inputs[i] = in
 	}
 
 	return m
+}
+
+// loginExamples are the placeholders of the fields whose values are not
+// words, by input index: an example of what to type, as the label column
+// already names the field. They read the same in every language.
+var loginExamples = [inputCount]string{
+	inputProvider:     "gmail, outlook, icloud, custom",
+	inputFetchEmail:   "me@icloud.com, me@mac.com",
+	inputSendAsEmail:  "alias@example.com",
+	inputAuthMethod:   "password, oauth2, token",
+	inputIMAPServer:   "imap.example.com",
+	inputIMAPPort:     "993",
+	inputSMTPServer:   "smtp.example.com",
+	inputSMTPPort:     "587",
+	inputInsecure:     "true / false",
+	inputCatchAll:     "true / false",
+	inputJMAPEndpoint: "https://api.fastmail.com/jmap/session",
+	inputPOP3Server:   "pop.example.com",
+	inputPOP3Port:     "995",
+	inputMaildirPath:  "~/Mail",
+}
+
+// loginPlaceholder returns the placeholder of input field: a hint of what
+// to type rather than the field's name, which its label already shows.
+func loginPlaceholder(field int) string {
+	switch field {
+	case inputName:
+		return t("login.display_name_placeholder")
+	case inputEmail:
+		return t("login.email_placeholder")
+	case inputPassword:
+		return t("login.password_placeholder")
+	default:
+		return loginExamples[field]
+	}
 }
 
 // Init initializes the login model.
@@ -211,105 +201,124 @@ func (m *Login) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Never hand the inputs a negative width: bubbles' textinput panics
-		// rendering its placeholder on tiny terminals otherwise.
-		for i := range m.inputs {
-			m.inputs[i].SetWidth(max(msg.Width-6, 1))
-		}
+		m.sizeInputs()
+
+	case tea.MouseClickMsg:
+		return m, m.handleClick(msg)
+
+	case tea.MouseWheelMsg:
+		m.handleWheel(msg)
+		return m, nil
+
+	case tea.MouseMotionMsg:
+		// Only motion with a button held reaches Update: a scrollbar drag.
+		m.handleDrag(msg)
+		return m, nil
+
+	case tea.MouseReleaseMsg:
+		m.scrollbar.Release()
+		return m, nil
 
 	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "esc":
-			return m, func() tea.Msg { return GoToChoiceMenuMsg{} }
-
-		case keyLeft, keyRight, "h", "l", "space":
-			// On the protocol combobox, left/right (or h/l, space) cycle the
-			// selection instead of editing text. Elsewhere, fall through so the
-			// focused textinput handles the key normally.
-			if m.focusIndex == inputProtocol {
-				if msg.String() == keyLeft || msg.String() == "h" {
-					m.cycleProtocol(-1)
-				} else {
-					m.cycleProtocol(1)
-				}
-				return m, nil
-			}
-
-		case "ctrl+v":
-			// Toggle password visibility while focused on the password field,
-			// so typos in app-passwords are catchable without retyping.
-			if m.focusIndex == inputPassword {
-				if m.inputs[inputPassword].EchoMode == textinput.EchoPassword {
-					m.inputs[inputPassword].EchoMode = textinput.EchoNormal
-				} else {
-					m.inputs[inputPassword].EchoMode = textinput.EchoPassword
-				}
-				return m, nil
-			}
-
-		case keyEnter:
-			m.updateFlags()
-			visible := m.visibleFields()
-			lastField := visible[len(visible)-1]
-
-			if m.focusIndex == lastField {
-				return m, m.submitForm()
-			}
-			fallthrough
-
-		case "tab", keyShiftTab, "up", keyDown:
-			s := msg.String()
-			m.updateFlags()
-			visible := m.visibleFields()
-
-			// Find current position in visible fields
-			curPos := 0
-			for i, f := range visible {
-				if f == m.focusIndex {
-					curPos = i
-					break
-				}
-			}
-
-			if s == "up" || s == keyShiftTab {
-				curPos--
-			} else {
-				curPos++
-			}
-
-			if curPos >= len(visible) {
-				curPos = 0
-			} else if curPos < 0 {
-				curPos = len(visible) - 1
-			}
-
-			m.focusIndex = visible[curPos]
-
-			cmds := make([]tea.Cmd, len(m.inputs))
-			for i := 0; i < len(m.inputs); i++ {
-				if i == m.focusIndex {
-					cmds[i] = m.inputs[i].Focus()
-				} else {
-					m.inputs[i].Blur()
-				}
-			}
-			return m, tea.Batch(cmds...)
+		m.freeScroll = false // the form follows the focus again
+		if model, cmd, done := m.handleKey(msg); done {
+			return model, cmd
 		}
 	}
 
-	// Update the focused input field. The protocol field is a combobox, not a
-	// text field, so it never consumes raw input here.
-	var cmds = make([]tea.Cmd, len(m.inputs))
-	for i := range m.inputs {
-		if i == inputProtocol {
-			continue
-		}
-		m.inputs[i], cmds[i] = m.inputs[i].Update(msg)
+	// Update the focused input field. The protocol field is the protocol
+	// control, not a text field, so it never consumes raw input here. The
+	// other inputs are blurred and would ignore the message anyway.
+	var cmd tea.Cmd
+	if m.focusIndex != inputProtocol {
+		m.inputs[m.focusIndex], cmd = m.inputs[m.focusIndex].Update(msg)
 	}
 
 	m.updateFlags()
 
-	return m, tea.Batch(cmds...)
+	return m, cmd
+}
+
+// handleKey handles the keys the form itself owns: leaving it, the protocol
+// control, the password visibility toggle and moving between fields. It
+// reports false for keys the focused input should type.
+func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	switch msg.String() {
+	case "esc":
+		return m, func() tea.Msg { return GoToChoiceMenuMsg{} }, true
+
+	case keyLeft, keyRight, "h", "l", "space":
+		// On the protocol control, left/right (or h/l, space) cycle the
+		// selection instead of editing text. Elsewhere, fall through so the
+		// focused textinput handles the key normally.
+		if m.focusIndex == inputProtocol {
+			if msg.String() == keyLeft || msg.String() == "h" {
+				m.cycleProtocol(-1)
+			} else {
+				m.cycleProtocol(1)
+			}
+			m.updateFlags()
+			return m, nil, true
+		}
+
+	case "ctrl+v":
+		// Toggle password visibility while focused on the password field,
+		// so typos in app-passwords are catchable without retyping.
+		if m.focusIndex == inputPassword {
+			if m.inputs[inputPassword].EchoMode == textinput.EchoPassword {
+				m.inputs[inputPassword].EchoMode = textinput.EchoNormal
+			} else {
+				m.inputs[inputPassword].EchoMode = textinput.EchoPassword
+			}
+			return m, nil, true
+		}
+
+	case keyEnter:
+		m.updateFlags()
+		visible := m.visibleFields()
+		if m.focusIndex == visible[len(visible)-1] {
+			return m, m.submitForm(), true
+		}
+		return m, m.moveFocus(1), true
+
+	case "tab", keyDown:
+		return m, m.moveFocus(1), true
+
+	case keyShiftTab, "up":
+		return m, m.moveFocus(-1), true
+	}
+	return m, nil, false
+}
+
+// moveFocus moves the focus delta visible fields on, wrapping around.
+func (m *Login) moveFocus(delta int) tea.Cmd {
+	m.updateFlags()
+	visible := m.visibleFields()
+
+	// Find current position in visible fields
+	curPos := 0
+	for i, f := range visible {
+		if f == m.focusIndex {
+			curPos = i
+			break
+		}
+	}
+	curPos = (curPos + delta + len(visible)) % len(visible)
+	return m.focusField(visible[curPos])
+}
+
+// focusField focuses input field and blurs every other one.
+func (m *Login) focusField(field int) tea.Cmd {
+	m.focusIndex = field
+	var cmd tea.Cmd
+	for i := range m.inputs {
+		if i == field {
+			cmd = m.inputs[i].Focus()
+		} else {
+			m.inputs[i].Blur()
+		}
+	}
+	return cmd
 }
 
 // updateFlags recalculates showCustom and useOAuth2 from current inputs.
@@ -327,7 +336,7 @@ func (m *Login) updateFlags() {
 	if m.protocol() == protocolJMAP && (authMethod == "token" || authMethod == "") {
 		m.inputs[inputPassword].Placeholder = "API Token"
 	} else {
-		m.inputs[inputPassword].Placeholder = "Password / App Password"
+		m.inputs[inputPassword].Placeholder = loginPlaceholder(inputPassword)
 	}
 }
 
@@ -393,128 +402,6 @@ func (m *Login) submitForm() func() tea.Msg {
 	}
 }
 
-// viewProtocolCombobox renders the protocol selector as a segmented combobox,
-// highlighting the current selection and dimming the alternatives.
-func (m *Login) viewProtocolCombobox() string {
-	th := theme.ActiveTheme
-	focused := m.focusIndex == inputProtocol
-	cur := m.protocol()
-
-	promptColor := th.MutedText
-	if focused {
-		promptColor = th.AccentText
-	}
-	prompt := lipgloss.NewStyle().Foreground(promptColor).Render("🌐 > ")
-
-	selStyle := lipgloss.NewStyle().Foreground(th.Accent).Bold(true)
-	optStyle := lipgloss.NewStyle().Foreground(th.DimText)
-
-	parts := make([]string, len(loginProtocols))
-	for i, p := range loginProtocols {
-		switch {
-		case p == cur && focused:
-			parts[i] = selStyle.Render("‹ " + p + " ›")
-		case p == cur:
-			parts[i] = selStyle.Render("  " + p + "  ")
-		default:
-			parts[i] = optStyle.Render("  " + p + "  ")
-		}
-	}
-
-	return prompt + strings.Join(parts, "")
-}
-
-// loginRow is one rendered piece of the form and the input it belongs to.
-type loginRow struct {
-	view  string
-	field int // input index, or -1 for headers and notes
-}
-
-func (m *Login) inputRow(field int) loginRow {
-	return loginRow{view: m.inputs[field].View(), field: field}
-}
-
-func loginNote(view string) loginRow {
-	return loginRow{view: view, field: -1}
-}
-
-// protocolFieldViews returns the rendered input fields specific to the given
-// protocol, in display order.
-func (m *Login) protocolFieldViews(proto string) []loginRow {
-	common := []loginRow{
-		m.inputRow(inputName),
-		m.inputRow(inputEmail),
-		m.inputRow(inputFetchEmail),
-		m.inputRow(inputSendAsEmail),
-		m.inputRow(inputCatchAll),
-	}
-
-	switch proto {
-	case protocolJMAP:
-		return append(common,
-			m.inputRow(inputAuthMethod),
-			m.inputRow(inputPassword),
-			loginNote(""),
-			loginNote(listHeader.Render("JMAP Settings:")),
-			m.inputRow(inputJMAPEndpoint),
-		)
-	case protocolPOP3:
-		return append(common,
-			m.inputRow(inputPassword),
-			loginNote(""),
-			loginNote(listHeader.Render("POP3 Server Settings:")),
-			m.inputRow(inputPOP3Server),
-			m.inputRow(inputPOP3Port),
-			loginNote(""),
-			loginNote(listHeader.Render("SMTP Settings (for sending):")),
-			m.inputRow(inputSMTPServer),
-			m.inputRow(inputSMTPPort),
-			m.inputRow(inputInsecure),
-		)
-	case protocolMaildir:
-		return append(common,
-			loginNote(""),
-			loginNote(listHeader.Render("Maildir Settings:")),
-			m.inputRow(inputMaildirPath),
-		)
-	default:
-		return m.imapFieldViews(common)
-	}
-}
-
-// imapFieldViews renders the IMAP-specific fields (provider selector, optional
-// OAuth2/password, and custom server settings) appended after the common fields.
-func (m *Login) imapFieldViews(common []loginRow) []loginRow {
-	provider := m.inputs[inputProvider].Value()
-	hasOAuth := provider == "gmail" || provider == "outlook"
-
-	views := append([]loginRow{m.inputRow(inputProvider)}, common...)
-
-	if hasOAuth {
-		views = append(views, m.inputRow(inputAuthMethod))
-	}
-
-	if !m.useOAuth2 {
-		views = append(views, m.inputRow(inputPassword))
-	} else {
-		views = append(views, loginNote(accountEmailStyle.Render("OAuth2 selected — browser authorization will open after submit")))
-	}
-
-	if m.showCustom {
-		views = append(views,
-			loginNote(""),
-			loginNote(accountEmailStyle.Render("Custom provider selected - configure server settings below")),
-			m.inputRow(inputIMAPServer),
-			m.inputRow(inputIMAPPort),
-			m.inputRow(inputSMTPServer),
-			m.inputRow(inputSMTPPort),
-			m.inputRow(inputInsecure),
-		)
-	}
-
-	return views
-}
-
 // tipText returns the contextual tip for the focused field.
 func (m *Login) tipText() string {
 	switch m.focusIndex {
@@ -559,99 +446,6 @@ func (m *Login) tipText() string {
 		return "Local path to a Maildir directory (cur/new/tmp). Subfolders use .Foldername (Maildir++)."
 	}
 	return ""
-}
-
-// wrapToWidth word-wraps s to the form width (no-op while the size is unknown).
-func (m *Login) wrapToWidth(s string) string {
-	if m.width <= 0 {
-		return s
-	}
-	return lipgloss.Wrap(s, m.width, "")
-}
-
-// oauthStatusView renders one OAuth progress line wrapped to the width. A URL
-// in the line becomes an OSC 8 hyperlink on every wrapped segment, so the
-// authorization link stays clickable even though it spans several rows.
-func (m *Login) oauthStatusView(line string) string {
-	style := accountEmailStyle
-	if i := strings.Index(line, "://"); i > 0 {
-		start := strings.LastIndexAny(line[:i], " \t") + 1
-		end := len(line)
-		if j := strings.IndexAny(line[start:], " \t"); j >= 0 {
-			end = start + j
-		}
-		style = style.Hyperlink(line[start:end])
-	}
-	segments := strings.Split(m.wrapToWidth(line), "\n")
-	for i, s := range segments {
-		segments[i] = style.Render(s)
-	}
-	return strings.Join(segments, "\n")
-}
-
-// View renders the login form. When the form is taller than the window, the
-// rows scroll so the focused field (or, during an OAuth flow, its progress
-// output) stays visible above the tip and help lines.
-func (m *Login) View() tea.View {
-	title := "Add Account"
-	if m.isEditMode {
-		title = "Edit Account"
-	}
-
-	var rows []loginRow // one entry per rendered line
-	add := func(view string, field int) {
-		for _, l := range strings.Split(view, "\n") {
-			rows = append(rows, loginRow{view: l, field: field})
-		}
-	}
-	add(titleStyle.Render(title), -1)
-	add(m.wrapToWidth("Enter your email account credentials."), -1)
-	add("", -1)
-	add(m.viewProtocolCombobox(), inputProtocol)
-	for _, r := range m.protocolFieldViews(m.protocol()) {
-		add(r.view, r.field)
-	}
-	if len(m.oauthStatus) > 0 {
-		add("", -1)
-		for _, line := range m.oauthStatus {
-			add(m.oauthStatusView(line), -1)
-		}
-	}
-
-	footer := []string{""}
-	if tip := m.tipText(); !m.hideTips && tip != "" {
-		footer = append(footer, TipStyle.Render(m.wrapToWidth("Tip: "+tip)))
-	}
-	helpLine := "enter: save • tab: next field • esc: back to menu"
-	if m.focusIndex == inputProtocol {
-		helpLine += " • ←/→: change protocol"
-	}
-	if m.focusIndex == inputPassword {
-		helpLine += " • ctrl+v: toggle password visibility"
-	}
-	footer = append(footer, "", helpStyle.Render(m.wrapToWidth(helpLine)))
-	footerView := strings.Join(footer, "\n")
-
-	if avail := m.height - lipgloss.Height(footerView); m.height > 0 && len(rows) > avail && avail > 0 {
-		target := len(rows) - 1 // OAuth progress is the newest output
-		if len(m.oauthStatus) == 0 {
-			for i, r := range rows {
-				if r.field == m.focusIndex {
-					target = i
-					break
-				}
-			}
-		}
-		start := min(max(target-avail/2, 0), len(rows)-avail)
-		rows = rows[start : start+avail]
-	}
-
-	lines := make([]string, 0, len(rows)+1)
-	for _, r := range rows {
-		lines = append(lines, r.view)
-	}
-	lines = append(lines, footerView)
-	return tea.NewView(clampRendered(strings.Join(lines, "\n"), m.width, m.height))
 }
 
 // AddOAuthStatus appends a progress line from a running OAuth2 flow, shown below the form.

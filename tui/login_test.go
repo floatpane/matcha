@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -195,8 +196,420 @@ func TestLoginOAuthStatusWraps(t *testing.T) {
 	m.AddOAuthStatus("  " + url)
 	view := m.View().Content
 	assertViewFits(t, "oauth status", view, 60, 20)
-	flat := strings.ReplaceAll(ansi.Strip(view), "\n", "")
-	if !strings.Contains(flat, url) {
+	// The progress is drawn in a box inside the card: join the rows' text
+	// without the borders around it.
+	var flat strings.Builder
+	for _, row := range strings.Split(ansi.Strip(view), "\n") {
+		flat.WriteString(strings.Trim(row, " │┃"))
+	}
+	if !strings.Contains(flat.String(), url) {
 		t.Fatalf("authorization URL not fully shown:\n%s", ansi.Strip(view))
+	}
+	if !strings.Contains(view, "\x1b]8;;"+url) {
+		t.Fatal("authorization URL is not a hyperlink")
+	}
+}
+
+// sizedLogin returns a login form drawn at w x h.
+func sizedLogin(w, h int) *Login {
+	m := NewLogin(true)
+	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return m
+}
+
+// The card is centred and the view is exactly the window, at any size.
+func TestLoginFillsWindowCentred(t *testing.T) {
+	for _, sz := range [][2]int{{120, 36}, {80, 24}, {40, 12}, {20, 5}} {
+		m := sizedLogin(sz[0], sz[1])
+		assertFillsScreen(t, fmt.Sprintf("login @%dx%d", sz[0], sz[1]), m.View().Content, sz[0], sz[1])
+		l := m.layout()
+		if want := max(0, (sz[0]-l.screen.cardW)/2); l.screen.cardX != want {
+			t.Errorf("@%dx%d: card at column %d, want %d", sz[0], sz[1], l.screen.cardX, want)
+		}
+	}
+}
+
+func TestLoginClickFocusesField(t *testing.T) {
+	m := sizedLogin(80, 24)
+	l := m.layout()
+	row := l.rowOf(inputName)
+	if row < 0 {
+		t.Fatal("display name row not drawn")
+	}
+	// A click on the label focuses the field as well as one on the input.
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: l.innerX + 2, Y: row})
+	if m.focusIndex != inputName || !m.inputs[inputName].Focused() {
+		t.Fatalf("focus = %d, want the display name (%d)", m.focusIndex, inputName)
+	}
+	if m.inputs[inputProtocol].Focused() {
+		t.Fatal("the protocol field kept the focus")
+	}
+	l = m.layout()
+	row = l.rowOf(inputPassword)
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: l.innerX + l.innerW - 1, Y: row})
+	if m.focusIndex != inputPassword {
+		t.Fatalf("focus = %d, want the password (%d)", m.focusIndex, inputPassword)
+	}
+}
+
+func TestLoginSegmentClickSwitchesProtocol(t *testing.T) {
+	m := sizedLogin(80, 24)
+	m.focusField(inputName)
+	l := m.layout()
+	if len(l.segments) != len(loginProtocols) {
+		t.Fatalf("%d segments, want one per protocol", len(l.segments))
+	}
+	pop3 := l.segments[slices.Index(loginProtocols, protocolPOP3)]
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: pop3.x0, Y: l.rowOf(inputProtocol)})
+	if got := m.protocol(); got != protocolPOP3 {
+		t.Fatalf("protocol = %q, want %q", got, protocolPOP3)
+	}
+	if m.focusIndex != inputProtocol {
+		t.Fatalf("focus = %d, want the protocol field", m.focusIndex)
+	}
+	if !slices.Contains(m.visibleFields(), inputPOP3Server) {
+		t.Fatal("the POP3 fields did not appear")
+	}
+}
+
+// Where the segments do not fit, the compact control's arrows step through
+// the protocols.
+func TestLoginCompactProtocolControl(t *testing.T) {
+	m := sizedLogin(30, 20)
+	l := m.layout()
+	if len(l.segments) != 3 || l.segments[0].proto >= 0 {
+		t.Fatalf("segments = %+v, want the compact control", l.segments)
+	}
+	y := l.rowOf(inputProtocol)
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: l.segments[2].x0, Y: y})
+	if got := m.protocol(); got != loginProtocols[1] {
+		t.Fatalf("after next, protocol = %q, want %q", got, loginProtocols[1])
+	}
+	l = m.layout() // the control around the JMAP name
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: l.segments[0].x0, Y: l.rowOf(inputProtocol)})
+	if got := m.protocol(); got != loginProtocols[0] {
+		t.Fatalf("after previous, protocol = %q, want %q", got, loginProtocols[0])
+	}
+}
+
+// The compact control is cut where the card cuts its row: no part of it
+// reaches past the row's end, where nothing of it is drawn, so a click or
+// the pointer there does nothing.
+func TestLoginCompactControlStaysInCard(t *testing.T) {
+	for _, tc := range []struct {
+		width int
+		proto string
+	}{{24, protocolMaildir}, {16, protocolIMAP}} {
+		name := fmt.Sprintf("%s @%dx20", tc.proto, tc.width)
+		m := sizedLogin(tc.width, 20)
+		m.inputs[inputProtocol].SetValue(tc.proto)
+		m.updateFlags()
+		l := m.layout()
+		end := l.innerX + l.innerW
+		if len(l.segments) == 0 || l.segments[0].proto >= 0 {
+			t.Fatalf("%s: segments = %+v, want the compact control", name, l.segments)
+		}
+		for _, s := range l.segments {
+			if s.x1 > end {
+				t.Errorf("%s: part %+v reaches past the row's end at %d", name, s, end)
+			}
+		}
+		y := l.rowOf(inputProtocol)
+		for x := end; x < tc.width; x++ {
+			m.Hover(x, y)
+			if m.PointerShape() != "" {
+				t.Errorf("%s: a hand over the blank cell %d", name, x)
+			}
+			m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+			if got := m.protocol(); got != tc.proto {
+				t.Fatalf("%s: a click on the blank cell %d switched the protocol to %q", name, x, got)
+			}
+		}
+	}
+}
+
+// The card stays where it is while the form changes: tabbing through the
+// fields (whose tips differ in length), typing a provider that adds fields
+// and switching the protocol only grow or shrink it at its bottom, so no
+// field moves under the pointer or the caret.
+func TestLoginCardStaysPut(t *testing.T) {
+	for _, sz := range [][2]int{{120, 36}, {80, 24}} {
+		name := fmt.Sprintf("@%dx%d", sz[0], sz[1])
+		m := NewLogin(false)
+		m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		l := m.layout()
+		if len(l.tip) == 0 {
+			t.Fatalf("%s: the tip should fit", name)
+		}
+		top, protocolRow, cardH := l.screen.cardY, l.rowOf(inputProtocol), l.card.Height
+		stays := func(what string) {
+			t.Helper()
+			l := m.layout()
+			if l.screen.cardY != top || l.rowOf(inputProtocol) != protocolRow {
+				t.Errorf("%s %s: card top %d, protocol row %d; want %d and %d",
+					name, what, l.screen.cardY, l.rowOf(inputProtocol), top, protocolRow)
+			}
+		}
+
+		for range m.visibleFields() {
+			m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+			stays(fmt.Sprintf("focus on %d", m.focusIndex))
+			if h := m.layout().card.Height; h != cardH {
+				t.Errorf("%s: focus on %d made the card %d rows, want %d", name, m.focusIndex, h, cardH)
+			}
+		}
+
+		m.focusField(inputProvider)
+		providerRow := m.layout().rowOf(inputProvider)
+		for _, r := range "custom" {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			if got := m.layout().rowOf(inputProvider); got != providerRow {
+				t.Errorf("%s: typing %q moved the provider from row %d to %d", name, m.inputs[inputProvider].Value(), providerRow, got)
+			}
+		}
+		if !m.showCustom {
+			t.Fatalf("%s: the custom server fields did not appear", name)
+		}
+		stays("with a custom provider")
+
+		m.focusField(inputProtocol)
+		for range loginProtocols {
+			m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+			stays("on " + m.protocol())
+			assertFillsScreen(t, name+" "+m.protocol(), m.View().Content, sz[0], sz[1])
+		}
+	}
+}
+
+// A form taller than the card scrolls with its scrollbar: a press on the
+// track jumps there, dragging the thumb follows the pointer, and motion
+// without the button (Hover) or a release ends the drag.
+func TestLoginScrollbarDrag(t *testing.T) {
+	m := sizedLogin(60, 14)
+	m.inputs[inputProvider].SetValue("custom")
+	m.updateFlags()
+	l := m.layout()
+	if len(l.lines) <= l.visible {
+		t.Fatalf("form of %d rows fits %d rows; the test needs it to scroll", len(l.lines), l.visible)
+	}
+	top, height := l.card.ScrollTrack()
+	x := l.screen.cardX + l.card.ScrollbarColumn()
+	first, last := l.screen.cardY+top, l.screen.cardY+top+height-1
+
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: last})
+	pressed := m.layout().start
+	if pressed <= l.start {
+		t.Fatalf("press on the track's end: first row %d, want past %d", pressed, l.start)
+	}
+	if !m.scrollbar.Dragging() {
+		t.Fatal("a press on the track should start a drag")
+	}
+	m.Update(tea.MouseMotionMsg{Button: tea.MouseLeft, X: x, Y: first})
+	if got := m.layout().start; got >= pressed {
+		t.Fatalf("drag to the track's top: first row %d, want before %d", got, pressed)
+	}
+	if !m.Hover(x, first) || m.scrollbar.Dragging() {
+		t.Fatal("motion without the button should end the drag and redraw the thumb")
+	}
+
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: last})
+	m.Update(tea.MouseReleaseMsg{Button: tea.MouseLeft, X: x, Y: last})
+	if m.scrollbar.Dragging() {
+		t.Fatal("a release should end the drag")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.layout().rowOf(m.focusIndex) < 0 {
+		t.Fatal("the form should follow the focus again after a key")
+	}
+}
+
+// The footer's hints light up under the pointer and press their keys when
+// clicked: tab moves on to the next field.
+func TestLoginFooterHintClick(t *testing.T) {
+	m := sizedLogin(80, 24)
+	l := m.layout()
+	i := slices.IndexFunc(l.screen.hints, func(h keyHint) bool { return h.Press == "tab" })
+	if i < 0 || i >= len(l.screen.hits) {
+		t.Fatalf("no tab hint drawn in %+v", l.screen.hints)
+	}
+	x, y := l.screen.footerX+l.screen.hits[i].X0, l.screen.footerY
+	if !m.Hover(x, y) || m.PointerShape() != pointerShapeHand {
+		t.Fatal("the pointer over the tab hint should light it and be a hand")
+	}
+	_, cmd := m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+	if cmd == nil {
+		t.Fatal("clicking the tab hint pressed nothing")
+	}
+	m.Update(cmd())
+	if m.focusIndex != inputProvider {
+		t.Fatalf("focus = %d after the tab hint, want the provider (%d)", m.focusIndex, inputProvider)
+	}
+}
+
+func TestLoginHover(t *testing.T) {
+	m := sizedLogin(80, 24)
+	l := m.layout()
+	before := m.View().Content
+	nameRow := l.rowOf(inputName)
+	if !m.Hover(l.innerX+2, nameRow) {
+		t.Fatal("hovering a field should light its label")
+	}
+	if m.Hover(l.innerX+3, nameRow) {
+		t.Fatal("moving along the same field should not redraw")
+	}
+	if m.PointerShape() != pointerShapeHand {
+		t.Fatal("pointer over a field should be a hand")
+	}
+	hovered := m.View().Content
+	if hovered == before {
+		t.Fatal("hover did not change the drawing")
+	}
+	if ansi.Strip(hovered) != ansi.Strip(before) {
+		t.Fatal("hover changed the text or the layout")
+	}
+	// The focused field looks the same hovered or not.
+	if !m.Hover(l.innerX+2, l.rowOf(inputProtocol)) {
+		t.Fatal("leaving the display name should redraw")
+	}
+	jmap := l.segments[slices.Index(loginProtocols, protocolJMAP)]
+	if !m.Hover(jmap.x0, l.rowOf(inputProtocol)) {
+		t.Fatal("hovering a protocol segment should light it")
+	}
+	if !m.Hover(-1, -1) {
+		t.Fatal("the pointer leaving should redraw")
+	}
+	if m.PointerShape() != "" {
+		t.Fatal("pointer shape should reset once the pointer left")
+	}
+	if m.View().Content != before {
+		t.Fatal("the view should look as before once the pointer left")
+	}
+}
+
+// A form taller than the window scrolls with the wheel and follows the
+// focus again on the next key.
+func TestLoginWheelScrolls(t *testing.T) {
+	m := sizedLogin(60, 14)
+	m.inputs[inputProvider].SetValue("custom")
+	m.updateFlags()
+	l := m.layout()
+	if len(l.lines) <= l.visible {
+		t.Fatalf("form of %d rows fits %d rows; the test needs it to scroll", len(l.lines), l.visible)
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: l.innerX, Y: l.innerY})
+	if got := m.layout().start; got <= l.start {
+		t.Fatalf("wheel down: first row %d, want past %d", got, l.start)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.layout().rowOf(m.focusIndex) < 0 {
+		t.Fatal("the focused field should be drawn again after a key")
+	}
+}
+
+// The password's hint says what ctrl+v does now: show the password while it
+// is hidden and hide it while it is shown. Clicking the hint toggles it.
+func TestLoginPasswordHintFollowsVisibility(t *testing.T) {
+	m := sizedLogin(120, 36)
+	m.focusField(inputPassword)
+	desc := func() string {
+		s := m.layout().screen
+		i := hintIndex(s, "ctrl+v")
+		if i < 0 {
+			t.Fatalf("no ctrl+v hint drawn in %+v", s.hints)
+		}
+		return s.hints[i].Desc
+	}
+	if got, want := desc(), overriddenT("login.show_password"); got != want {
+		t.Fatalf("hidden password: hint %q, want %q", got, want)
+	}
+	cmd := clickHint(t, m.layout().screen, "ctrl+v", m.Update)
+	if cmd == nil {
+		t.Fatal("clicking the hint pressed nothing")
+	}
+	m.Update(cmd())
+	if m.inputs[inputPassword].EchoMode != textinput.EchoNormal {
+		t.Fatal("clicking the hint should show the password")
+	}
+	if got, want := desc(), overriddenT("login.hide_password"); got != want {
+		t.Fatalf("shown password: hint %q, want %q", got, want)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
+	if got, want := desc(), overriddenT("login.show_password"); m.inputs[inputPassword].EchoMode != textinput.EchoPassword || got != want {
+		t.Fatalf("hidden again: hint %q, want %q", got, want)
+	}
+}
+
+// The footer says what enter does on the focused field: it saves on the
+// form's last field only (elsewhere enter moves on, as tab does, and gets no
+// hint of its own), and a click on a hint presses the key it shows.
+func TestLoginHintsMatchTheirKeys(t *testing.T) {
+	m := sizedLogin(120, 36)
+	m.inputs[inputProvider].SetValue("custom")
+	m.updateFlags()
+	visible := m.visibleFields()
+	for i, f := range visible {
+		m.focusField(f)
+		name := fmt.Sprintf("focus on %d", f)
+		s := m.layout().screen
+		assertHintsPressTheirKeys(t, name, s, m.Update)
+		last := i == len(visible)-1
+		if savesOnEnter(s) != last {
+			t.Errorf("%s: footer says enter saves: %v, want %v", name, savesOnEnter(s), last)
+		}
+		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if !last {
+			if m.focusIndex != visible[i+1] {
+				t.Errorf("%s: enter moved the focus to %d, want %d", name, m.focusIndex, visible[i+1])
+			}
+			continue
+		}
+		if cmd == nil {
+			t.Fatalf("%s: enter on the last field did nothing", name)
+		}
+		if _, ok := cmd().(Credentials); !ok {
+			t.Fatalf("%s: enter on the last field sent %v, want the account saved", name, cmd())
+		}
+	}
+}
+
+// The footer keeps its column while its hints change with the focused
+// field, the protocol and the password's visibility: it starts where its
+// widest hints are centred, and the hints that always show never move.
+func TestLoginFooterStaysPut(t *testing.T) {
+	for _, sz := range [][2]int{{120, 36}, {80, 24}, {50, 16}} {
+		w, h := sz[0], sz[1]
+		name := fmt.Sprintf("@%dx%d", w, h)
+		m := sizedLogin(w, h)
+		first := func() int {
+			s := m.layout().screen
+			return s.footerX + s.hits[0].X0
+		}
+		want := first()
+		stays := func(what string) {
+			t.Helper()
+			if got := first(); got != want {
+				t.Errorf("%s %s: footer starts at %d, want %d", name, what, got, want)
+			}
+		}
+		for _, f := range m.visibleFields() {
+			m.focusField(f)
+			stays(fmt.Sprintf("focus on %d", f))
+		}
+		m.focusField(inputPassword)
+		m.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
+		stays("with the password shown")
+		// Shown on the last field, the password has the widest hints: they
+		// are centred.
+		s := m.layout().screen
+		if _, natural := layoutHints(s.hints, 0); natural == m.footer().width && natural <= w {
+			if left, right := s.footerX, w-s.footerX-natural; left-right < -1 || left-right > 1 {
+				t.Errorf("%s: the widest footer has %d cells left of it and %d right", name, left, right)
+			}
+		}
+		m.focusField(inputProtocol)
+		for range loginProtocols {
+			m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+			stays("on " + m.protocol())
+		}
 	}
 }

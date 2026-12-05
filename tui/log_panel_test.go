@@ -35,3 +35,21 @@ func TestLogPanelTabsDoNotHideNewestLine(t *testing.T) {
 		}
 	}
 }
+
+// The rule over the log panel is drawn in the border color. The rule is
+// text, so the color has to be its foreground: a border color on a style
+// without a border colors nothing, and the golden files, which strip
+// colors, would not notice.
+func TestLogPanelRuleUsesBorderColor(t *testing.T) {
+	RebuildStyles()
+	panel := NewLogPanel(&snapshotLogger{})
+	panel.SetSize(40, 5)
+	rule := strings.Split(panel.View(), "\n")[0]
+	if ansi.Strip(rule) != strings.Repeat("─", 40) {
+		t.Fatalf("first row = %q, want the rule", ansi.Strip(rule))
+	}
+	border := ansi.Style{}.ForegroundColor(ui.Border).String()
+	if !strings.Contains(rule, border) {
+		t.Fatalf("rule = %q, want it drawn in the border color %q", rule, border)
+	}
+}

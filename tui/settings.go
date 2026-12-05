@@ -12,8 +12,6 @@ import (
 	"github.com/floatpane/matcha/theme"
 )
 
-var accountEmailStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-
 // settingsDoubleClick is the longest gap between two clicks on the same row
 // that still counts as a double click.
 const settingsDoubleClick = 500 * time.Millisecond

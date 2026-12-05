@@ -42,13 +42,9 @@ func RebuildStyles() {
 		Align(lipgloss.Center)
 
 	// choice.go
-	titleStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	listHeader = lipgloss.NewStyle().Foreground(t.SubtleText).PaddingBottom(1)
 	itemStyle = lipgloss.NewStyle().PaddingLeft(2)
 	selectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Accent)
-
-	// settings.go
-	accountEmailStyle = lipgloss.NewStyle().Foreground(t.Secondary)
+	rebuildFormStyles()
 
 	// composer.go
 	suggestionStyle = lipgloss.NewStyle().Foreground(t.Secondary)

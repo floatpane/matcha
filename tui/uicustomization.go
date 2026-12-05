@@ -187,8 +187,14 @@ func joinComponentBlocks(components []plugin.CustomComponent) string {
 // componentOverlayStyle gives floating custom components a subtle border so
 // they are visually distinct from the underlying content. Plugins that want a
 // different look can pre-style their content with matcha.style before passing
-// it to add_component.
-var componentOverlayStyle = lipgloss.NewStyle().
-	Border(lipgloss.RoundedBorder()).
-	BorderForeground(theme.ActiveTheme.AccentDark).
-	Padding(0, 1)
+// it to add_component. rebuildFormStyles rebuilds it when the theme changes.
+var componentOverlayStyle = newComponentOverlayStyle()
+
+// newComponentOverlayStyle builds componentOverlayStyle from the active
+// theme.
+func newComponentOverlayStyle() lipgloss.Style {
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(theme.ActiveTheme.AccentDark).
+		Padding(0, 1)
+}
