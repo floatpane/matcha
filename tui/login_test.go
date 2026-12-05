@@ -309,6 +309,63 @@ func TestLoginSegmentClickSwitchesProtocol(t *testing.T) {
 	}
 }
 
+// A click on a field of a form taller than the card focuses that field and
+// moves nothing, so a second click at the same spot (a double click into a
+// text field) lands on the same field; the same goes for a click on the
+// protocol control. The next key makes the form follow the focus again.
+func TestLoginClickMovesNothing(t *testing.T) {
+	m := sizedLogin(80, 16)
+	m.inputs[inputProtocol].SetValue(protocolPOP3)
+	m.updateFlags()
+	l := m.layout()
+	if len(l.lines) <= l.visible || l.start != 0 {
+		t.Fatalf("form of %d rows from row %d in %d rows; the test needs it to scroll", len(l.lines), l.start, l.visible)
+	}
+	// The lowest field drawn, which focusing would centre.
+	y, field := -1, -1
+	for i := l.visible - 1; i >= 0 && field < 0; i-- {
+		if f := l.lines[l.start+i].field; f >= 0 && f != inputProtocol && f != m.focusIndex {
+			y, field = l.innerY+i, f
+		}
+	}
+	if field < 0 {
+		t.Fatal("no field drawn to click")
+	}
+	for click := 1; click <= 2; click++ {
+		m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: l.innerX + 2, Y: y})
+		if m.focusIndex != field {
+			t.Fatalf("click %d at row %d focused %d, want %d", click, y, m.focusIndex, field)
+		}
+		if now := m.layout(); now.start != l.start || now.rowOf(field) != y {
+			t.Fatalf("click %d scrolled the form from row %d to %d", click, l.start, now.start)
+		}
+	}
+
+	// Tab on until the window follows the focus away from the top, with the
+	// protocol control still drawn, then click the selected protocol.
+	for m.layout().start == 0 || m.layout().rowOf(inputProtocol) < 0 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		if m.focusIndex == field {
+			t.Fatal("no focus scrolls the form while showing the protocol control")
+		}
+	}
+	l = m.layout()
+	protocolRow := l.rowOf(inputProtocol)
+	pop3 := l.segments[slices.Index(loginProtocols, protocolPOP3)]
+	m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: pop3.x0, Y: protocolRow})
+	if m.focusIndex != inputProtocol {
+		t.Fatalf("focus = %d, want the protocol control", m.focusIndex)
+	}
+	if now := m.layout(); now.start != l.start || now.rowOf(inputProtocol) != protocolRow {
+		t.Fatalf("the protocol click scrolled the form from row %d to %d", l.start, now.start)
+	}
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.layout().rowOf(m.focusIndex) < 0 {
+		t.Fatal("the form should follow the focus again after a key")
+	}
+}
+
 // Where the segments do not fit, the compact control's arrows step through
 // the protocols.
 func TestLoginCompactProtocolControl(t *testing.T) {

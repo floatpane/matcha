@@ -204,7 +204,10 @@ func (m *Composer) bodyRows(l composerLayout) composerFrame {
 	lines := m.bodyViewLines()
 	top := min(m.bodyScroll, len(lines))
 	view := strings.Join(lines[top:min(top+m.bodyH, len(lines))], "\n")
-	if !m.disableSpellcheck && m.spellChecker != nil && m.spellChecker.Loaded() {
+	// An empty body shows its placeholder, which is no text to check: its
+	// first letter, styled apart, would leave the rest of the word to be
+	// underlined as misspelled.
+	if !m.disableSpellcheck && m.spellChecker != nil && m.spellChecker.Loaded() && m.bodyInput.Value() != "" {
 		view = spellcheck.Highlight(view, m.spellChecker, -1)
 	}
 	m.syncBodyBar()

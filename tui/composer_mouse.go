@@ -30,7 +30,8 @@ const (
 	// index (focus focusAttachment), "+ Attach" (focusAttachment, index
 	// -1) or the crypto toggle focus.
 	hitChip
-	// hitChipRemove is the ✕ of attachment chip index.
+	// hitChipRemove is the ✕ of attachment chip index: a click removes the
+	// attachment while the ✕ shows, else it is a click on the chip.
 	hitChipRemove
 	// hitScrollTrack is the body's scrollbar.
 	hitScrollTrack
@@ -132,6 +133,11 @@ func (m *Composer) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	case hitChip:
 		return m.clickChip(hit)
 	case hitChipRemove:
+		if !m.removeMarkShown(hit.index) {
+			// No ✕ was drawn there: the cell reads as part of the chip.
+			hit.kind = hitChip
+			return m.clickChip(hit)
+		}
 		m.removeAttachment(hit.index)
 	case hitScrollTrack:
 		m.pressBodyBar(msg.Y)

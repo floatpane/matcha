@@ -43,12 +43,19 @@ func SetUIProvider(p UIProvider) {
 // If no provider is set, or no override exists for the key, the standard i18n
 // translation is returned, preserving existing behaviour exactly.
 func overriddenT(key string) string {
-	if uiProvider != nil {
-		if val, ok := uiProvider.TextOverride(key); ok {
-			return val
-		}
+	if val, ok := textOverride(key); ok {
+		return val
 	}
 	return i18nT(key)
+}
+
+// textOverride returns the text a plugin set for key with
+// matcha.ui.set_text, if any.
+func textOverride(key string) (string, bool) {
+	if uiProvider == nil {
+		return "", false
+	}
+	return uiProvider.TextOverride(key)
 }
 
 // --- Banner override integration -----------------------------------------

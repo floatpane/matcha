@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 )
 
@@ -169,6 +170,68 @@ func TestSearchOverlayClickResultListsResults(t *testing.T) {
 	}
 	if selected, ok := inbox.list.SelectedItem().(item); !ok || selected.uid != 902 {
 		t.Fatalf("cursor on %+v, want the clicked result 902", inbox.list.SelectedItem())
+	}
+}
+
+// clickSearchResult clicks the search result drawn with text and returns
+// the email the cursor is on afterwards.
+func clickSearchResult(t *testing.T, inbox *Inbox, text string) item {
+	t.Helper()
+	content := inbox.View().Content
+	row := rowOf(content, text)
+	if row < 0 {
+		t.Fatalf("result %q not drawn:\n%s", text, ansi.Strip(content))
+	}
+	head, _, _ := strings.Cut(strings.Split(ansi.Strip(content), "\n")[row], text)
+	inbox.Update(tea.MouseClickMsg{X: ansi.StringWidth(head), Y: row, Button: tea.MouseLeft})
+	if inbox.searchOverlay != nil || !inbox.searchActive {
+		t.Fatal("the click on a result did not list the results")
+	}
+	selected, _ := inbox.list.SelectedItem().(item)
+	return selected
+}
+
+// TestSearchOverlayClickResultInThreadOpensIt clicks a reply among the
+// results of a threaded folder, which the listed results fold into its
+// thread: the thread opens and the cursor lands on the reply, not on the
+// row the folder's cursor left behind.
+func TestSearchOverlayClickResultInThreadOpensIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the folder's threading preference
+	inbox := newScrollInbox(t, 12)
+	inbox.SetDefaultThreaded(true)
+	inbox.updateList()
+	inbox.list.Select(6)
+	base := time.Now()
+	results := []fetcher.Email{
+		{UID: 2, AccountID: "a1", From: "Reply Writer <r@example.com>", Subject: "Re: Topic", Date: base, MessageID: "<r2@example.com>", InReplyTo: "<t3@example.com>"},
+		{UID: 3, AccountID: "a1", From: "Topic Starter <t@example.com>", Subject: "Topic", Date: base.Add(-time.Hour), MessageID: "<t3@example.com>"},
+		{UID: 5, AccountID: "a1", From: "Fifth Sender <f@example.com>", Subject: "Fifth", Date: base.Add(-2 * time.Hour), MessageID: "<f5@example.com>"},
+		{UID: 8, AccountID: "a1", From: "Eighth Sender <e@example.com>", Subject: "Eighth", Date: base.Add(-3 * time.Hour), MessageID: "<e8@example.com>"},
+	}
+	openSearchWithResults(t, inbox, "topic", results)
+	if got := clickSearchResult(t, inbox, "Reply Writer"); got.uid != 2 {
+		t.Fatalf("cursor on %+v, want the clicked reply 2", got)
+	}
+}
+
+// TestSearchOverlayClickResultShownAsAnotherCopy clicks a result that
+// another account holds too: the listed results show one copy of it (see
+// dedupeEmailsForAccounts), and the cursor lands on that copy.
+func TestSearchOverlayClickResultShownAsAnotherCopy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the folder's threading preference
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}, {ID: "a2", Email: "you@example.com"}}
+	inbox := NewInbox(append(layoutTestEmails(6, "a1"), layoutTestEmails(6, "a2")...), accounts)
+	inbox.SetSize(80, 20)
+	inbox.list.Select(5)
+	base := time.Now()
+	shared := fetcher.Email{From: "Shared Sender <s@example.com>", Subject: "Shared", To: []string{"you@example.com"}, Date: base, MessageID: "<shared@example.com>"}
+	mine, yours := shared, shared
+	mine.UID, mine.AccountID = 40, "a1"
+	yours.UID, yours.AccountID = 41, "a2"
+	other := fetcher.Email{UID: 42, AccountID: "a1", From: "Someone Else <o@example.com>", Subject: "Other", To: []string{"me@example.com"}, Date: base.Add(-time.Hour), MessageID: "<other@example.com>"}
+	openSearchWithResults(t, inbox, "shared", []fetcher.Email{mine, yours, other})
+	if got := clickSearchResult(t, inbox, "Shared Sender"); got.uid != 41 || got.accountID != "a2" {
+		t.Fatalf("cursor on %+v, want the copy shown, 41 of a2", got)
 	}
 }
 

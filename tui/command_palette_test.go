@@ -285,6 +285,30 @@ func TestCommandPaletteScrollbar(t *testing.T) {
 	}
 }
 
+// TestCommandPaletteHoverEndsALostDrag drags the scrollbar and loses the
+// release (the button came up outside the window): the next move without a
+// button proves the button is up, so it ends the drag, and the jitter of a
+// later click cannot drag the list away from the selected command.
+func TestCommandPaletteHoverEndsALostDrag(t *testing.T) {
+	p := NewCommandPalette(paletteCommands(16), 100, 30)
+	frame := p.Render("", 100, 30)
+	g := p.geom
+	if hit, inside := p.ClickAt(g.scrollX, g.rowY0+g.rows-1); hit || !inside || !p.scroll.Dragging() {
+		t.Fatal("a press on the scrollbar should scroll the list and start a drag")
+	}
+	_, inputY := cellOf(t, frame, "Type a command")
+	if !p.HoverAt(50, inputY) {
+		t.Fatal("ending the drag redraws the thumb: hover should report a change")
+	}
+	if p.scroll.Dragging() {
+		t.Fatal("motion without a button should end the drag")
+	}
+	top, cursor := p.top, p.cursor
+	if p.DragTo(g.rowY0) || p.top != top || p.cursor != cursor {
+		t.Fatalf("motion with the button after the drag ended scrolled to %d (cursor %d), want %d (cursor %d)", p.top, p.cursor, top, cursor)
+	}
+}
+
 // TestCommandPaletteHintLine checks the key hints under the commands: worded
 // with the shared key_hints texts and drawn by renderHints like every other
 // footer. "enter: run" and "esc: close" can be clicked: the pointer over

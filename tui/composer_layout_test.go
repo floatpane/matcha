@@ -277,6 +277,26 @@ func TestComposerSignatureCollapses(t *testing.T) {
 	}
 }
 
+// A signature taller than its open editor shows the lines around the caret
+// (at the end of the text) in the first frame after a click opens it, not
+// its first lines with the caret below them.
+func TestComposerSignatureOpensAtTheCaret(t *testing.T) {
+	for _, size := range [][2]int{{100, 30}, {50, 12}} {
+		c := newSizedComposer(size[0], size[1])
+		c.signatureInput.SetValue("Best regards\nAda Lovelace\nAnalytical Engines Ltd\n+44 20 7946 0000\nLondon\nLast signature line")
+		rows := composerRows(t, c)
+		y := rowWith(t, rows, "— Best regards…")
+		c.Update(tea.MouseClickMsg{X: 10, Y: y, Button: tea.MouseLeft})
+		if c.focusIndex != focusSignature {
+			t.Fatalf("%dx%d: clicking the signature focused %d", size[0], size[1], c.focusIndex)
+		}
+		rows = composerRows(t, c)
+		if !strings.Contains(strings.Join(rows, "\n"), "Last signature line") {
+			t.Fatalf("%dx%d: the opened signature does not show the caret's line:\n%s", size[0], size[1], strings.Join(rows, "\n"))
+		}
+	}
+}
+
 // With several accounts a click on From opens the account picker, like
 // Enter on it.
 func TestComposerFromClickOpensAccountPicker(t *testing.T) {

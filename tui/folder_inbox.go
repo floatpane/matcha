@@ -58,6 +58,10 @@ type FolderInbox struct {
 	// view (-1 before the first frame). The sidebar follows the active
 	// folder only when it changes, so the wheel can scroll it freely.
 	followedFolder int
+	// sidebarRows is the number of folder rows the sidebar had when the
+	// panes were last laid out; the sidebar follows the active folder
+	// again when it changes.
+	sidebarRows int
 	// sidebarScroll is the scrollbar on the sidebar's right border.
 	sidebarScroll Scrollbar
 	// pointer is where the pointer was last seen, in screen cells.
@@ -898,11 +902,17 @@ func splitFirstPaneSize(total, minPane int) int {
 }
 
 // layoutPanes sizes the inbox and preview to the current layout. It returns
-// the preview's follow-up command, if any (remote image reloads).
+// the preview's follow-up command, if any (remote image reloads). The
+// sidebar shows the active folder again only when its rows changed: the
+// panes are laid out again at the same size too (opening an email in the
+// preview), which must not undo the wheel's scrolling.
 func (m *FolderInbox) layoutPanes() tea.Cmd {
 	in := m.inboxPaneRect()
 	m.inbox.SetSize(in.w, in.h)
-	m.ensureActiveFolderVisible()
+	if rows := m.sidebarFolderRows(); rows != m.sidebarRows {
+		m.sidebarRows = rows
+		m.ensureActiveFolderVisible()
+	}
 	if m.previewPane == nil {
 		return nil
 	}
@@ -947,11 +957,16 @@ func (m *FolderInbox) layoutStale() bool {
 }
 
 // VisibleImages reports the preview's out-of-band images. Images are hidden
-// while an overlay is drawn on top of the preview.
+// while an overlay is drawn on top of the preview. The app places them
+// before it draws, and the panel's title may have come or gone since the
+// last frame (a plugin hid the header, the previewed email left the loaded
+// mail), which moves the body: the preview hears how the panel frames it
+// first, as it does when it is drawn.
 func (m *FolderInbox) VisibleImages() []ScreenImage {
 	if m.previewPane == nil || m.movingEmail || m.jumpingToFolder || m.inbox.IsSearchOverlayOpen() {
 		return nil
 	}
+	m.previewPane.setFrame(m.previewEmailFrame())
 	return m.previewPane.VisibleImages()
 }
 

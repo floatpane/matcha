@@ -210,6 +210,47 @@ func TestFolderInboxSidebarWheelScrollsWithoutSwitching(t *testing.T) {
 	}
 }
 
+// TestFolderInboxSidebarScrollSurvivesRelayout scrolls the sidebar away
+// from the active folder with the wheel, then lays the panes out again
+// without changing the sidebar's rows: opening an email in the split
+// preview, a resize to the same size (the app sends one when the folder
+// screen comes back from a full-screen email) and closing the preview leave
+// the sidebar where the wheel put it. A resize that changes its rows shows
+// the active folder again.
+func TestFolderInboxSidebarScrollSurvivesRelayout(t *testing.T) {
+	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	emails := layoutTestEmails(5, "a1")
+	fi := newLayoutFolderInbox(t, numberedFolders(40), one, emails, 120, 24)
+	fi.View()
+	for range 5 {
+		fi.Update(tea.MouseWheelMsg{X: 3, Y: 5, Button: tea.MouseWheelDown})
+	}
+	scrolled := fi.sidebarOffset
+	if scrolled == 0 || fi.activeFolderIdx != 0 {
+		t.Fatalf("setup: the wheel left the sidebar at %d with folder %d active", scrolled, fi.activeFolderIdx)
+	}
+	steps := []struct {
+		name string
+		do   func()
+	}{
+		{"opening the split preview", func() { fi.OpenSplitPreview(emails[0].UID, emails[0].AccountID, nil) }},
+		{"a resize to the same size", func() { fi.Update(tea.WindowSizeMsg{Width: 120, Height: 24}) }},
+		{"closing the preview", fi.CloseSplitPreview},
+	}
+	for _, step := range steps {
+		step.do()
+		fi.View()
+		if fi.sidebarOffset != scrolled {
+			t.Fatalf("%s scrolled the sidebar from %d to %d", step.name, scrolled, fi.sidebarOffset)
+		}
+	}
+	fi.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	fi.View()
+	if fi.sidebarOffset != 0 {
+		t.Fatalf("a resize that changed the sidebar's rows left it at %d, want the active folder shown", fi.sidebarOffset)
+	}
+}
+
 // TestFolderInboxSidebarScrollbarDrag: dragging the sidebar's scrollbar
 // scrolls the folders even when the pointer leaves the sidebar, and the
 // release ends the drag wherever it happens.

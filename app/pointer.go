@@ -137,6 +137,17 @@ func (m *Model) pointerShape() string {
 	return ""
 }
 
+// handOverTerminal returns run, which hands the terminal to another program
+// (tea.ExecProcess: $EDITOR, git commit), after the command that restores
+// the default pointer. Bubble Tea knows nothing of OSC 22 when it releases
+// the terminal, so the program would otherwise run under the hand pointer
+// a click left. The pointer is forgotten too: its next move after the
+// program brings the right shape back.
+func (m *Model) handOverTerminal(run tea.Cmd) tea.Cmd {
+	m.hidePointer()
+	return tea.Sequence(m.pointerShapes.Reset(), run)
+}
+
 // pointerShapeCmd switches the terminal's pointer (OSC 22) to the current
 // shape, writing it only when it changed. Once quitting, the quit command has
 // restored the default pointer and nothing may change it again.

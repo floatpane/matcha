@@ -407,6 +407,96 @@ func TestComposerAttachmentChips(t *testing.T) {
 	}
 }
 
+// While an attachment chip's ✕ is hidden (the chip is neither selected nor
+// under the pointer, here after typing hid the pointer), a click on its
+// cell is a click on the chip: it selects the attachment and removes
+// nothing. Once the ✕ shows, a click on it removes the attachment.
+func TestComposerHiddenRemoveMarkSelectsTheChip(t *testing.T) {
+	c := composerWithAttachments(t, 100, 30)
+	rows := composerRows(t, c)
+	y := rowWith(t, rows, "a.txt")
+	c.Hover(columnOf(rows[y], "a.txt"), y)
+	rows = composerRows(t, c)
+	_, rest, _ := strings.Cut(rows[y], "a.txt")
+	beforeMark, _, marked := strings.Cut(rest, "✕")
+	if !marked {
+		t.Fatalf("hovering a.txt shows no ✕: %q", rows[y])
+	}
+	removeX := columnOf(rows[y], "a.txt") + ansi.StringWidth("a.txt"+beforeMark)
+	c.Hover(removeX, y)
+	composerRows(t, c)
+	c.Hover(-1, -1) // a key press hides the pointer
+	if rows = composerRows(t, c); strings.Contains(rows[y], "✕") {
+		t.Fatalf("with no chip selected or hovered a ✕ is drawn: %q", rows[y])
+	}
+
+	c.Update(tea.MouseClickMsg{X: removeX, Y: y, Button: tea.MouseLeft})
+	if len(c.attachmentPaths) != 2 {
+		t.Fatalf("a click where no ✕ was drawn removed an attachment: %v", c.attachmentPaths)
+	}
+	if c.focusIndex != focusAttachment || c.attachmentCursor != 0 {
+		t.Fatalf("the click should select a.txt: focus %d cursor %d", c.focusIndex, c.attachmentCursor)
+	}
+	if rows = composerRows(t, c); !strings.Contains(rows[y], "✕") {
+		t.Fatalf("the selected chip shows no ✕: %q", rows[y])
+	}
+	c.Update(tea.MouseClickMsg{X: removeX, Y: y, Button: tea.MouseLeft})
+	if len(c.attachmentPaths) != 1 || filepath.Base(c.attachmentPaths[0]) != "b.txt" {
+		t.Fatalf("a click on the ✕ drawn left %v", c.attachmentPaths)
+	}
+}
+
+// attachSizedFiles attaches files of the given names to c, size bytes each.
+func attachSizedFiles(t *testing.T, c *Composer, size int, names ...string) {
+	t.Helper()
+	dir := t.TempDir()
+	paths := make([]string, 0, len(names))
+	for _, name := range names {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	c.addAttachments(paths)
+}
+
+// Attachment chips cut a long file name in its middle, keeping the end of
+// the name and its extension, which tell files apart, and never cut the
+// size, which a cut turns into another size. When the names would keep too
+// little, each chip gets a row of its own instead of sharing one.
+func TestComposerChipsKeepNamesApartAndSizesWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		w, h  int
+		split bool
+	}{
+		{"reply split at 100x30", 100, 30, true},
+		{"reply split at 90x30", 90, 30, true},
+		{"composer at 45x30", 45, 30, false},
+		{"composer at 70x30", 70, 30, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c *Composer
+			var screen func() string
+			if tc.split {
+				rs, composer := newReplySplit(config.SplitPaneHorizontal, tc.w, tc.h, 1)
+				c, screen = composer, func() string { return rs.View().Content }
+			} else {
+				c = newSizedComposer(tc.w, tc.h)
+				screen = func() string { return c.View().Content }
+			}
+			attachSizedFiles(t, c, 123494, "IMG_2041.jpg", "IMG_2042.jpg")
+			drawn := ansi.Strip(screen())
+			for _, end := range []string{"41.jpg · 120.6 KB", "42.jpg · 120.6 KB"} {
+				if !strings.Contains(drawn, end) {
+					t.Errorf("no chip ends in %q:\n%s", end, drawn)
+				}
+			}
+		})
+	}
+}
+
 // Chips that do not fit on one row wrap onto more rows. The crypto toggles
 // stay together at the right end of the last row, or of a row of their own
 // when the last row has no room left for them, and a click on a chip of a
@@ -489,6 +579,27 @@ func TestComposerCryptoChipClickToggles(t *testing.T) {
 	c.Update(tea.MouseClickMsg{X: columnOf(rows[y], label), Y: y, Button: tea.MouseLeft})
 	if c.signPGP == before || c.focusIndex != focusSignPGP {
 		t.Fatalf("clicking the chip: signPGP %v -> %v, focus %d", before, c.signPGP, c.focusIndex)
+	}
+}
+
+// A plugin's text for a crypto toggle (matcha.ui.set_text on the toggle's
+// key) names its chip, as it named the toggle before toggles were chips;
+// the other toggles keep their own words.
+func TestComposerCryptoChipHonoursTextOverrides(t *testing.T) {
+	old := uiProvider
+	t.Cleanup(func() { uiProvider = old })
+	uiProvider = &stubUIProvider{textOverrides: map[string]string{"composer.sign_pgp": "Sign it"}}
+	accounts := []config.Account{{ID: "a1", Email: "x@example.com", PGPPublicKey: "/k"}}
+	c := NewComposerWithAccounts(accounts, "a1", "", "", "", false)
+	c.encryptPGP = true // an enabled encryption toggle shows without a recipient key
+	c.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	rows := composerRows(t, c)
+	y := rowWith(t, rows, "Sign it")
+	if strings.Contains(rows[y], cryptoLabel("composer.sign_with", "PGP")) {
+		t.Fatalf("the overridden toggle still shows its default label: %q", rows[y])
+	}
+	if !strings.Contains(rows[y], cryptoLabel("composer.encrypt_with", "PGP")) {
+		t.Fatalf("the toggle without an override lost its label: %q", rows[y])
 	}
 }
 

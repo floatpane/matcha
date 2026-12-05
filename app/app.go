@@ -2397,6 +2397,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.setChoiceMenu()
 
 	case tui.MouseSupportChosenMsg:
+		if !msg.Enabled {
+			// No mouse event comes after this one (the next View turns
+			// reporting off) to take down the hover and the hand pointer
+			// the click on the switch left: the pointer is hidden now, and
+			// reconcile writes the default shape.
+			m.hidePointer()
+		}
 		if m.config != nil {
 			enabled := msg.Enabled
 			m.config.MouseEnabled = &enabled
@@ -2784,7 +2791,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if composer == nil {
 			return m, nil
 		}
-		return m, editor.OpenExternalEditor(composer.GetBody())
+		return m, m.handOverTerminal(editor.OpenExternalEditor(composer.GetBody()))
 
 	case tui.EditorFinishedMsg:
 		if msg.Err != nil {
@@ -3051,7 +3058,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if cwd, err := os.Getwd(); err == nil {
 			repoDir = cwd
 		}
-		return m, send.CommitPatchCmd(repoDir, msg)
+		return m, m.handOverTerminal(send.CommitPatchCmd(repoDir, msg))
 
 	case tui.PatchApplyResultMsg:
 		if msg.Err != nil {

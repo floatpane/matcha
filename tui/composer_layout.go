@@ -299,7 +299,7 @@ func (m *Composer) renderFormFrame() string {
 	if l.sized() {
 		m.sizeBody(plan.bodyH)
 		if sigOpen {
-			m.signatureInput.SetHeight(plan.sigH)
+			m.sizeSignature(plan.sigH)
 		}
 	}
 
@@ -354,6 +354,15 @@ func (m *Composer) sizeInputs(l composerLayout) {
 // setInputWidth gives a text input w cells: its text and the cursor cell.
 func setInputWidth(in *textinput.Model, w int) {
 	in.SetWidth(max(w-1, 1))
+}
+
+// sizeSignature makes the open signature editor rows tall, scrolled to its
+// caret. The editor scrolls through the text it drew last, and a collapsed
+// signature draws none (or an old one): it is drawn first, or the first
+// frame after it opens would show its first lines with the caret below.
+func (m *Composer) sizeSignature(rows int) {
+	_ = m.signatureInput.View()
+	m.signatureInput.SetHeight(rows)
 }
 
 // drawForm puts the content rows in the card (or the bare area) with the

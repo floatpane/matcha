@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	overlay "github.com/floatpane/bubble-overlay"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/i18n"
 )
 
@@ -255,17 +257,29 @@ func (m *Inbox) pageBy(pages int) {
 	m.updateVisualSelection()
 }
 
-// selectEmail moves the cursor to the row of an email, when the list shows
-// it, and scrolls the row into the window.
-func (m *Inbox) selectEmail(uid uint32, accountID string) {
-	for i, li := range m.list.VisibleItems() {
-		if it, ok := li.(item); ok && it.uid == uid && it.accountID == accountID {
-			from := m.list.Index()
-			m.list.Select(i)
-			m.followCursor(from)
-			return
-		}
+// selectEmail moves the cursor to the row of email and scrolls the row into
+// the window. The list may show another account's copy in its place (see
+// shownCopy), whose row is taken then, and an email of a closed thread has
+// no row of its own: its thread opens to show it. When the list does not
+// show the email at all, the cursor goes to the first row rather than
+// staying on an email nobody picked.
+func (m *Inbox) selectEmail(email fetcher.Email) {
+	from := m.list.Index()
+	email = m.shownCopy(email)
+	row := m.rowOfEmail(email)
+	if row < 0 && m.openThreadOf(email) {
+		row = m.rowOfEmail(email)
 	}
+	m.list.Select(max(0, row))
+	m.followCursor(from)
+}
+
+// rowOfEmail returns the index of the row that shows email, or -1.
+func (m *Inbox) rowOfEmail(email fetcher.Email) int {
+	return slices.IndexFunc(m.list.VisibleItems(), func(li list.Item) bool {
+		it, ok := li.(item)
+		return ok && it.uid == email.UID && it.accountID == email.AccountID
+	})
 }
 
 // rowDate is the date a row shows, in the format the user chose: in the
@@ -912,7 +926,7 @@ func (m *Inbox) clickSearchOverlay(msg tea.MouseClickMsg) tea.Cmd {
 	if i := o.resultAt(msg.X, msg.Y); i >= 0 {
 		picked := o.results[i]
 		m.applySearchResults(o.query, o.results)
-		m.selectEmail(picked.UID, picked.AccountID)
+		m.selectEmail(picked)
 	}
 	return nil
 }

@@ -428,10 +428,12 @@ func (p *CommandPalette) scrollTo(offset int) {
 // over a command it moves the cursor there, the way VS Code's palette
 // follows the mouse, and over the scrollbar or a clickable key hint it
 // highlights that. (-1, -1) means the pointer left. It reports whether
-// the palette needs redrawing.
+// the palette needs redrawing. Pure motion also proves the mouse button is
+// up, so it ends a scrollbar drag whose release was lost.
 func (p *CommandPalette) HoverAt(x, y int) bool {
+	ended := p.scroll.Release()
 	p.pointer.set(x, y)
-	changed := p.scroll.SetHovered(p.geom.onScrollbar(x, y))
+	changed := p.scroll.SetHovered(p.geom.onScrollbar(x, y)) || ended
 	if hint := p.geom.hintAt(x, y); hint != p.hoverHint {
 		p.hoverHint = hint
 		changed = true

@@ -61,6 +61,55 @@ func TestFolderInboxPreviewAttachmentClickKeepsImages(t *testing.T) {
 	}
 }
 
+// TestFolderInboxPreviewImagesFollowTheTitle takes the subject out of the
+// split preview's title (a plugin hides the header, or a refresh drops the
+// previewed email from the loaded mail), which moves the body down by the
+// subject's row: the images are placed by the new frame before it is first
+// drawn (the app places them before it draws), on the body's first row.
+func TestFolderInboxPreviewImagesFollowTheTitle(t *testing.T) {
+	RebuildStyles()
+	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	emails := layoutTestEmails(20, "a1")
+	for _, tc := range []struct {
+		name   string
+		change func(fi *FolderInbox)
+	}{
+		{"a plugin hides the header", func(*FolderInbox) {
+			uiProvider = &stubUIProvider{visibility: map[string]bool{"header": false}}
+		}},
+		{"a refresh drops the email", func(fi *FolderInbox) {
+			fi.Update(FolderEmailsFetchedMsg{FolderName: fi.GetCurrentFolder(), Emails: emails[1:]})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := uiProvider
+			t.Cleanup(func() { uiProvider = old })
+			fi := newLayoutFolderInbox(t, []string{"INBOX", "Archive"}, one, emails, 160, 30)
+			fi.OpenSplitPreview(emails[0].UID, emails[0].AccountID, nil)
+			fi.Update(PreviewBodyFetchedMsg{
+				UID: emails[0].UID, AccountID: emails[0].AccountID,
+				Body: "First body line.\n" + strings.Repeat("More of the body.\n", 40), BodyMIMEType: "text/plain",
+			})
+			ev := fi.previewPane
+			if ev == nil {
+				t.Fatal("the preview did not open")
+			}
+			ev.showImages = true
+			ev.imagePlacements = []view.ImagePlacement{{Line: 0, Rows: 2, Cols: 4, ID: 3, Protocol: view.ImageProtocolKitty, PixelW: 32, PixelH: 32}}
+			if !strings.Contains(ansi.Strip(fi.View().Content), emails[0].Subject) {
+				t.Fatal("setup: the preview's title should show the subject")
+			}
+
+			tc.change(fi)
+			images := fi.VisibleImages()
+			body := rowOf(fi.View().Content, "First body line.")
+			if len(images) != 1 || images[0].Row != body {
+				t.Fatalf("images = %+v, want one on the body's first row %d", images, body)
+			}
+		})
+	}
+}
+
 // TestEmailViewHoverOverSelectedAttachmentChangesNothing: the row of the
 // selected attachment draws no hover (its selection shows), so the pointer
 // moving onto it reports no change and draws the same frame, while the

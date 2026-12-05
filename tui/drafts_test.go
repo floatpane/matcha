@@ -247,6 +247,29 @@ func TestDraftsTinyScreenKeyHelp(t *testing.T) {
 	}
 }
 
+// TestDraftsFilterOnNarrowScreens types a filter on screens a few columns
+// wide, where the panel has no border and the filter row almost no room:
+// the filter input, which shows its placeholder until something is typed,
+// is never sized below zero (drawing that panics), whether the filter
+// starts on the narrow screen or the screen narrows while it is typed.
+func TestDraftsFilterOnNarrowScreens(t *testing.T) {
+	for w := 1; w <= 6; w++ {
+		name := fmt.Sprintf("drafts filter at %dx20", w)
+		d := newTestDrafts(1)
+		d.Update(tea.WindowSizeMsg{Width: w, Height: 20})
+		d.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+		if d.list.FilterState() != list.Filtering {
+			t.Fatalf("%s: / did not start a filter", name)
+		}
+		assertExactSize(t, name, d.View().Content, w, 20)
+
+		d = newTestDrafts(1)
+		d.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+		d.Update(tea.WindowSizeMsg{Width: w, Height: 20})
+		assertExactSize(t, name+" after a resize", d.View().Content, w, 20)
+	}
+}
+
 // TestDraftsCounterInBottomBorder finds the selected draft's position at
 // the right of the panel's bottom border, where the other list screens
 // show it, and not in the top border.

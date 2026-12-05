@@ -223,3 +223,22 @@ func TestComposerBodyPopupFlipsAboveCaret(t *testing.T) {
 		t.Fatalf("clicking help left the body ending in %q", got[len(got)-6:])
 	}
 }
+
+// An empty body shows its placeholder, which is not checked for spelling:
+// its first letter is styled apart, and the rest of the word would be
+// underlined as misspelled. Typed text is checked as before.
+func TestComposerPlaceholderIsNotSpellchecked(t *testing.T) {
+	c := newSizedComposer(100, 30)
+	// The dictionary knows every letter of the placeholder, so its words
+	// are checked; "ompose", what follows the caret's "C", is no word.
+	c.spellChecker = newTestSpellChecker(t, "compose", "your", "message", "hello", "world")
+	c.setFocusTo(focusBody)
+	const underline = "\x1b[4:4"
+	if view := c.View().Content; strings.Contains(view, underline) {
+		t.Fatalf("the empty body's placeholder is underlined as misspelled:\n%q", view)
+	}
+	typeComposer(c, "hello wrold ")
+	if view := c.View().Content; !strings.Contains(view, underline) {
+		t.Fatal("a misspelled word typed in the body is not underlined")
+	}
+}

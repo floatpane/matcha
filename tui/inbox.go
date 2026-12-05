@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -506,6 +507,23 @@ func dedupeEmailsForAccounts(emails []fetcher.Email, accounts []config.Account) 
 	return deduped
 }
 
+// shownCopy returns the email the list shows for email: email itself, or
+// the copy of it another account holds, which took its place when the
+// emails were merged (see dedupeEmailsForAccounts).
+func (m *Inbox) shownCopy(email fetcher.Email) fetcher.Email {
+	shown := m.displayEmails()
+	if slices.ContainsFunc(shown, func(e fetcher.Email) bool {
+		return e.UID == email.UID && e.AccountID == email.AccountID
+	}) {
+		return email
+	}
+	key := emailDedupKey(email)
+	if i := slices.IndexFunc(shown, func(e fetcher.Email) bool { return emailDedupKey(e) == key }); i >= 0 {
+		return shown[i]
+	}
+	return email
+}
+
 func emailDedupKey(email fetcher.Email) string {
 	if email.MessageID != "" {
 		return email.MessageID
@@ -559,24 +577,9 @@ func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel b
 		return items
 	}
 
-	emailIndex := make(map[string]int, len(displayEmails))
-	headers := make([]threading.EmailHeader, 0, len(displayEmails))
-	for i, email := range displayEmails {
-		id := inboxEmailID(email)
-		emailIndex[id] = i
-		headers = append(headers, threading.EmailHeader{
-			ID:         email.MessageID,
-			InReplyTo:  email.InReplyTo,
-			References: email.References,
-			Subject:    email.Subject,
-			Date:       email.Date,
-			EmailID:    id,
-			Sender:     email.From,
-		})
-	}
-
+	threads, emailIndex := buildThreads(displayEmails)
 	var items []list.Item
-	for _, thread := range threading.Build(headers) {
+	for _, thread := range threads {
 		key := threadItemKey(thread.Root)
 		root := firstEmailNode(thread.Root)
 		if root == nil {
@@ -632,6 +635,59 @@ func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel b
 		items[i] = li.(item).prepare()
 	}
 	return items
+}
+
+// buildThreads groups emails into conversations; index maps the thread id
+// of every email (see inboxEmailID) to its place in emails.
+func buildThreads(emails []fetcher.Email) (threads []threading.Thread, index map[string]int) {
+	index = make(map[string]int, len(emails))
+	headers := make([]threading.EmailHeader, 0, len(emails))
+	for i, email := range emails {
+		id := inboxEmailID(email)
+		index[id] = i
+		headers = append(headers, threading.EmailHeader{
+			ID:         email.MessageID,
+			InReplyTo:  email.InReplyTo,
+			References: email.References,
+			Subject:    email.Subject,
+			Date:       email.Date,
+			EmailID:    id,
+			Sender:     email.From,
+		})
+	}
+	return threading.Build(headers), index
+}
+
+// openThreadOf opens the closed thread that holds email, which then has no
+// row of its own, and reports whether it did.
+func (m *Inbox) openThreadOf(email fetcher.Email) bool {
+	if !m.isThreaded() {
+		return false
+	}
+	threads, _ := buildThreads(m.displayEmails())
+	id := inboxEmailID(email)
+	for _, thread := range threads {
+		if key := threadItemKey(thread.Root); !m.expanded[key] && threadHolds(thread.Root, id) {
+			m.expanded[key] = true
+			m.updateList()
+			return true
+		}
+	}
+	return false
+}
+
+// threadHolds reports whether the thread under node holds the email whose
+// thread ID is emailID (see inboxEmailID).
+func threadHolds(node *threading.ThreadNode, emailID string) bool {
+	if node == nil {
+		return false
+	}
+	if node.EmailID == emailID {
+		return true
+	}
+	return slices.ContainsFunc(node.Children, func(child *threading.ThreadNode) bool {
+		return threadHolds(child, emailID)
+	})
 }
 
 func appendThreadChildren(items []list.Item, m *Inbox, emails []fetcher.Email, emailIndex map[string]int, showAccountLabel bool, nodes []*threading.ThreadNode, depth int) []list.Item {

@@ -603,7 +603,9 @@ func (m *Login) PointerShape() string {
 
 // handleClick focuses the field clicked on, picks the protocol segment
 // clicked on, scrolls with the scrollbar or presses the key of a clicked
-// footer hint.
+// footer hint. A click that focuses keeps the form where it is drawn: were
+// it to centre the new focus, what was clicked would move away from the
+// pointer, and the second click of a double click would land elsewhere.
 func (m *Login) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	if msg.Button != tea.MouseLeft {
 		return nil
@@ -621,9 +623,11 @@ func (m *Login) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 			m.cycleProtocol(seg.delta)
 		}
 		m.updateFlags()
+		m.scrollTo(l.start)
 		return m.focusField(inputProtocol)
 	}
 	if f := l.fieldAt(msg.X, msg.Y); f >= 0 {
+		m.scrollTo(l.start)
 		return m.focusField(f)
 	}
 	return l.screen.pressHintAt(msg.X, msg.Y)

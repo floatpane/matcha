@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -18,9 +19,14 @@ const (
 	composerChipGap = 2
 	// composerChipMaxLabel caps the name and size an attachment chip shows.
 	composerChipMaxLabel = 32
-	// composerChipMinLabel is the shortest label attachment chips shrink to
-	// so that two of them share a row; below it, one chip gets the row.
-	composerChipMinLabel = 12
+	// composerChipMinName is the fewest cells an attachment chip cuts its
+	// file name to so that two chips share a row; a chip whose name would
+	// keep fewer gets a row of its own.
+	composerChipMinName = 12
+	// composerChipNameFloor is the fewest cells a file name keeps beside
+	// its size; on a row narrower than that and the size, the chip shows
+	// the name alone.
+	composerChipNameFloor = 6
 	// attachmentChipLead and attachmentChipTail are what an attachment chip
 	// draws around its label: the paperclip before it and the ✕ that
 	// removes it after it, each padded with a space on both sides.
@@ -154,23 +160,65 @@ func clipHits(spans []composerHit, w int) []composerHit {
 }
 
 // attachmentChips draws a chip per attachment, then "+ Attach". In room
-// cells (0 = unlimited) labels are cut so that two chips fit on a row, or
-// when even short labels would not, so that one does.
+// cells (0 = unlimited) a label is cut so that two chips fit on a row,
+// unless that leaves its file name fewer than composerChipMinName cells:
+// the chip then takes the row.
 func (m *Composer) attachmentChips(room int) []chip {
-	maxLabel := composerChipMaxLabel
+	whole, half := composerChipMaxLabel, composerChipMaxLabel
 	if room > 0 {
 		chrome := attachmentChipChrome()
-		half := (room-composerChipGap)/2 - chrome
-		if half < composerChipMinLabel {
-			half = room - chrome
-		}
-		maxLabel = max(1, min(maxLabel, half))
+		whole = max(1, min(composerChipMaxLabel, room-chrome))
+		half = min(whole, (room-composerChipGap)/2-chrome)
 	}
 	chips := make([]chip, 0, len(m.attachmentPaths)+1)
 	for i, path := range m.attachmentPaths {
-		chips = append(chips, m.attachmentChip(i, truncateMiddle(m.attachmentDisplayName(path), maxLabel)))
+		name, size := m.attachmentLabelParts(path)
+		w := half
+		if w-ansi.StringWidth(size) < composerChipMinName {
+			w = whole
+		}
+		chips = append(chips, m.attachmentChip(i, fitAttachmentLabel(name, size, w)))
 	}
 	return append(chips, m.attachChip())
+}
+
+// attachmentLabelParts splits the label of the attachment at path (see
+// formatAttachmentName) into the file name and what follows it: " · " and
+// the size, when the size is known.
+func (m *Composer) attachmentLabelParts(path string) (name, size string) {
+	label, base := m.attachmentDisplayName(path), filepath.Base(path)
+	if rest, ok := strings.CutPrefix(label, base); ok {
+		return base, rest
+	}
+	return label, ""
+}
+
+// fitAttachmentLabel fits an attachment chip's label, the file name and
+// its size, into w cells. The size is never cut, as a cut size reads as
+// another size; the name is cut instead (see truncateFileName). Where the
+// name would keep fewer than composerChipNameFloor cells, the label is the
+// name alone.
+func fitAttachmentLabel(name, size string, w int) string {
+	if ansi.StringWidth(name+size) <= w {
+		return name + size
+	}
+	if room := w - ansi.StringWidth(size); room >= composerChipNameFloor {
+		return truncateFileName(name, room) + size
+	}
+	return truncateFileName(name, w)
+}
+
+// truncateFileName shortens a file name to at most w cells by cutting the
+// middle of its stem, so that the start, the end of the stem, which tells
+// numbered files apart, and the extension stay: "IMG_2041.jpg" in 9 cells
+// is "IM…41.jpg".
+func truncateFileName(name string, w int) string {
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	if ext == "" || stem == "" || ansi.StringWidth(ext)+3 > w {
+		return truncateMiddle(name, w)
+	}
+	return truncateMiddle(stem, w-ansi.StringWidth(ext)) + ext
 }
 
 // attachmentChip draws attachment i: attachmentChipLead, label and
@@ -183,7 +231,7 @@ func (m *Composer) attachmentChip(i int, label string) chip {
 	hovered := overRemove || m.hovered(hitChip, focusAttachment, i)
 	style := composerStyles.chipStyle(selected, hovered)
 	mark := " "
-	if selected || hovered {
+	if m.removeMarkShown(i) {
 		mark = "✕"
 	}
 	markStyle := style
@@ -201,6 +249,16 @@ func (m *Composer) attachmentChip(i int, label string) chip {
 			{minX: w, maxX: w + rw, kind: hitChipRemove, focus: focusAttachment, index: i},
 		},
 	}
+}
+
+// removeMarkShown reports whether attachment chip i draws its ✕, in the
+// frame being rendered or, between frames, in the one on screen: while
+// the chip is selected or under the pointer. The ✕'s cells stay the
+// chip's remove span either way (hover never changes the hit map), so a
+// click there removes the attachment only while the ✕ shows.
+func (m *Composer) removeMarkShown(i int) bool {
+	return m.chipSelected(focusAttachment, i) ||
+		m.hovered(hitChip, focusAttachment, i) || m.hovered(hitChipRemove, focusAttachment, i)
 }
 
 // attachChip draws "+ Attach", which opens the file picker.
@@ -265,15 +323,26 @@ func (m *Composer) toggleChip(f int) chip {
 func (m *Composer) toggleState(f int) (string, bool) {
 	switch f {
 	case focusEncryptSMIME:
-		return cryptoLabel("composer.encrypt_with", "S/MIME"), m.encryptSMIME
+		return toggleLabel("composer.encrypt_smime", "composer.encrypt_with", "S/MIME"), m.encryptSMIME
 	case focusSignSMIME:
-		return cryptoLabel("composer.sign_with", "S/MIME"), m.signSMIME
+		return toggleLabel("composer.sign_smime", "composer.sign_with", "S/MIME"), m.signSMIME
 	case focusSignPGP:
-		return cryptoLabel("composer.sign_with", "PGP"), m.signPGP
+		return toggleLabel("composer.sign_pgp", "composer.sign_with", "PGP"), m.signPGP
 	case focusEncryptPGP:
-		return cryptoLabel("composer.encrypt_with", "PGP"), m.encryptPGP
+		return toggleLabel("composer.encrypt_pgp", "composer.encrypt_with", "PGP"), m.encryptPGP
 	}
 	return "", false
+}
+
+// toggleLabel is the chip label of a crypto toggle: the text a plugin set
+// for the toggle's own key with matcha.ui.set_text, which named the toggle
+// before toggles were chips, else its action worded with its method (see
+// cryptoLabel).
+func toggleLabel(key, action, method string) string {
+	if text, ok := textOverride(key); ok {
+		return text
+	}
+	return cryptoLabel(action, method)
 }
 
 // cryptoLabel words a crypto action (sign, encrypt) with its method.
@@ -296,8 +365,7 @@ func (m *Composer) removeAttachment(i int) {
 }
 
 // truncateMiddle shortens s to at most w cells by putting an ellipsis in
-// its middle, so both the start of a file name and its end (the extension
-// and size) stay readable.
+// its middle, so both its start and its end stay readable.
 func truncateMiddle(s string, w int) string {
 	n := ansi.StringWidth(s)
 	if n <= w {

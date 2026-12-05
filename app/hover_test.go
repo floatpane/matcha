@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -672,4 +673,93 @@ func TestBackgroundColorRestylesTheScreen(t *testing.T) {
 	if len(v.log) != 0 {
 		t.Fatalf("the background color reached the view: %q", v.log)
 	}
+}
+
+// TestTurningTheMouseOffRestoresThePointer turns mouse support off with a
+// click, the way Settings' switch does: no mouse event arrives after that
+// to clear what the click left, so the hover and the hand pointer go at
+// once instead of staying until a key is pressed.
+func TestTurningTheMouseOffRestoresThePointer(t *testing.T) {
+	on := true
+	setMouse(t, &on)
+	m, _ := newHoverModel(t)
+	if raw, _ := rawAndQuit(move(m, 5, 2)); raw != ansi.SetPointerShape("pointer") {
+		t.Fatalf("pointing at row 2 wrote %q, want the hand pointer", raw)
+	}
+	m.Update(tea.MouseClickMsg{X: 5, Y: 2, Button: tea.MouseLeft})
+	m.Update(tea.MouseReleaseMsg{X: 5, Y: 2, Button: tea.MouseLeft})
+	off := false
+	config.MouseEnabled = &off // the switch turns it off as it is clicked
+	_, cmd := m.Update(tui.MouseSupportChosenMsg{Enabled: false})
+	if raw, _ := rawAndQuit(cmd); raw != ansi.SetPointerShape("default") {
+		t.Fatalf("turning the mouse off wrote %q, want the default pointer", raw)
+	}
+	if got := m.View().Content; got != "hovered row -1" {
+		t.Fatalf("with the mouse off the view still draws %q", got)
+	}
+}
+
+// TestExternalProgramsGetTheDefaultPointer hovers the composer's "$EDITOR"
+// hint, which puts up the hand pointer, then opens the editor, as a click
+// on the hint does: the terminal gets the default pointer back before the
+// editor takes it over, Bubble Tea knowing nothing of OSC 22. The same goes
+// for git commit, run for a staged patch.
+func TestExternalProgramsGetTheDefaultPointer(t *testing.T) {
+	useFreshHome(t)
+	t.Setenv("TMPDIR", t.TempDir()) // the editor's file
+	t.Setenv("EDITOR", "true")
+	for _, tc := range []struct {
+		name string
+		msg  tea.Msg
+	}{
+		{"editor", tui.OpenEditorMsg{}},
+		{"git commit", tui.PatchStagedMsg{Subject: "fix"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(t)
+			m.current = tui.NewComposer("", "", "", "", true)
+			m.updateCurrentWindowSize()
+			x, y := cellOf(t, m.View().Content, "$EDITOR")
+			if raw, _ := rawAndQuit(move(m, x, y)); raw != ansi.SetPointerShape("pointer") {
+				t.Fatalf("pointing at the hint wrote %q, want the hand pointer", raw)
+			}
+			_, cmd := m.Update(tc.msg)
+			if !execAfterPointerReset(cmd) {
+				t.Fatal("the program must start after the default pointer is written, in a sequence")
+			}
+			if m.pointerKnown {
+				t.Fatal("the pointer should be forgotten until it moves again")
+			}
+		})
+	}
+}
+
+// execAfterPointerReset reports whether cmd runs an external program
+// (tea.ExecProcess) from a tea.Sequence after writing the default pointer
+// shape. The commands of a tea.Batch run concurrently, so only a sequence
+// writes the pointer before the program takes the terminal.
+func execAfterPointerReset(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		return slices.ContainsFunc(batch, execAfterPointerReset)
+	}
+	steps, ok := nestedCmds(msg)
+	if !ok {
+		return false
+	}
+	reset := false
+	for _, step := range steps {
+		for _, msg := range runBatch(step) {
+			if raw, ok := msg.(tea.RawMsg); ok && fmt.Sprint(raw.Msg) == ansi.SetPointerShape("default") {
+				reset = true
+			}
+			if fmt.Sprintf("%T", msg) == "tea.execMsg" {
+				return reset
+			}
+		}
+	}
+	return false
 }

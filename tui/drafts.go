@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 )
 
@@ -150,11 +151,15 @@ func (m *Drafts) Init() tea.Cmd {
 }
 
 // resize gives the list the rows the screen draws drafts in, so its pages
-// hold exactly the drafts drawn.
+// hold exactly the drafts drawn, and the filter input the cells the filter
+// row leaves it after the lead, the prompt and the cursor. The list would
+// size the input by its own title style, below zero on the narrowest
+// screens, where an input showing its placeholder panics.
 func (m *Drafts) resize() {
 	w, h := lsScreenSize(m.width, m.height)
 	f := draftsGeometry(w, h)
 	m.list.SetSize(f.listW, f.listRows)
+	m.list.FilterInput.SetWidth(max(0, f.listW-draftRowLead-ansi.StringWidth(draftsFilterPrompt)-1))
 }
 
 // draftsFrame is the drafts screen laid out at its size. The view draws a
