@@ -361,10 +361,12 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 	}
 
 	var matches []Contact
+	allAccounts := false
 
 	// Add mailing lists to matches if they match the query
 	cfg, err := LoadConfig()
 	if err == nil {
+		allAccounts = cfg.SuggestContactsFromAllAccounts
 		for _, list := range cfg.MailingLists {
 			if strings.Contains(strings.ToLower(list.Name), query) {
 				// Convert mailing list to a virtual contact. Addresses are
@@ -386,8 +388,9 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 		}
 	}
 
-	// Contacts from every account are offered. Contacts used with the
-	// sending account come first, then the rest by overall use.
+	// Contacts used with the sending account are offered. When
+	// SuggestContactsFromAllAccounts is on, contacts from other accounts
+	// follow, ranked by overall use.
 	type ranked struct {
 		contact  Contact
 		own      bool
@@ -406,6 +409,9 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 		}
 		usage, own := contactUsageForAccount(c, accountID)
 		if !own {
+			if !allAccounts {
+				continue
+			}
 			usage, _ = contactUsageForAccount(c, "")
 		}
 		rankedMatches = append(rankedMatches, ranked{contact: c, own: own, useCount: usage.UseCount, lastUsed: usage.LastUsed})
