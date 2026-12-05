@@ -82,6 +82,13 @@ func (m *ReplySplitView) SetDateFormat(layout string) {
 	m.emailView.SetDateFormat(layout)
 }
 
+// SetAutoLoadRemoteImages sets whether the original email loads its remote
+// images without the user asking (config.AutoLoadRemoteImages): when the
+// view starts (see Init) and when its hidden images are shown.
+func (m *ReplySplitView) SetAutoLoadRemoteImages(v bool) {
+	m.emailView.SetAutoLoadRemoteImages(v)
+}
+
 // Composer exposes the inner Composer so main.go can call composer-specific
 // methods without knowing about ReplySplitView.
 func (m *ReplySplitView) Composer() *Composer { return m.composer }

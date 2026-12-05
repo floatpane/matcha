@@ -298,6 +298,7 @@
     "settings_general": {
       "title": "الإعدادات العامة",
       "disable_images": "تعطيل عرض الصور",
+      "auto_load_remote_images": "تحميل الصور الخارجية",
       "hide_tips": "إخفاء النصائح السياقية",
       "disable_notifications": "تعطيل الإشعارات",
       "disable_daemon": "Background Daemon",

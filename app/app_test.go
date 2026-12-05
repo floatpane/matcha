@@ -763,6 +763,197 @@ func TestFullReaderWritesTheDateInTheConfiguredFormat(t *testing.T) {
 	}
 }
 
+// remoteImageTestBody is an HTML body with one remote image. The image is
+// on a private address, which the loader refuses without touching the
+// network.
+const remoteImageTestBody = `<p>hi</p><img src="http://127.0.0.1:1/x.png">`
+
+// remoteImageLoads runs cmd and counts the remote image loads among its
+// messages (see runBatch).
+func remoteImageLoads(cmd tea.Cmd) int {
+	n := 0
+	for _, msg := range runBatch(cmd) {
+		if tui.IsRemoteImagesResult(msg) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestOpenedEmailsLoadRemoteImagesWhenChosen opens an email with a remote
+// image every way the app opens one, with the choice to load remote images
+// without asking on and off: in the split preview, with the choice handed
+// to the folder screen when the inbox opens and again when the settings
+// are saved; full screen, from the preview and on its own; and beside a
+// reply and a reply to all. With the choice on each starts loading its
+// remote images at once, and a preview or a full-screen email no longer
+// offers to load them; with it off nothing loads and they offer it.
+func TestOpenedEmailsLoadRemoteImagesWhenChosen(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	email := fetcher.Email{UID: 1, AccountID: "a", From: "Ann <ann@example.com>", Subject: "pictures", IsRead: true}
+	opened := email
+	opened.Body, opened.BodyMIMEType = remoteImageTestBody, "text/html"
+	loadsFor := func(auto bool) int {
+		if auto {
+			return 1
+		}
+		return 0
+	}
+
+	for _, auto := range []bool{false, true} {
+		m := newTestModel(t)
+		m.config = &config.Config{Accounts: accounts, AutoLoadRemoteImages: auto, ShowOriginalOnReply: true, DisableSpellcheck: true}
+		m.service = newFakeService(true) // so that opening the inbox starts no mail service
+		m.Update(tui.GoToInboxMsg{})
+		fi := m.folderInbox
+		if fi == nil || m.current != tea.Model(fi) {
+			t.Fatalf("the inbox did not open: the screen is a %T", m.current)
+		}
+		fi.SetEmails([]fetcher.Email{email}, accounts)
+		preview := func(choice bool) {
+			t.Helper()
+			fi.OpenSplitPreview(1, "a", nil)
+			_, cmd := m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
+			pane := fi.GetPreviewPane()
+			if pane == nil {
+				t.Fatal("the preview did not open")
+			}
+			if loads, offers := remoteImageLoads(cmd), pane.OffersRemoteImages(); loads != loadsFor(choice) || offers == choice {
+				t.Errorf("with the choice %v, the preview started %d loads and offers to load: %v", choice, loads, offers)
+			}
+		}
+		preview(auto)
+
+		// The settings change the choice for the previews that open next.
+		m.config.AutoLoadRemoteImages = !auto
+		m.Update(tui.ConfigSavedMsg{})
+		preview(!auto)
+		m.config.AutoLoadRemoteImages = auto
+		m.Update(tui.ConfigSavedMsg{})
+		preview(auto)
+
+		fullScreen := func(how string, cmd tea.Cmd) {
+			t.Helper()
+			reader, ok := m.current.(*tui.EmailView)
+			if !ok {
+				t.Fatalf("%s: the reader did not open: the screen is a %T", how, m.current)
+			}
+			if loads, offers := remoteImageLoads(cmd), reader.OffersRemoteImages(); loads != loadsFor(auto) || offers == auto {
+				t.Errorf("%s: with the choice %v, the reader started %d loads and offers to load: %v", how, auto, loads, offers)
+			}
+		}
+		_, cmd := m.Update(tui.OpenFullscreenFromSplitMsg{})
+		fullScreen("from the preview", cmd)
+		m.store.SetFolder("INBOX", []fetcher.Email{email})
+		_, cmd = m.Update(tui.EmailBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
+		fullScreen("on its own", cmd)
+
+		for _, reply := range []tea.Msg{tui.ReplyToEmailMsg{Email: opened}, tui.ReplyAllEmailMsg{Email: opened}} {
+			_, cmd := m.Update(reply)
+			if _, ok := m.current.(*tui.ReplySplitView); !ok {
+				t.Fatalf("%T: the reply does not show the original: the screen is a %T", reply, m.current)
+			}
+			if loads := remoteImageLoads(cmd); loads != loadsFor(auto) {
+				t.Errorf("%T: with the choice %v, the original started %d loads", reply, auto, loads)
+			}
+		}
+	}
+}
+
+// TestParkedViewsGetTheirRemoteImages starts remote image loads in views
+// that leave the screen while the loads run: a full-screen email parked
+// behind a file picker, which comes back when the picker closes, and the
+// split preview of the folder screen behind another screen. Each still
+// gets the result of its load: it no longer says that its remote images
+// are loading, and offers to retry the one that failed.
+func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	m := newTestModel(t)
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	m.config = &config.Config{Accounts: accounts, AutoLoadRemoteImages: true}
+	email := fetcher.Email{UID: 1, AccountID: "a", From: "Ann <ann@example.com>", Subject: "pictures", IsRead: true}
+
+	opened := email
+	opened.Body, opened.BodyMIMEType = remoteImageTestBody, "text/html"
+	// At the screen's size: one that comes back at another size reloads
+	// its remote images for that size.
+	sz := m.currentWindowSize()
+	reader := tui.NewEmailView(opened, 0, sz.Width, sz.Height, tui.MailboxInbox, false)
+	reader.SetAutoLoadRemoteImages(true)
+	load := reader.Init()
+	if load == nil {
+		t.Fatal("the reader did not start loading its remote images")
+	}
+	// Parked as the file pickers park the screen they cover.
+	m.previousModel, m.current = reader, &recordingView{}
+	m.Update(load())
+	m.Update(tui.RestoreViewMsg{})
+	if m.current != tea.Model(reader) {
+		t.Fatalf("the reader did not come back: the screen is a %T", m.current)
+	}
+	if strings.Contains(ansi.Strip(reader.View().Content), "loading remote images") || !reader.OffersRemoteImages() {
+		t.Fatal("the reader missed the result of its load while it was parked")
+	}
+
+	fi := tui.NewFolderInbox([]string{"INBOX"}, accounts)
+	fi.SetAutoLoadRemoteImages(true)
+	fi.SetEmails([]fetcher.Email{email}, accounts)
+	m.folderInbox, m.current = fi, fi
+	m.updateCurrentWindowSize()
+	fi.OpenSplitPreview(1, "a", nil)
+	_, cmd := m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
+	var result tea.Msg
+	for _, msg := range runBatch(cmd) {
+		if tui.IsRemoteImagesResult(msg) {
+			result = msg
+		}
+	}
+	if result == nil || fi.GetPreviewPane() == nil {
+		t.Fatal("the preview did not start loading its remote images")
+	}
+	m.current = &recordingView{} // another screen, such as a reply
+	m.Update(result)
+	if !fi.GetPreviewPane().OffersRemoteImages() {
+		t.Fatal("the preview missed the result of its load while the folder screen was off screen")
+	}
+}
+
+// TestCachedBodyKeepsEncryptionStatus caches the status of an email that was
+// decrypted or signed, S/MIME and PGP, and reads it back: nothing is lost,
+// so a decrypted email opened again from the cache is still known to be
+// encrypted, and does not load its remote images by itself.
+func TestCachedBodyKeepsEncryptionStatus(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	m := newTestModel(t)
+	for _, status := range []fetcher.Attachment{
+		{Filename: "smime-status.internal", IsSMIMEEncrypted: true, SMIMEVerified: true},
+		{Filename: "pgp-status.internal", IsPGPEncrypted: true, PGPVerified: true},
+		{Filename: "signature.asc", IsPGPSignature: true, PGPVerified: true},
+	} {
+		data, err := json.Marshal(cachedAttachmentToConfig(status))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cached config.CachedAttachment
+		if err := json.Unmarshal(data, &cached); err != nil {
+			t.Fatal(err)
+		}
+		back := m.cachedAttachmentsToFetcher([]config.CachedAttachment{cached})
+		if len(back) != 1 || !reflect.DeepEqual(back[0], status) {
+			t.Errorf("%s came back from the cache as %+v", status.Filename, back)
+			continue
+		}
+		if status.IsSMIMEEncrypted || status.IsPGPEncrypted {
+			reader := tui.NewEmailView(fetcher.Email{Body: remoteImageTestBody, BodyMIMEType: "text/html", Attachments: back}, 0, 100, 28, tui.MailboxInbox, false)
+			reader.SetAutoLoadRemoteImages(true)
+			if reader.Init() != nil {
+				t.Errorf("%s: the email opened from the cache loaded its remote images by itself", status.Filename)
+			}
+		}
+	}
+}
+
 func inboxEmailCount(fi *tui.FolderInbox) int {
 	n := 0
 	for fi.GetInbox().GetEmailAtIndex(n) != nil {

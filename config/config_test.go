@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/floatpane/matcha/internal/testhome"
 	"github.com/zalando/go-keyring"
 )
 
@@ -100,6 +101,49 @@ func TestHasSeenSetupGuidePersistence(t *testing.T) {
 
 	if !loaded.HasSeenSetupGuide {
 		t.Error("HasSeenSetupGuide should be true after load, got false")
+	}
+}
+
+// TestAutoLoadRemoteImagesIsOffByDefault checks how the choice to load
+// remote images without asking is stored (TestSaveLoadConfigRoundTripsEveryField
+// checks that it is kept, in plain and in secure mode): a config file from
+// before the option existed loads with it off, and the option is saved as
+// auto_load_remote_images while it is on and left out of the file while it
+// is off.
+func TestAutoLoadRemoteImagesIsOffByDefault(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	keyring.MockInit()
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"accounts":[{"id":"a1","email":"a@example.com"}],"disable_images":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() failed: %v", err)
+	}
+	if cfg.AutoLoadRemoteImages || !cfg.DisableImages {
+		t.Fatalf("an old config loaded with auto_load_remote_images %v, disable_images %v", cfg.AutoLoadRemoteImages, cfg.DisableImages)
+	}
+
+	for _, on := range []bool{false, true} {
+		cfg.AutoLoadRemoteImages = on
+		if err := SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		var saved map[string]any
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &saved) != nil {
+			t.Fatalf("the saved config cannot be read (%v): %s", err, data)
+		}
+		if value, present := saved["auto_load_remote_images"]; present != on || (on && value != true) {
+			t.Fatalf("with the option %v the file holds auto_load_remote_images %v (present: %v)", on, value, present)
+		}
 	}
 }
 

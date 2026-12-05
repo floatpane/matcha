@@ -287,6 +287,7 @@
     "settings_general": {
       "title": "Paramètres Généraux",
       "disable_images": "Désactiver l'Affichage des Images",
+      "auto_load_remote_images": "Charger les Images Distantes",
       "hide_tips": "Masquer les Conseils Contextuels",
       "disable_notifications": "Désactiver les Notifications",
       "disable_daemon": "Background Daemon",

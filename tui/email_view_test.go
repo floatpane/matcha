@@ -373,6 +373,292 @@ func TestFirstLayoutMakesRoomForTheRemoteImagesHint(t *testing.T) {
 	}
 }
 
+// remoteImageTestEmail is an email with one remote image. The image is on a
+// private address, which the loader refuses without touching the network.
+func remoteImageTestEmail() fetcher.Email {
+	return fetcher.Email{Body: `<p>hi</p><img src="http://127.0.0.1:1/x.png" alt="pic">`, BodyMIMEType: "text/html"}
+}
+
+// useTerminalWithoutImages makes the terminal one that shows no images.
+func useTerminalWithoutImages(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"TERM_PROGRAM", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "ITERM_SESSION_ID",
+		"ITERM_PROFILE", "WEZTERM_EXECUTABLE", "WEZTERM_CONFIG_FILE", "KONSOLE_DBUS_SESSION", "KONSOLE_VERSION",
+		"ZELLIJ", "ZELLIJ_SESSION_NAME", "WARP_IS_LOCAL_SHELL_SESSION", "WARP_COMBINED_PROMPT_COMMAND_FINISHED",
+		"SIXEL", "TMUX", "TMUX_PANE"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("TERM", "xterm-256color")
+	if view.ImageProtocolSupported() {
+		t.Fatal("the terminal still shows images")
+	}
+}
+
+// notices returns the notices among the messages cmd sends.
+func notices(cmd tea.Cmd) []tea.Msg {
+	var found []tea.Msg
+	for _, msg := range collectMsgs(cmd) {
+		switch msg.(type) {
+		case NotifyMsg, InfoNotifyMsg:
+			found = append(found, msg)
+		}
+	}
+	return found
+}
+
+// TestEmailViewLoadsRemoteImagesWhenItOpens sets the choice to load remote
+// images without asking: an email that opens with its images shown starts
+// loading its remote images at once (Init). The user did not ask for this
+// email's images, so an image that failed is not reported, but it is
+// offered again, as after any load, and not loaded again by itself.
+// Nothing loads when the choice is off, the email's images are hidden, the
+// terminal shows no images or the email has no remote images.
+func TestEmailViewLoadsRemoteImagesWhenItOpens(t *testing.T) {
+	noRemote := fetcher.Email{Body: `<p>hi</p>`, BodyMIMEType: "text/html"}
+	for _, tc := range []struct {
+		name                   string
+		email                  fetcher.Email
+		auto, hidden, noImages bool
+		want                   bool
+	}{
+		{name: "chosen", email: remoteImageTestEmail(), auto: true, want: true},
+		{name: "not chosen", email: remoteImageTestEmail()},
+		{name: "images hidden", email: remoteImageTestEmail(), auto: true, hidden: true},
+		{name: "terminal without images", email: remoteImageTestEmail(), auto: true, noImages: true},
+		{name: "no remote images", email: noRemote, auto: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.noImages {
+				useTerminalWithoutImages(t)
+			} else {
+				t.Setenv("TERM", "xterm-kitty")
+			}
+			ev := NewEmailView(tc.email, 0, 80, 24, MailboxInbox, tc.hidden)
+			ev.SetAutoLoadRemoteImages(tc.auto)
+			cmd := ev.Init()
+			if !tc.want {
+				if cmd != nil || ev.remoteImagesLoading {
+					t.Fatal("the email started loading remote images")
+				}
+				return
+			}
+			if cmd == nil || !ev.remoteImagesLoading {
+				t.Fatal("the email did not start loading its remote images")
+			}
+			if help := ev.renderHelp(); !strings.Contains(help, emailRemoteLoadingNote) {
+				t.Fatalf("the footer does not say that the remote images are loading: %q", help)
+			}
+			loaded, ok := cmd().(remoteImagesLoadedMsg)
+			if !ok {
+				t.Fatalf("the load sent %#v", loaded)
+			}
+			if _, cmd := ev.Update(loaded); len(notices(cmd)) != 0 {
+				t.Fatalf("a load the user did not ask for reported %v", notices(cmd))
+			}
+			if !ev.showRemoteImages || !ev.OffersRemoteImages() {
+				t.Fatal("after the load the email should show its remote images and offer to retry the failed one")
+			}
+			if help := ev.renderHelp(); !strings.Contains(help, "I: retry remote") {
+				t.Fatalf("the footer does not offer to retry the failed image: %q", help)
+			}
+			if ev.Init() != nil || ev.remoteImagesLoading {
+				t.Fatal("the failed image was loaded again by itself")
+			}
+		})
+	}
+}
+
+// TestEncryptedEmailWaitsToLoadRemoteImages opens decrypted emails, S/MIME
+// and PGP, with the choice to load remote images without asking: they load
+// no remote images by themselves, neither when they open nor when their
+// hidden images are shown nor when the terminal starts showing images, as
+// in a tampered encrypted email they can carry the decrypted text away
+// (EFAIL). They still offer to load them, and I does.
+func TestEncryptedEmailWaitsToLoadRemoteImages(t *testing.T) {
+	for _, status := range []fetcher.Attachment{
+		{Filename: "smime-status.internal", IsSMIMEEncrypted: true},
+		{Filename: "pgp-status.internal", IsPGPEncrypted: true, PGPVerified: true},
+	} {
+		email := remoteImageTestEmail()
+		email.Attachments = []fetcher.Attachment{status}
+		for _, hidden := range []bool{false, true} {
+			t.Setenv("TERM", "xterm-kitty")
+			ev := NewEmailView(email, 0, 80, 24, MailboxInbox, hidden)
+			ev.SetAutoLoadRemoteImages(true)
+			if ev.Init() != nil || ev.remoteImagesLoading {
+				t.Fatalf("%s: the email loaded its remote images when it opened", status.Filename)
+			}
+			if hidden {
+				if _, cmd := ev.Update(tea.KeyPressMsg{Code: 'i', Text: "i"}); !ev.showImages || cmd != nil || ev.remoteImagesLoading {
+					t.Fatalf("%s: showing the images loaded the remote ones", status.Filename)
+				}
+			}
+			if _, cmd := ev.Update(ImageProtocolChangedMsg{}); cmd != nil || ev.remoteImagesLoading {
+				t.Fatalf("%s: the terminal's images changing loaded the remote ones", status.Filename)
+			}
+			if !ev.OffersRemoteImages() {
+				t.Fatalf("%s: the email should still offer to load its remote images", status.Filename)
+			}
+			if _, cmd := ev.Update(tea.KeyPressMsg{Code: 'I', Text: "I"}); cmd == nil || !ev.remoteImagesLoading {
+				t.Fatalf("%s: I did not load the remote images", status.Filename)
+			}
+		}
+	}
+}
+
+// TestEmailViewLoadsRemoteImagesWhenTheTerminalShowsImages opens an email
+// in a terminal that shows no images, with the choice to load remote images
+// without asking: nothing loads until the terminal starts showing images
+// (inside tmux, another terminal attached), and then the remote images load
+// too. Without the choice they wait for the user.
+func TestEmailViewLoadsRemoteImagesWhenTheTerminalShowsImages(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		useTerminalWithoutImages(t)
+		ev := NewEmailView(remoteImageTestEmail(), 0, 80, 24, MailboxInbox, false)
+		ev.SetAutoLoadRemoteImages(auto)
+		if ev.Init() != nil || ev.remoteImagesLoading {
+			t.Fatal("a terminal without images loaded the remote images")
+		}
+		t.Setenv("TERM", "xterm-kitty")
+		_, cmd := ev.Update(ImageProtocolChangedMsg{})
+		loads, want := 0, 0
+		if auto {
+			want = 1
+		}
+		for _, msg := range collectMsgs(cmd) {
+			if _, ok := msg.(remoteImagesLoadedMsg); ok {
+				loads++
+			}
+		}
+		if loads != want || ev.remoteImagesLoading != auto {
+			t.Errorf("with the choice %v, the terminal starting to show images started %d loads (loading: %v), want %d",
+				auto, loads, ev.remoteImagesLoading, want)
+		}
+	}
+}
+
+// TestEmailViewLoadsRemoteImagesWhenTheyAreShown opens emails with their
+// images hidden (Disable Image Display) and the choice to load remote
+// images without asking: i, which shows the images, loads the remote ones
+// too, without reporting the one that fails, and once they are loaded,
+// hiding and showing the images again loads nothing new. Without the
+// choice i only shows the images; an email without remote images, or a
+// terminal without images, loads nothing.
+func TestEmailViewLoadsRemoteImagesWhenTheyAreShown(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	toggle := tea.KeyPressMsg{Code: 'i', Text: "i"}
+	open := func(email fetcher.Email, auto bool) *EmailView {
+		t.Helper()
+		ev := NewEmailView(email, 0, 80, 24, MailboxInbox, true)
+		ev.SetAutoLoadRemoteImages(auto)
+		if ev.Init() != nil || ev.remoteImagesLoading {
+			t.Fatal("an email with its images hidden loaded its remote images")
+		}
+		return ev
+	}
+
+	ev := open(remoteImageTestEmail(), true)
+	_, cmd := ev.Update(toggle)
+	if !ev.showImages || cmd == nil || !ev.remoteImagesLoading {
+		t.Fatal("showing the images did not load the remote ones")
+	}
+	loaded, ok := cmd().(remoteImagesLoadedMsg)
+	if !ok {
+		t.Fatalf("the load sent %#v", loaded)
+	}
+	if _, cmd := ev.Update(loaded); len(notices(cmd)) != 0 {
+		t.Fatalf("a load the user did not ask for reported %v", notices(cmd))
+	}
+	if _, cmd := ev.Update(toggle); ev.showImages || cmd != nil {
+		t.Fatal("hiding the images should load nothing")
+	}
+	if _, cmd := ev.Update(toggle); !ev.showImages || cmd != nil || ev.remoteImagesLoading || !ev.showRemoteImages {
+		t.Fatal("showing the images again should show the loaded remote images without a new load")
+	}
+
+	ev = open(remoteImageTestEmail(), false)
+	if _, cmd := ev.Update(toggle); !ev.showImages || cmd != nil || ev.remoteImagesLoading {
+		t.Fatal("without the choice, showing the images loaded the remote ones")
+	}
+
+	ev = open(fetcher.Email{Body: `<p>hi</p>`, BodyMIMEType: "text/html"}, true)
+	if _, cmd := ev.Update(toggle); !ev.showImages || cmd != nil || ev.remoteImagesLoading {
+		t.Fatal("an email without remote images started a load")
+	}
+
+	useTerminalWithoutImages(t)
+	ev = open(remoteImageTestEmail(), true)
+	if _, cmd := ev.Update(toggle); cmd != nil || ev.remoteImagesLoading {
+		t.Fatal("a terminal without images loaded the remote images")
+	}
+}
+
+// TestFolderInboxPreviewLoadsRemoteImagesWhenChosen opens an email with a
+// remote image in the split preview: without the choice to load remote
+// images without asking the preview waits for the user, and once the folder
+// screen has the choice, the next preview starts loading them at once and
+// shows the result, without reporting the image that failed.
+func TestFolderInboxPreviewLoadsRemoteImagesWhenChosen(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	email := fetcher.Email{UID: 7, AccountID: "a1", From: "ann@example.com", Subject: "Pictures"}
+	fi := NewFolderInbox([]string{keyINBOX}, accounts)
+	fi.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	fi.SetEmails([]fetcher.Email{email}, accounts)
+	open := func() tea.Cmd {
+		t.Helper()
+		fi.OpenSplitPreview(email.UID, email.AccountID, nil)
+		body := remoteImageTestEmail()
+		_, cmd := fi.Update(PreviewBodyFetchedMsg{UID: email.UID, AccountID: email.AccountID, Body: body.Body, BodyMIMEType: body.BodyMIMEType})
+		if fi.previewPane == nil {
+			t.Fatal("the preview did not open")
+		}
+		return cmd
+	}
+
+	if cmd := open(); cmd != nil || fi.previewPane.remoteImagesLoading {
+		t.Fatal("without the choice the preview loaded its remote images")
+	}
+	if !fi.previewPane.OffersRemoteImages() {
+		t.Fatal("without the choice the preview should offer to load its remote images")
+	}
+
+	fi.SetAutoLoadRemoteImages(true)
+	cmd := open()
+	if !fi.previewPane.remoteImagesLoading {
+		t.Fatal("the new preview did not start loading its remote images")
+	}
+	loaded := false
+	for _, msg := range collectMsgs(cmd) {
+		if msg, ok := msg.(remoteImagesLoadedMsg); ok {
+			loaded = true
+			if _, cmd := fi.Update(msg); len(notices(cmd)) != 0 {
+				t.Fatalf("the preview's load, which the user did not ask for, reported %v", notices(cmd))
+			}
+		}
+	}
+	if !loaded || !fi.previewPane.showRemoteImages {
+		t.Fatal("the preview's load did not reach it")
+	}
+}
+
+// TestReplySplitOriginalLoadsRemoteImagesWhenChosen starts a reply with the
+// original email beside it: with the choice to load remote images without
+// asking, the original starts loading its remote images when the view
+// starts; without it, it waits for the user.
+func TestReplySplitOriginalLoadsRemoteImagesWhenChosen(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	for _, auto := range []bool{false, true} {
+		composer := NewComposer("me@example.com", "you@example.com", "Re: hi", "", true)
+		rs := NewReplySplitView(remoteImageTestEmail(), composer, config.SplitPaneHorizontal, false, 120, 30)
+		rs.SetAutoLoadRemoteImages(auto)
+		rs.Init() // the composer's part may fetch a dictionary: not run
+		if rs.emailView.remoteImagesLoading != auto {
+			t.Errorf("with the choice %v, the original is loading its remote images: %v", auto, rs.emailView.remoteImagesLoading)
+		}
+	}
+}
+
 // readerTestEmail is an email with everything the reader's header shows: a
 // sender with a name, recipients, a date, signatures and an attachment.
 func readerTestEmail() fetcher.Email {

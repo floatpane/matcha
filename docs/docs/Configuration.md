@@ -48,6 +48,7 @@ Configuration is stored in `~/.config/matcha/config.json`.
   "enable_detailed_dates": true,
   "date_format": "DD/MM/YYYY HH:MM",
   "disable_images": true,
+  "auto_load_remote_images": false,
   "hide_tips": true,
   "disable_spellcheck": false,
   "disable_spell_suggestions": false,
@@ -65,6 +66,8 @@ Configuration is stored in `~/.config/matcha/config.json`.
 `enable_split_pane` enables a side-by-side view where the email list and the selected email are shown on the same screen.
 
 `enable_detailed_dates` shows absolute inbox dates using your configured `date_format` instead of relative labels like "2 hours ago".
+
+`auto_load_remote_images` (default `false`) loads an email's remote images as soon as it opens, without you pressing `I`. Read [Remote Images](/Features/Images#remote-images) before you turn it on. Toggle via Settings → General → Load Remote Images.
 
 `disable_spellcheck` (default `false`) turns off the composer spellcheck entirely — no underline highlights, no dictionary download, no popup. Toggle via Settings → General → Spellcheck.
 

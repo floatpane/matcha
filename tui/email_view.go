@@ -25,8 +25,18 @@ type remoteImagesLoadedMsg struct {
 	body      *view.RenderedBody
 	err       error
 	// userRequested is set for loads the user asked for (as opposed to
-	// re-renders after a resize), whose outcome is reported.
+	// re-renders after a resize and loads that start by themselves, see
+	// autoLoadRemoteImagesCmd), whose outcome is reported.
 	userRequested bool
+}
+
+// IsRemoteImagesResult reports whether msg is the result of a remote image
+// load. A view takes only the result of the load it started last, so the
+// app can hand it to the views it keeps off screen as well (one behind a
+// file picker): one that missed it would wait for it forever.
+func IsRemoteImagesResult(msg tea.Msg) bool {
+	_, ok := msg.(remoteImagesLoadedMsg)
+	return ok
 }
 
 // LoadRemoteImagesMsg asks the email on screen (full screen or in the split
@@ -109,6 +119,9 @@ type EmailView struct {
 	// dateLayout is the layout the header writes the date in, from the
 	// user's settings (see SetDateFormat); emailDateLayout when empty.
 	dateLayout string
+	// autoLoadRemoteImages is whether the remote images load without the
+	// user asking, from the user's settings (see SetAutoLoadRemoteImages).
+	autoLoadRemoteImages bool
 	// imagesSupported is whether the terminal shows images, as checked when
 	// the view was laid out for its size and when the app said that may
 	// have changed (ImageProtocolChangedMsg). The footer offers the image
@@ -251,13 +264,24 @@ func (m *EmailView) SetDateFormat(layout string) {
 	m.dateLayout = layout
 }
 
+// SetAutoLoadRemoteImages sets whether the email loads its remote images by
+// itself when it opens (see Init), when the user shows its hidden images and
+// when the terminal starts showing images: the user's choice to always load
+// them. An encrypted email still waits for the user (see
+// autoLoadRemoteImagesCmd).
+func (m *EmailView) SetAutoLoadRemoteImages(v bool) {
+	m.autoLoadRemoteImages = v
+}
+
 // SetSize resizes the view and re-lays out its body.
 func (m *EmailView) SetSize(width, height int) {
 	m.setSize(width, height)
 }
 
+// Init starts loading the email's remote images when the user chose to
+// load them without asking (see SetAutoLoadRemoteImages).
 func (m *EmailView) Init() tea.Cmd {
-	return nil
+	return m.autoLoadRemoteImagesCmd()
 }
 
 // handleComposeAction checks if the key matches reply, reply-all, or forward
@@ -310,7 +334,9 @@ func (m *EmailView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.requestRemoteImages()
 	case ImageProtocolChangedMsg:
 		m.imagesSupported = view.ImageProtocolSupported()
-		return m, m.redrawForImageProtocol()
+		// A terminal that shows images now loads the remote ones too, if
+		// the user chose that.
+		return m, tea.Batch(m.redrawForImageProtocol(), m.autoLoadRemoteImagesCmd())
 	case remoteImagesLoadedMsg:
 		return m, m.remoteImagesLoaded(msg)
 	}
@@ -420,9 +446,30 @@ func (m *EmailView) requestRemoteImages() tea.Cmd {
 	return cmd
 }
 
+// autoLoadRemoteImagesCmd loads the remote images by itself, when the user
+// chose to load them without asking: only while the email's images are
+// shown, the email has remote images and they are neither shown nor loading
+// yet, and the terminal shows images (checked last, since inside tmux it
+// runs tmux). The user did not ask for this email's images, so the load
+// says nothing when images fail: the footer and the palette offer to retry
+// them, as after any load, and they are not retried by themselves.
+//
+// An encrypted email waits for the user: in a tampered one, the remote
+// images can carry the decrypted text to whoever tampered with it (EFAIL).
+func (m *EmailView) autoLoadRemoteImagesCmd() tea.Cmd {
+	if !m.autoLoadRemoteImages || !m.showImages || m.remoteImageCount == 0 ||
+		m.showRemoteImages || m.isEncrypted || m.isPGPEncrypted || !m.canLoadRemoteImages() {
+		return nil
+	}
+	cmd := m.loadRemoteImagesCmd(false)
+	m.syncLayout()
+	return cmd
+}
+
 // loadRemoteImagesCmd renders the body with remote images in the background.
-// A load the user asked for retries every image; re-renders for a new size
-// skip the ones that failed before, which would only fail again, slowly.
+// A load the user asked for retries every image; other loads (re-renders for
+// a new size, loads that start by themselves) skip the ones that failed
+// before, which would only fail again, slowly.
 func (m *EmailView) loadRemoteImagesCmd(userRequested bool) tea.Cmd {
 	m.remoteImagesLoading = true
 	m.resizedWhileLoading = false
@@ -538,7 +585,10 @@ func (m *EmailView) handleEmailBodyKey(msg tea.KeyPressMsg) (bool, func() (tea.M
 		if view.ImageProtocolSupported() {
 			m.showImages = !m.showImages
 			m.regenerateBody()
-			return true, func() (tea.Model, tea.Cmd) { return m, nil }
+			// Showing the images loads the remote ones too, if the user
+			// chose that.
+			cmd := m.autoLoadRemoteImagesCmd()
+			return true, func() (tea.Model, tea.Cmd) { return m, cmd }
 		}
 	case m.loadRemoteImagesKey():
 		if m.canLoadRemoteImages() {

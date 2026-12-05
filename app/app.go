@@ -748,6 +748,9 @@ func (m *Model) cachedAttachmentsToFetcher(cached []config.CachedAttachment) []f
 			IsSMIMESignature: ca.IsSMIMESignature,
 			SMIMEVerified:    ca.SMIMEVerified,
 			IsSMIMEEncrypted: ca.IsSMIMEEncrypted,
+			IsPGPSignature:   ca.IsPGPSignature,
+			PGPVerified:      ca.PGPVerified,
+			IsPGPEncrypted:   ca.IsPGPEncrypted,
 			IsCalendarInvite: ca.IsCalendarInvite,
 		}
 		if ca.IsCalendarInvite && len(ca.CalendarData) > 0 {
@@ -772,6 +775,9 @@ func cachedAttachmentToConfig(a fetcher.Attachment) config.CachedAttachment {
 		IsSMIMESignature: a.IsSMIMESignature,
 		SMIMEVerified:    a.SMIMEVerified,
 		IsSMIMEEncrypted: a.IsSMIMEEncrypted,
+		IsPGPSignature:   a.IsPGPSignature,
+		PGPVerified:      a.PGPVerified,
+		IsPGPEncrypted:   a.IsPGPEncrypted,
 		IsCalendarInvite: a.IsCalendarInvite,
 	}
 	if a.IsCalendarInvite && len(a.Data) > 0 {
@@ -962,6 +968,7 @@ func (m *Model) afterConfigSaved() {
 		m.folderInbox.SetDetailedDates(m.config.EnableDetailedDates)
 		m.folderInbox.SetDefaultThreaded(m.config.EnableThreaded)
 		m.folderInbox.SetDisableImages(m.config.DisableImages)
+		m.folderInbox.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 		m.folderInbox.SetSplitOrientation(m.config.GetSplitPaneOrientation())
 	}
 	m.updateSubordinates()
@@ -1025,6 +1032,7 @@ func (m *Model) setFolderInboxDefaults() {
 	m.folderInbox.SetDetailedDates(m.config.EnableDetailedDates)
 	m.folderInbox.SetDefaultThreaded(m.config.EnableThreaded)
 	m.folderInbox.SetDisableImages(m.config.DisableImages)
+	m.folderInbox.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 	m.folderInbox.SetSplitOrientation(m.config.GetSplitPaneOrientation())
 }
 
@@ -1479,6 +1487,28 @@ func selfRouted(msg tea.Msg) bool {
 	return false
 }
 
+// updateParkedViews hands msg, the result of a remote image load, to the
+// views kept off screen to come back: the one behind a file picker or a
+// sent email's undo window (previousModel), and the folder screen, whose
+// split preview may be loading, behind another screen. Otherwise only the
+// current view gets it, and a view that missed the result of its load
+// would say its remote images are loading forever and refuse to load them
+// again. A view takes only the result of the load it started last, so the
+// others ignore it.
+func (m *Model) updateParkedViews(msg tea.Msg) tea.Cmd {
+	var cmds []tea.Cmd
+	if m.previousModel != nil && viewChanged(m.previousModel, m.current) {
+		var cmd tea.Cmd
+		m.previousModel, cmd = m.previousModel.Update(msg)
+		cmds = append(cmds, cmd)
+	}
+	if m.folderInbox != nil && viewChanged(m.folderInbox, m.current) && viewChanged(m.folderInbox, m.previousModel) {
+		_, cmd := m.folderInbox.Update(msg)
+		cmds = append(cmds, cmd)
+	}
+	return tea.Batch(cmds...)
+}
+
 // update is the message handler behind Update.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	var cmd tea.Cmd
@@ -1568,6 +1598,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	if !selfRouted(msg) {
 		m.current, cmd = m.current.Update(msg)
 		cmds = append(cmds, cmd)
+	}
+	if tui.IsRemoteImagesResult(msg) {
+		cmds = append(cmds, m.updateParkedViews(msg))
 	}
 
 	if keyMsg, isKey := msg.(tea.KeyPressMsg); isKey {
@@ -2200,6 +2233,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			sz := m.currentWindowSize()
 			emailView := tui.NewEmailView(email, emailIndex, sz.Width, sz.Height, mailbox, m.config.DisableImages)
 			emailView.SetDateFormat(m.config.GetDateFormat())
+			emailView.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 			m.current = emailView
 			m.syncPluginStatus()
 			m.syncPluginKeyBindings()
@@ -2543,6 +2577,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		sz := m.currentWindowSize()
 		emailView := tui.NewEmailView(*email, emailIndex, sz.Width, sz.Height, msg.Mailbox, m.config.DisableImages)
 		emailView.SetDateFormat(m.config.GetDateFormat())
+		emailView.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 		m.current = emailView
 		m.syncPluginStatus()
 		m.syncPluginKeyBindings()
@@ -2620,6 +2655,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				sz.Height,
 			)
 			replySplit.SetDateFormat(m.config.GetDateFormat())
+			replySplit.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 			m.current = replySplit
 		} else {
 			m.current = composer
@@ -2747,6 +2783,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				sz.Height,
 			)
 			replySplit.SetDateFormat(m.config.GetDateFormat())
+			replySplit.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 			m.current = replySplit
 		} else {
 			m.current = composer
