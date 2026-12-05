@@ -17,7 +17,8 @@ const (
 	// searchMaxResults is the most results the box shows at once; the
 	// wheel and the scrollbar reach the others.
 	searchMaxResults = 10
-	// searchPadX is the blank space inside the box's side borders.
+	// searchPadX is the blank space between the box's side borders and its
+	// text; the results span the whole width between the borders.
 	searchPadX = 2
 )
 
@@ -49,8 +50,9 @@ type SearchOverlay struct {
 	detailedDates bool
 	// dateWidth is the width of the results' date column, measured over
 	// all of them when they arrive so the column keeps its place while
-	// they scroll.
-	dateWidth int
+	// they scroll; compactDateWidth is its width in the compact form of
+	// narrow rows (see compactRowDates).
+	dateWidth, compactDateWidth int
 	// laid is the box as last laid out and laidFor what it was laid out
 	// for: drawing and every hit test of the pointer reuse it until the
 	// area, the search's state or the window of results changes (see
@@ -104,9 +106,10 @@ func (o *SearchOverlay) Update(msg tea.Msg, mailbox MailboxKind, accountID strin
 			return func() tea.Msg { return NotifyMsg{Message: msg.Err.Error()} }
 		}
 		o.results, o.rows, o.offset = msg.Emails, searchRows(msg.Emails), 0
-		o.dateWidth = 0
+		o.dateWidth, o.compactDateWidth = 0, 0
 		for _, it := range o.rows {
-			o.dateWidth = max(o.dateWidth, ansi.StringWidth(o.rowDate(it)))
+			o.dateWidth = max(o.dateWidth, ansi.StringWidth(o.rowDate(it, false)))
+			o.compactDateWidth = max(o.compactDateWidth, ansi.StringWidth(o.rowDate(it, true)))
 		}
 		return nil
 	case tea.KeyPressMsg:
@@ -167,10 +170,29 @@ func (o *SearchOverlay) boxWidth() int {
 	return max(1, w)
 }
 
-// innerWidth is the width available to the box content.
+// innerWidth is the width available to the box's text: the input and the
+// status lines.
 func (o *SearchOverlay) innerWidth() int {
-	_, _, w, _ := Panel{Width: o.boxWidth(), Height: panelMinBorderHeight, PadX: searchPadX}.Inner()
+	return max(1, o.rowWidth()-2*o.textMargin())
+}
+
+// rowWidth is the width between the box's side borders, which every result
+// row takes so that its hover bar reaches the borders, like the list's
+// rows.
+func (o *SearchOverlay) rowWidth() int {
+	_, _, w, _ := Panel{Width: o.boxWidth(), Height: panelMinBorderHeight}.Inner()
 	return max(1, w)
+}
+
+// textMargin is the blank space before the box's text: searchPadX cells,
+// fewer in a box too narrow for them and none in one without borders, as
+// a panel pads its content.
+func (o *SearchOverlay) textMargin() int {
+	p := Panel{Width: o.boxWidth(), Height: panelMinBorderHeight, PadX: searchPadX}
+	if !p.Bordered() {
+		return 0
+	}
+	return p.padX()
 }
 
 // statusLines are the box's rows under the input: after a blank row, what
@@ -191,8 +213,9 @@ func (o *SearchOverlay) statusLines(inner int) []string {
 }
 
 // searchBox is the search box laid out in its area: the panel (its input
-// and result rows left blank), where it sits and which content rows show
-// the input and the results.
+// and result rows left blank, its text set off from the borders by
+// textMargin), where it sits and which content rows show the input and the
+// results.
 type searchBox struct {
 	panel Panel
 	// x and y are the box's top-left cell in the area, placed the way
@@ -243,8 +266,11 @@ func (o *SearchOverlay) arrange() searchBox {
 	lines = append(lines, make([]string, min(blanks, 1))...)
 	box := searchBox{input: len(lines), shown: shown, offset: min(max(0, o.offset), max(0, len(o.rows)-shown))}
 	lines = append(lines, "")
-	lines = append(lines, status...)
-	p := Panel{Title: t("inbox.search_title"), Focused: true, PadX: searchPadX, Width: o.boxWidth()}
+	margin := strings.Repeat(" ", o.textMargin())
+	for _, line := range status {
+		lines = append(lines, margin+line)
+	}
+	p := Panel{Title: t("inbox.search_title"), Focused: true, Width: o.boxWidth()}
 	if shown > 0 {
 		p.Dividers = []int{len(lines)}
 		lines = append(lines, "")
@@ -272,7 +298,7 @@ func (o *SearchOverlay) View() string {
 	box := o.layout()
 	p := box.panel
 	p.Lines = slices.Clone(p.Lines)
-	p.Lines[box.input] = o.input.View()
+	p.Lines[box.input] = strings.Repeat(" ", o.textMargin()) + o.input.View()
 	if box.shown > 0 {
 		_, _, w, _ := p.Inner()
 		copy(p.Lines[box.first:], o.renderResults(box, w))
@@ -281,22 +307,28 @@ func (o *SearchOverlay) View() string {
 	return p.Render()
 }
 
-// rowDate is the date a result's row shows.
-func (o *SearchOverlay) rowDate(it item) string {
-	return formatInboxDate(it.date, o.dateFormat, o.detailedDates)
+// rowDate is the date a result's row shows: in the compact form on a
+// narrow row (see compactRowDates).
+func (o *SearchOverlay) rowDate(it item, compact bool) string {
+	return formatRowDate(it.date, o.dateFormat, o.detailedDates, compact)
 }
 
 // renderResults draws the results the box shows as inbox rows, width cells
 // wide, in the date column measured over all the results.
 func (o *SearchOverlay) renderResults(box searchBox, width int) []string {
 	window := o.rows[box.offset : box.offset+box.shown]
+	compact := compactRowDates(width)
+	dateWidth := &o.dateWidth
+	if compact {
+		dateWidth = &o.compactDateWidth
+	}
 	dates := make([]string, len(window))
 	for i, it := range window {
-		dates[i] = o.rowDate(it)
+		dates[i] = o.rowDate(it, compact)
 		// A relative date can have grown wider since the results came.
-		o.dateWidth = max(o.dateWidth, ansi.StringWidth(dates[i]))
+		*dateWidth = max(*dateWidth, ansi.StringWidth(dates[i]))
 	}
-	cols := inboxRowColumns(width, 0, o.dateWidth)
+	cols := inboxRowColumns(width, 0, *dateWidth)
 	hovered := o.hovered().result
 	lines := make([]string, len(window))
 	for i, it := range window {

@@ -181,13 +181,13 @@ func (m *EmailView) attachmentsBackKey() string {
 
 // footerLayout lays the footer out on as many rows as it takes in either
 // focus, the hints on its bottom rows. A click on an attachment focuses the
-// list, which changes the hints; were the footer to change height, the
-// attachment rows would move under the pointer between the two clicks of a
-// double click.
+// list, which changes the hints (in the read-only reader of a reply split
+// too); were the footer to change height, the attachment rows would move
+// under the pointer between the two clicks of a double click.
 func (m *EmailView) footerLayout(hints []keyHint, width int, compact bool) []emailHintLine {
 	lines := footerLines(hints, width, compact)
 	rows := len(lines)
-	if len(m.email.Attachments) > 0 && !m.readOnly {
+	if len(m.email.Attachments) > 0 {
 		rows = max(rows, len(footerLines(m.hintsFor(!m.focusOnAttachments), width, compact)))
 	}
 	if pad := rows - len(lines); pad > 0 {

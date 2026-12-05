@@ -51,7 +51,17 @@
       "encrypt_with": "{method} 加密",
       "select_account": "选择账户",
       "wkd_missing": "以下收件人缺少 PGP 密钥：",
-      "wkd_download": "从 WKD 下载？"
+      "wkd_download": "从 WKD 下载？",
+      "tip_from": "选择用于发送的账户。",
+      "tip_subject": "邮件的主题行。",
+      "tip_body": "邮件的正文内容。支持 Markdown 和 HTML。",
+      "tip_spelling": "拼写：{accept} 接受 • {next}/{prev} 切换 • {dismiss} 忽略",
+      "tip_signature": "您的电子邮件签名，将附加在邮件末尾。",
+      "tip_attachments": "Enter：添加文件 • ↑/↓：选择附件 • {remove}：移除所选",
+      "tip_encrypt_smime": "按空格键或Enter开启或关闭S/MIME加密。",
+      "tip_sign_smime": "按空格键或Enter开启或关闭S/MIME签名。",
+      "tip_sign_pgp": "按空格键或Enter开启或关闭PGP签名。",
+      "tip_encrypt_pgp": "按空格键或Enter开启或关闭PGP加密。"
     },
     "inbox": {
       "title": "收件箱",
@@ -91,7 +101,13 @@
       "commands": "命令",
       "quit": "退出",
       "run": "执行",
-      "close": "关闭"
+      "close": "关闭",
+      "open": "打开",
+      "folders": "文件夹",
+      "back": "返回",
+      "switch_pane": "切换窗格",
+      "close_preview": "关闭预览",
+      "accounts": "账户"
     },
     "choice": {
       "what_to_do": "您想做什么?",
@@ -440,7 +456,11 @@
       },
       "in_day": {
         "other": "{count} 天后"
-      }
+      },
+      "short_now": "刚刚",
+      "short_minute": "{count}分钟",
+      "short_hour": "{count}小时",
+      "short_day": "{count}天"
     },
     "toast": {
       "warning": "警告",

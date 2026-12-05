@@ -51,7 +51,17 @@
       "encrypt_with": "{method} verschlüsseln",
       "select_account": "Konto auswählen",
       "wkd_missing": "Fehlende PGP-Schlüssel für:",
-      "wkd_download": "Von WKD herunterladen?"
+      "wkd_download": "Von WKD herunterladen?",
+      "tip_from": "Wählen Sie das Konto, von dem gesendet wird.",
+      "tip_subject": "Die Betreffzeile Ihrer E-Mail.",
+      "tip_body": "Der Hauptinhalt Ihrer E-Mail. Markdown und HTML werden unterstützt.",
+      "tip_spelling": "Rechtschreibung: {accept} übernehmen • {next}/{prev} wechseln • {dismiss} verwerfen",
+      "tip_signature": "Ihre E-Mail-Signatur. Sie wird am Ende der E-Mail angefügt.",
+      "tip_attachments": "Enter: Datei hinzufügen • ↑/↓: Anhang wählen • {remove}: Auswahl entfernen",
+      "tip_encrypt_smime": "Drücken Sie Leertaste oder Enter, um die S/MIME-Verschlüsselung ein- oder auszuschalten.",
+      "tip_sign_smime": "Drücken Sie Leertaste oder Enter, um die S/MIME-Signatur ein- oder auszuschalten.",
+      "tip_sign_pgp": "Drücken Sie Leertaste oder Enter, um die PGP-Signatur ein- oder auszuschalten.",
+      "tip_encrypt_pgp": "Drücken Sie Leertaste oder Enter, um die PGP-Verschlüsselung ein- oder auszuschalten."
     },
     "inbox": {
       "title": "Posteingang",
@@ -92,7 +102,13 @@
       "commands": "Befehle",
       "quit": "beenden",
       "run": "ausführen",
-      "close": "schließen"
+      "close": "schließen",
+      "open": "öffnen",
+      "folders": "Ordner",
+      "back": "zurück",
+      "switch_pane": "Bereich wechseln",
+      "close_preview": "Vorschau schließen",
+      "accounts": "Konten"
     },
     "choice": {
       "what_to_do": "Was möchten Sie tun?",
@@ -453,7 +469,11 @@
       "in_day": {
         "one": "in 1 Tag",
         "other": "in {count} Tagen"
-      }
+      },
+      "short_now": "jetzt",
+      "short_minute": "{count} Min.",
+      "short_hour": "{count} Std.",
+      "short_day": "{count} Tg."
     },
     "toast": {
       "warning": "Warnung",

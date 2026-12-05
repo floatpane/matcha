@@ -29,7 +29,19 @@ const (
 	// date gives way before them, as soon as the subject would be narrower
 	// than it.
 	inboxMinSubjectCells = 8
+	// inboxCompactDateRow is the row width below which rows write dates
+	// in the compact form ("6h" for "6 hours ago", "27/11" for
+	// "27/11/2026 14:30"), so a narrow row keeps its room for the subject.
+	inboxCompactDateRow = 72
 )
+
+// compactRowDates reports whether rows width cells wide write dates in the
+// compact form (see formatRowDate). Every list of email rows asks it with
+// the width it draws them at, and measures its date column in the form it
+// answers.
+func compactRowDates(width int) bool {
+	return width < inboxCompactDateRow
+}
 
 // Marks drawn in a row's second cell.
 const (
@@ -247,10 +259,11 @@ func (d itemDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 		return
 	}
 	state := inboxRowState{cursor: index == m.Index()}
-	date := formatInboxDate(it.date, "", false)
+	compact := compactRowDates(width)
+	date := formatRowDate(it.date, "", false, compact)
 	if d.inbox != nil {
 		state.visual = d.inbox.isPicked(it)
-		date = d.inbox.rowDate(it)
+		date = d.inbox.rowDate(it, compact)
 	}
 	cols := inboxRowColumns(width, ansi.StringWidth(it.accountLabel()), ansi.StringWidth(date))
 	fmt.Fprint(w, renderEmailRow(it, date, cols, width, state)) //nolint:errcheck

@@ -51,7 +51,17 @@
       "encrypt_with": "Зашифрувати {method}",
       "select_account": "Виберіть обліковий запис",
       "wkd_missing": "Відсутні PGP-ключі для:",
-      "wkd_download": "Завантажити з WKD?"
+      "wkd_download": "Завантажити з WKD?",
+      "tip_from": "Виберіть обліковий запис для надсилання.",
+      "tip_subject": "Тема вашого листа.",
+      "tip_body": "Основний текст листа. Підтримуються Markdown і HTML.",
+      "tip_spelling": "Орфографія: {accept} прийняти • {next}/{prev} навігація • {dismiss} закрити",
+      "tip_signature": "Ваш підпис. Його буде додано в кінці листа.",
+      "tip_attachments": "Enter: додати файл • ↑/↓: вибрати вкладення • {remove}: видалити вибране",
+      "tip_encrypt_smime": "Натисніть Пробіл або Enter, щоб увімкнути або вимкнути шифрування S/MIME.",
+      "tip_sign_smime": "Натисніть Пробіл або Enter, щоб увімкнути або вимкнути підпис S/MIME.",
+      "tip_sign_pgp": "Натисніть Пробіл або Enter, щоб увімкнути або вимкнути підпис PGP.",
+      "tip_encrypt_pgp": "Натисніть Пробіл або Enter, щоб увімкнути або вимкнути шифрування PGP."
     },
     "inbox": {
       "title": "Вхідні",
@@ -93,7 +103,13 @@
       "commands": "команди",
       "quit": "вийти",
       "run": "виконати",
-      "close": "закрити"
+      "close": "закрити",
+      "open": "відкрити",
+      "folders": "теки",
+      "back": "назад",
+      "switch_pane": "змінити панель",
+      "close_preview": "закрити перегляд",
+      "accounts": "облікові записи"
     },
     "choice": {
       "what_to_do": "Що б ви хотіли зробити?",
@@ -467,7 +483,11 @@
         "one": "через 1 день",
         "few": "через {count} дні",
         "other": "через {count} днів"
-      }
+      },
+      "short_now": "зараз",
+      "short_minute": "{count} хв",
+      "short_hour": "{count} год",
+      "short_day": "{count} дн."
     },
     "toast": {
       "warning": "Попередження",

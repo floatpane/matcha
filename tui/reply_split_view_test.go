@@ -66,13 +66,13 @@ func TestReplySplitViewForwardsHover(t *testing.T) {
 			if c.pointer.inside || c.hoverStyleTarget() != noHover {
 				t.Fatal("the composer kept its hover after the pointer left its pane")
 			}
-			if !rs.emailPanel(nil).Hovered || rs.PointerShape() != "" {
-				t.Fatalf("over the email: panel hovered=%v, shape %q", rs.emailPanel(nil).Hovered, rs.PointerShape())
+			if !rs.emailPanel().Hovered || rs.PointerShape() != "" {
+				t.Fatalf("over the email: panel hovered=%v, shape %q", rs.emailPanel().Hovered, rs.PointerShape())
 			}
 			if rs.Hover(email.x+3, email.y+5) {
 				t.Fatal("moving within the email pane reported a change")
 			}
-			if !rs.Hover(-1, -1) || rs.emailPanel(nil).Hovered {
+			if !rs.Hover(-1, -1) || rs.emailPanel().Hovered {
 				t.Fatal("the pointer leaving did not restore the email pane's border")
 			}
 
@@ -80,7 +80,7 @@ func TestReplySplitViewForwardsHover(t *testing.T) {
 			if rs.Hover(email.x+2, email.y+5) {
 				t.Fatal("hovering the focused email pane changed its border")
 			}
-			if p := rs.emailPanel(nil); !p.Focused || p.Hovered {
+			if p := rs.emailPanel(); !p.Focused || p.Hovered {
 				t.Fatalf("focused email panel: focused=%v hovered=%v", p.Focused, p.Hovered)
 			}
 		})
@@ -159,8 +159,7 @@ func TestReplySplitViewKeepsEmailDragsFromTheComposer(t *testing.T) {
 // The email pane's footer hints act like every footer's: the pointer over
 // one lights it up with the hand pointer, and a click focuses the email
 // pane and presses the hint's key, which the root hands back as typed, to
-// the focused email pane: "back to reply" returns to the composer. The
-// read-only email's attachments take neither the pointer nor clicks.
+// the focused email pane: "back to reply" returns to the composer.
 func TestReplySplitViewEmailHintsPressTheirKey(t *testing.T) {
 	rs, _ := newReplySplit(config.SplitPaneHorizontal, 120, 40, 1)
 	frame := rs.View().Content
@@ -185,15 +184,6 @@ func TestReplySplitViewEmailHintsPressTheirKey(t *testing.T) {
 	rs.Update(press)
 	if !rs.focusComposer {
 		t.Fatal("the hint's key did not return to the reply")
-	}
-
-	ax, ay := cellOf(t, frame, "image.png")
-	rs.Hover(ax, ay)
-	if rs.emailView.hover.kind != emailTargetNone || rs.PointerShape() != "" {
-		t.Fatalf("hovering an attachment: email hover %+v, pointer %q; want neither", rs.emailView.hover, rs.PointerShape())
-	}
-	if _, cmd := rs.Update(tea.MouseClickMsg{X: ax, Y: ay, Button: tea.MouseLeft}); cmd != nil || rs.emailView.focusOnAttachments {
-		t.Fatalf("a click on an attachment acted (command %v, attachments focused %v)", cmd != nil, rs.emailView.focusOnAttachments)
 	}
 }
 

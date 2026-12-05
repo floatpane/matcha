@@ -400,12 +400,13 @@ func (m *FolderInbox) renderPreviewPane(hovered bool) string {
 // targetAt resolves what the screen draws at (x, y) outside the inbox
 // pane, from the layout as it is now: the overlay's folders and hints while
 // an overlay is open, else a footer hint, a sidebar folder or the sidebar's
-// scrollbar, or the preview.
+// scrollbar, or the preview. While the search box takes the keys only the
+// footer's hints act, the keys belonging to the box.
 func (m *FolderInbox) targetAt(x, y int) folderTarget {
 	if m.movingEmail || m.jumpingToFolder {
 		return m.overlayHit.target(x, y)
 	}
-	if m.inbox.searchOverlay != nil || x < 0 || y < 0 || x >= m.width || y >= m.height {
+	if x < 0 || y < 0 || x >= m.width || y >= m.height {
 		return folderTarget{}
 	}
 	switch {
@@ -414,6 +415,8 @@ func (m *FolderInbox) targetAt(x, y int) folderTarget {
 		if hint := hintTarget(hits, x); hint.kind == inboxTargetHint {
 			return folderTarget{kind: folderTargetHint, index: hint.index}
 		}
+	case m.inbox.searchOverlay != nil:
+		// Nothing above the footer acts while the box takes the keys.
 	case x < m.effectiveSidebarWidth():
 		return m.sidebarTarget(x, y)
 	case m.hasSplit() && m.previewPaneRect().contains(x, y):
@@ -574,9 +577,10 @@ func (m *FolderInbox) handleMouseWheel(msg tea.MouseWheelMsg) tea.Cmd {
 // handleMouseClick routes a click to the footer, the sidebar, the preview
 // or the inbox, focusing the pane that was clicked and remembering it as
 // the target of the drag a held button makes. While the search box is open
-// the inbox takes every click: one outside the box closes it.
+// the inbox takes every click but those on the footer's hints: one outside
+// the box closes it.
 func (m *FolderInbox) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
-	if m.inbox.searchOverlay != nil {
+	if m.inbox.searchOverlay != nil && m.targetAt(msg.X, msg.Y).kind != folderTargetHint {
 		m.drag = folderDragInbox
 		return m.toInbox(msg)
 	}

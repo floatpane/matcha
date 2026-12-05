@@ -20,7 +20,7 @@ const (
 	emailEncryptedGlyph  = "🔒"
 	emailVerifiedGlyph   = "✅"
 	emailUntrustedGlyph  = "❌"
-	emailUnverifiedGlyph = "⚠️"
+	emailUnverifiedGlyph = "⚠"
 	emailPatchGlyph      = "📮"
 	emailInviteGlyph     = "📅"
 	emailRuleGlyph       = "─"

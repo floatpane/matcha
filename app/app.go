@@ -2599,6 +2599,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				sz.Width,
 				sz.Height,
 			)
+			replySplit.SetDateFormat(m.config.GetDateFormat())
 			m.current = replySplit
 		} else {
 			m.current = composer
@@ -2725,6 +2726,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				sz.Width,
 				sz.Height,
 			)
+			replySplit.SetDateFormat(m.config.GetDateFormat())
 			m.current = replySplit
 		} else {
 			m.current = composer

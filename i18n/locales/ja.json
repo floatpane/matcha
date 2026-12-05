@@ -51,7 +51,17 @@
       "encrypt_with": "{method} で暗号化",
       "select_account": "アカウントを選択",
       "wkd_missing": "PGP 鍵が見つからない宛先:",
-      "wkd_download": "WKD からダウンロードしますか？"
+      "wkd_download": "WKD からダウンロードしますか？",
+      "tip_from": "送信に使うアカウントを選択します。",
+      "tip_subject": "メールの件名です。",
+      "tip_body": "メールの本文です。MarkdownとHTMLが使えます。",
+      "tip_spelling": "スペル: {accept} 適用 • {next}/{prev} 移動 • {dismiss} 閉じる",
+      "tip_signature": "メール署名です。メールの末尾に追加されます。",
+      "tip_attachments": "Enter: ファイルを追加 • ↑/↓: 添付ファイルを選択 • {remove}: 選択を削除",
+      "tip_encrypt_smime": "SpaceキーまたはEnterキーでS/MIME暗号化のオン/オフを切り替えます。",
+      "tip_sign_smime": "SpaceキーまたはEnterキーでS/MIME署名のオン/オフを切り替えます。",
+      "tip_sign_pgp": "SpaceキーまたはEnterキーでPGP署名のオン/オフを切り替えます。",
+      "tip_encrypt_pgp": "SpaceキーまたはEnterキーでPGP暗号化のオン/オフを切り替えます。"
     },
     "inbox": {
       "title": "受信トレイ",
@@ -91,7 +101,13 @@
       "commands": "コマンド",
       "quit": "終了",
       "run": "実行",
-      "close": "閉じる"
+      "close": "閉じる",
+      "open": "開く",
+      "folders": "フォルダ",
+      "back": "戻る",
+      "switch_pane": "ペイン切替",
+      "close_preview": "プレビューを閉じる",
+      "accounts": "アカウント"
     },
     "choice": {
       "what_to_do": "何をしますか?",
@@ -440,7 +456,11 @@
       },
       "in_day": {
         "other": "{count}日後"
-      }
+      },
+      "short_now": "今",
+      "short_minute": "{count}分",
+      "short_hour": "{count}時間",
+      "short_day": "{count}日"
     },
     "toast": {
       "warning": "警告",

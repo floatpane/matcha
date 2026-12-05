@@ -1661,40 +1661,43 @@ func (m *Composer) render() string {
 	return m.renderDialog(d)
 }
 
-// tipText is the contextual tip for the focused element.
+// tipText is the contextual tip for the focused element, in the user's
+// language. The recipient fields and Send share their wording with the
+// placeholders and the send prompt.
 func (m *Composer) tipText() string {
 	switch m.focusIndex {
 	case focusFrom:
-		return "Select the account to send from."
+		return t("composer.tip_from")
 	case focusTo:
-		return "Enter recipient email addresses."
+		return t("composer.to_placeholder")
 	case focusCc:
-		return "Carbon copy recipients."
+		return t("composer.cc_placeholder")
 	case focusBcc:
-		return "Blind carbon copy recipients."
+		return t("composer.bcc_placeholder")
 	case focusSubject:
-		return "The subject line of your email."
+		return t("composer.tip_subject")
 	case focusBody:
 		if m.spellShow && len(m.spellSuggestions) > 0 {
 			sk := config.Keybinds.Composer
-			return fmt.Sprintf("Spelling: %s accept • %s/%s navigate • %s dismiss",
-				sk.SpellAccept, sk.SpellNext, sk.SpellPrev, sk.SpellDismiss)
+			return tpl("composer.tip_spelling", map[string]interface{}{
+				"accept": sk.SpellAccept, "next": sk.SpellNext, "prev": sk.SpellPrev, "dismiss": sk.SpellDismiss,
+			})
 		}
-		return "The main content of your email. Markdown and HTML are supported."
+		return t("composer.tip_body")
 	case focusSignature:
-		return "Your email signature. This will be appended to the end of the email."
+		return t("composer.tip_signature")
 	case focusAttachment:
-		return fmt.Sprintf("Enter: add file • up/down: select attachment • %s: remove selected", config.Keybinds.Composer.Delete)
+		return tpl("composer.tip_attachments", map[string]interface{}{"remove": config.Keybinds.Composer.Delete})
 	case focusEncryptSMIME:
-		return "Press Space or Enter to toggle S/MIME encryption on or off."
+		return t("composer.tip_encrypt_smime")
 	case focusSignSMIME:
-		return "Press Space or Enter to toggle S/MIME signing on or off."
+		return t("composer.tip_sign_smime")
 	case focusSignPGP:
-		return "Press Space or Enter to toggle PGP signing on or off."
+		return t("composer.tip_sign_pgp")
 	case focusEncryptPGP:
-		return "Press Space or Enter to toggle PGP encryption on or off."
+		return t("composer.tip_encrypt_pgp")
 	case focusSend:
-		return "Press Enter to send the email."
+		return t("composer.send_confirm")
 	}
 	return ""
 }

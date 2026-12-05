@@ -23,6 +23,13 @@ const (
 	// composerIconSignature marks the link that opens the collapsed
 	// signature (nf-fa-pencil).
 	composerIconSignature = ""
+	// composerIconReply and composerIconForward title a reply and a
+	// forward: the reader's icons for the keys that start them.
+	composerIconReply   = emailReplyIcon
+	composerIconForward = emailForwardIcon
+	// composerIconSwitch leads the link that opens the account picker
+	// (nf-fa-exchange).
+	composerIconSwitch = ""
 )
 
 // composerStyleSet is the composer's look, built from the design tokens.
@@ -36,7 +43,7 @@ type composerStyleSet struct {
 	value lipgloss.Style
 	// faint draws secondary text: the collapsed signature, empty states.
 	faint lipgloss.Style
-	// link draws clickable words inside a row ("Cc · Bcc", "⇄ switch"),
+	// link draws clickable words inside a row ("Cc · Bcc", the switch link),
 	// linkHover them under the pointer.
 	link, linkHover lipgloss.Style
 	// errorText draws a field's validation error under it.

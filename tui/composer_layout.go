@@ -50,7 +50,7 @@ type composerLayout struct {
 	// gutter is the width of the label column, 0 when the labels don't fit.
 	gutter int
 	// toLink and fromLink are the links at the end of the To and From rows
-	// ("Cc · Bcc", "⇄ switch"), empty when not shown or too narrow.
+	// ("Cc · Bcc", the switch link), empty when not shown or too narrow.
 	toLink, fromLink string
 }
 
@@ -400,9 +400,9 @@ func shiftHits(spans []composerHit, dx int) []composerHit {
 func (m *Composer) cardTitle() string {
 	switch m.composeMode() {
 	case ComposeForward:
-		return "↪ " + t("email_view.forward")
+		return composerIconForward + " " + t("email_view.forward")
 	case ComposeReply:
-		return "↩ " + t("email_view.reply")
+		return composerIconReply + " " + t("email_view.reply")
 	default:
 		// A plugin that renamed the old "Compose New Email" title keeps
 		// its name for new messages.
@@ -544,7 +544,7 @@ func (m *Composer) switchAccountLink() string {
 	if len(m.accounts) <= 1 {
 		return ""
 	}
-	return m.linkStyle(linkSwitchAccount).Render("⇄ " + t("composer.switch_account"))
+	return m.linkStyle(linkSwitchAccount).Render(composerIconSwitch + " " + t("composer.switch_account"))
 }
 
 // signatureRows renders the signature: its editor, marked as focused, while

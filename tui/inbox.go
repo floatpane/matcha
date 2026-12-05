@@ -66,11 +66,34 @@ func normalizeInboxRowText(s string) string {
 	return labelSpaces.Replace(s)
 }
 
+// relativeDateKeys are the i18n keys a relative date is written with: the
+// text for under a minute, then the plural messages for minutes, hours and
+// days.
+type relativeDateKeys struct {
+	now, minutes, hours, days string
+}
+
+// Relative dates in full ("6 hours ago") and in the compact form of narrow
+// rows ("6h").
+var (
+	fullDateKeys    = relativeDateKeys{now: "time.just_now", minutes: "time.minute_ago", hours: "time.hour_ago", days: "time.day_ago"}
+	compactDateKeys = relativeDateKeys{now: "time.short_now", minutes: "time.short_minute", hours: "time.short_hour", days: "time.short_day"}
+)
+
 // formatInboxDate formats a time as relative unless detailed dates are enabled
 // or the timestamp is older than a week. Absolute dates use the caller-supplied
 // Go time layout.
 // When layout is empty, falls back to the built-in short/long defaults.
 func formatInboxDate(timestamp time.Time, layout string, detailedDates bool) string {
+	return formatRowDate(timestamp, layout, detailedDates, false)
+}
+
+// formatRowDate is formatInboxDate for a row of the email list: compact
+// writes a relative date in the short form ("6h" for "6 hours ago") and an
+// older one in the compact layout ("27/11" for "27/11/2026 14:30", see
+// compactDateLayout), which leave a narrow row's subject more room. Every
+// date reads the same either way while detailed dates are on.
+func formatRowDate(timestamp time.Time, layout string, detailedDates, compact bool) string {
 	if timestamp.IsZero() {
 		return ""
 	}
@@ -78,21 +101,28 @@ func formatInboxDate(timestamp time.Time, layout string, detailedDates bool) str
 	if detailedDates {
 		return formatAbsoluteDate(timestamp, layout, now)
 	}
+	keys := fullDateKeys
+	if compact {
+		keys = compactDateKeys
+	}
 	d := now.Sub(timestamp)
 
 	switch {
 	case d < time.Minute:
-		return t("time.just_now")
+		return t(keys.now)
 	case d < time.Hour:
 		mins := int(d.Minutes())
-		return tn("time.minute_ago", mins, map[string]interface{}{keyCount: mins})
+		return tn(keys.minutes, mins, map[string]interface{}{keyCount: mins})
 	case d < 24*time.Hour:
 		hours := int(d.Hours())
-		return tn("time.hour_ago", hours, map[string]interface{}{keyCount: hours})
+		return tn(keys.hours, hours, map[string]interface{}{keyCount: hours})
 	case d < 7*24*time.Hour:
 		days := int(d.Hours() / 24)
-		return tn("time.day_ago", days, map[string]interface{}{keyCount: days})
+		return tn(keys.days, days, map[string]interface{}{keyCount: days})
 	default:
+		if compact {
+			layout = compactDateLayout(layout, timestamp.Local().Year() != now.Year())
+		}
 		return formatAbsoluteDate(timestamp, layout, now)
 	}
 }
@@ -171,7 +201,7 @@ type Inbox struct {
 	mailbox            MailboxKind
 	folderName         string          // Custom folder name override for title
 	noMoreByAccount    map[string]bool // Per-account: true when pagination returns 0 results
-	extraShortHelpKeys []key.Binding
+	footerHintsContext func() inboxFooterContext
 	pluginStatus       string // Persistent status text set by plugins
 	pluginKeyBindings  []PluginKeyBinding
 	searchOverlay      *SearchOverlay
@@ -213,8 +243,10 @@ type Inbox struct {
 	tabUnread []int
 	// accountWidth and dateWidth are the widths of the rows' account and
 	// date columns, measured over the whole list (see measureColumns) so
-	// the columns keep their place while the list scrolls.
-	accountWidth, dateWidth int
+	// the columns keep their place while the list scrolls;
+	// compactDateWidth is the date column's width on narrow rows, which
+	// write dates in the compact form (see compactRowDates).
+	accountWidth, dateWidth, compactDateWidth int
 	// scroll is the scrollbar on the list panel's right border.
 	scroll Scrollbar
 	// pointer is where the pointer was last seen, in cells of the inbox.
@@ -341,7 +373,6 @@ func (m *Inbox) updateList() {
 	l.SetFilteringEnabled(true)
 	l.FilterInput.Prompt = inboxFilterGlyph + " "
 	l.FilterInput.SetStyles(ThemedTextInputStyles())
-	l.AdditionalShortHelpKeys = m.additionalHelpKeys
 	setInboxListKeys(&l)
 
 	m.list = l
@@ -360,31 +391,6 @@ func (m *Inbox) updateList() {
 	// The rows moved: what was under the pointer is gone.
 	m.pointer.clear()
 	m.followCursor(currentIndex)
-}
-
-// additionalHelpKeys are the inbox's bindings the footer shows after the
-// list's own. The footer is deliberately minimal: navigation essentials
-// plus a hint for the command palette. Less-common actions (visual mode,
-// threaded, delete, archive, refresh, search, …) are reachable from the
-// palette instead of crowding it — see buildPaletteCommands in main.go.
-func (m *Inbox) additionalHelpKeys() []key.Binding {
-	var bindings []key.Binding
-	if len(m.tabs) > 1 {
-		prevTab := kbKey(config.Keybinds.Inbox.PrevTab, "h")
-		nextTab := kbKey(config.Keybinds.Inbox.NextTab, "l")
-		bindings = append(bindings,
-			key.NewBinding(key.WithKeys("left", prevTab), key.WithHelp(joinKeys("←", prevTab), "prev tab")),
-			key.NewBinding(key.WithKeys("right", nextTab), key.WithHelp(joinKeys("→", nextTab), "next tab")),
-		)
-	}
-	bindings = append(bindings, m.extraShortHelpKeys...)
-	if pk := commandPaletteKey(); pk != "" {
-		bindings = append(bindings, key.NewBinding(key.WithKeys(pk), key.WithHelp(pk, t("key_hints.commands"))))
-	}
-	for _, pk := range m.pluginKeyBindings {
-		bindings = append(bindings, key.NewBinding(key.WithKeys(pk.Key), key.WithHelp(pk.Key, pk.Description)))
-	}
-	return bindings
 }
 
 // setInboxListKeys sets the list model's key bindings for the inbox: the

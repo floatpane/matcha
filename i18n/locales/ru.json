@@ -51,7 +51,17 @@
       "encrypt_with": "Зашифровать {method}",
       "select_account": "Выберите учётную запись",
       "wkd_missing": "Отсутствуют PGP-ключи для:",
-      "wkd_download": "Загрузить из WKD?"
+      "wkd_download": "Загрузить из WKD?",
+      "tip_from": "Выберите аккаунт для отправки.",
+      "tip_subject": "Тема вашего письма.",
+      "tip_body": "Основной текст письма. Поддерживаются Markdown и HTML.",
+      "tip_spelling": "Орфография: {accept} принять • {next}/{prev} навигация • {dismiss} закрыть",
+      "tip_signature": "Ваша подпись. Она будет добавлена в конец письма.",
+      "tip_attachments": "Enter: добавить файл • ↑/↓: выбрать вложение • {remove}: удалить выбранное",
+      "tip_encrypt_smime": "Нажмите Пробел или Enter, чтобы включить или выключить шифрование S/MIME.",
+      "tip_sign_smime": "Нажмите Пробел или Enter, чтобы включить или выключить подпись S/MIME.",
+      "tip_sign_pgp": "Нажмите Пробел или Enter, чтобы включить или выключить подпись PGP.",
+      "tip_encrypt_pgp": "Нажмите Пробел или Enter, чтобы включить или выключить шифрование PGP."
     },
     "inbox": {
       "title": "Входящие",
@@ -94,7 +104,13 @@
       "commands": "команды",
       "quit": "выйти",
       "run": "выполнить",
-      "close": "закрыть"
+      "close": "закрыть",
+      "open": "открыть",
+      "folders": "папки",
+      "back": "назад",
+      "switch_pane": "сменить панель",
+      "close_preview": "закрыть просмотр",
+      "accounts": "учётные записи"
     },
     "choice": {
       "what_to_do": "Что вы хотите сделать?",
@@ -479,7 +495,11 @@
         "few": "через {count} дня",
         "many": "через {count} дней",
         "other": "через {count} дня"
-      }
+      },
+      "short_now": "сейчас",
+      "short_minute": "{count} мин",
+      "short_hour": "{count} ч",
+      "short_day": "{count} дн."
     },
     "toast": {
       "warning": "Предупреждение",

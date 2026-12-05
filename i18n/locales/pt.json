@@ -51,7 +51,17 @@
       "encrypt_with": "Criptografar {method}",
       "select_account": "Selecionar conta",
       "wkd_missing": "Chaves PGP ausentes para:",
-      "wkd_download": "Baixar do WKD?"
+      "wkd_download": "Baixar do WKD?",
+      "tip_from": "Selecione a conta de envio.",
+      "tip_subject": "A linha de assunto do seu e-mail.",
+      "tip_body": "O conteúdo principal do seu e-mail. Markdown e HTML são suportados.",
+      "tip_spelling": "Ortografia: {accept} aceitar • {next}/{prev} navegar • {dismiss} descartar",
+      "tip_signature": "Sua assinatura de e-mail. Ela será adicionada ao final do e-mail.",
+      "tip_attachments": "Enter: adicionar arquivo • ↑/↓: selecionar anexo • {remove}: remover selecionado",
+      "tip_encrypt_smime": "Pressione Espaço ou Enter para ativar ou desativar a criptografia S/MIME.",
+      "tip_sign_smime": "Pressione Espaço ou Enter para ativar ou desativar a assinatura S/MIME.",
+      "tip_sign_pgp": "Pressione Espaço ou Enter para ativar ou desativar a assinatura PGP.",
+      "tip_encrypt_pgp": "Pressione Espaço ou Enter para ativar ou desativar a criptografia PGP."
     },
     "inbox": {
       "title": "Caixa de entrada",
@@ -92,7 +102,13 @@
       "commands": "comandos",
       "quit": "sair",
       "run": "executar",
-      "close": "fechar"
+      "close": "fechar",
+      "open": "abrir",
+      "folders": "pastas",
+      "back": "voltar",
+      "switch_pane": "alternar painel",
+      "close_preview": "fechar pré-visualização",
+      "accounts": "contas"
     },
     "choice": {
       "what_to_do": "O que você gostaria de fazer?",
@@ -453,7 +469,11 @@
       "in_day": {
         "one": "em 1 dia",
         "other": "em {count} dias"
-      }
+      },
+      "short_now": "agora",
+      "short_minute": "{count} min",
+      "short_hour": "{count} h",
+      "short_day": "{count} d"
     },
     "toast": {
       "warning": "Aviso",

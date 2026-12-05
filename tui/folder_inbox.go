@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -203,7 +202,7 @@ func NewFolderInbox(folders []string, accounts []config.Account) *FolderInbox {
 		accounts:        accounts,
 		followedFolder:  -1,
 	}
-	fi.updateHelpKeys()
+	inbox.footerHintsContext = fi.footerContext
 	return fi
 }
 
@@ -312,7 +311,12 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 			}
 			// Otherwise let inbox handle (or parent)
 		case kb.Folder.Move:
-			// Start move-to-folder flow
+			// Start move-to-folder flow, unless there is no other folder
+			// to move to: the overlay would then draw nothing, and take the
+			// keys unseen.
+			if len(m.moveFolderChoices()) == 0 {
+				break
+			}
 			if m.inbox.visualMode && len(m.inbox.selectedUIDs) > 0 {
 				// Batch move
 				m.movingEmail = true
@@ -809,23 +813,19 @@ func (m *FolderInbox) RemoveEmail(uid uint32, accountID string) {
 	m.inbox.RemoveEmail(uid, accountID)
 }
 
-// updateHelpKeys refreshes the inbox help keys based on preview state
-func (m *FolderInbox) updateHelpKeys() {
-	kb := config.Keybinds
-	nextFolder := kbKey(kb.Folder.NextFolder, "tab")
-	prevFolder := kbKey(kb.Folder.PrevFolder, "shift+tab")
-	bindings := []key.Binding{
-		key.NewBinding(key.WithKeys(nextFolder), key.WithHelp(nextFolder, "next folder")),
-		key.NewBinding(key.WithKeys(prevFolder), key.WithHelp(prevFolder, "prev folder")),
+// footerContext is what the folder screen adds to the inbox's footer (see
+// inboxFooterContext): the next-folder key while the sidebar shows more
+// than one folder, the pane keys while a split preview is open (its focus
+// keys and the cancel key act only once the preview has arrived), and no
+// keys at all while the move or jump overlay lists its own.
+func (m *FolderInbox) footerContext() inboxFooterContext {
+	preview := m.previewPane != nil
+	return inboxFooterContext{
+		folders:        m.effectiveSidebarWidth() > 0 && len(m.folders) > 1,
+		preview:        preview,
+		previewFocused: preview && m.focusedPane == FocusPreview,
+		overlay:        m.movingEmail || m.jumpingToFolder,
 	}
-	if m.previewPane != nil || m.previewedUID != 0 {
-		switchPane := joinKeys(kbKey(kb.Folder.FocusPreview, "]"), kbKey(kb.Folder.FocusInbox, "["))
-		bindings = append(bindings,
-			key.NewBinding(key.WithKeys(kbKey(kb.Folder.FocusPreview, "]")), key.WithHelp(switchPane, "switch pane")),
-			key.NewBinding(key.WithKeys(kbKey(kb.Global.Cancel, "esc")), key.WithHelp(kbKey(kb.Global.Cancel, "esc"), "close preview")),
-		)
-	}
-	m.inbox.extraShortHelpKeys = bindings
 }
 
 // SetLoadingEmails sets the loading state.
@@ -966,7 +966,6 @@ func (m *FolderInbox) OpenSplitPreview(uid uint32, accountID string, email *fetc
 	m.previewSearchEmail = email
 	m.focusedPane = FocusPreview
 	m.layoutPanes()
-	m.updateHelpKeys()
 }
 
 // closeSplitPreview closes the preview pane and returns to inbox-only
@@ -977,7 +976,6 @@ func (m *FolderInbox) closeSplitPreview() {
 	m.previewSearchEmail = nil
 	m.focusedPane = FocusInbox
 	m.layoutPanes()
-	m.updateHelpKeys()
 }
 
 // findEmailByUID finds email in inbox by UID and account ID. Falls back to

@@ -51,7 +51,17 @@
       "encrypt_with": "Chiffrer {method}",
       "select_account": "Choisir un compte",
       "wkd_missing": "Clés PGP manquantes pour :",
-      "wkd_download": "Télécharger depuis WKD ?"
+      "wkd_download": "Télécharger depuis WKD ?",
+      "tip_from": "Choisissez le compte d'envoi.",
+      "tip_subject": "La ligne d'objet de votre e-mail.",
+      "tip_body": "Le contenu principal de votre e-mail. Markdown et HTML sont pris en charge.",
+      "tip_spelling": "Orthographe : {accept} accepter • {next}/{prev} naviguer • {dismiss} ignorer",
+      "tip_signature": "Votre signature e-mail. Elle sera ajoutée à la fin de l'e-mail.",
+      "tip_attachments": "Entrée : ajouter un fichier • ↑/↓ : choisir une pièce jointe • {remove} : retirer la sélection",
+      "tip_encrypt_smime": "Appuyez sur Espace ou Entrée pour activer ou désactiver le chiffrement S/MIME.",
+      "tip_sign_smime": "Appuyez sur Espace ou Entrée pour activer ou désactiver la signature S/MIME.",
+      "tip_sign_pgp": "Appuyez sur Espace ou Entrée pour activer ou désactiver la signature PGP.",
+      "tip_encrypt_pgp": "Appuyez sur Espace ou Entrée pour activer ou désactiver le chiffrement PGP."
     },
     "inbox": {
       "title": "Boîte de réception",
@@ -92,7 +102,13 @@
       "commands": "commandes",
       "quit": "quitter",
       "run": "exécuter",
-      "close": "fermer"
+      "close": "fermer",
+      "open": "ouvrir",
+      "folders": "dossiers",
+      "back": "retour",
+      "switch_pane": "changer de volet",
+      "close_preview": "fermer l'aperçu",
+      "accounts": "comptes"
     },
     "choice": {
       "what_to_do": "Que souhaitez-vous faire ?",
@@ -453,7 +469,11 @@
       "in_day": {
         "one": "dans 1 jour",
         "other": "dans {count} jours"
-      }
+      },
+      "short_now": "0 min",
+      "short_minute": "{count} min",
+      "short_hour": "{count} h",
+      "short_day": "{count} j"
     },
     "toast": {
       "warning": "Avertissement",

@@ -290,7 +290,7 @@ func TestComposerFromClickOpensAccountPicker(t *testing.T) {
 	}
 }
 
-// With several accounts the From row ends with a "⇄ switch" link that opens
+// With several accounts the From row ends with a switch link that opens
 // the account picker. On a catch-all account, whose From row holds an
 // address to type, a click on the address only focuses it: the link is
 // what switches.
@@ -299,7 +299,7 @@ func TestComposerSwitchAccountLink(t *testing.T) {
 	c := NewComposerWithAccounts(accounts, "a1", "", "", "", false)
 	c.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	rows := composerRows(t, c)
-	link := "⇄ " + i18nT("composer.switch_account")
+	link := composerIconSwitch + " " + i18nT("composer.switch_account")
 	y := rowWith(t, rows, link)
 	if from := rowWith(t, rows, i18nT("composer.from")+"  "); from != y {
 		t.Fatalf("the link is on row %d, want the From row %d", y, from)
@@ -322,8 +322,8 @@ func TestComposerSwitchAccountLink(t *testing.T) {
 func TestComposerCardTitleNamesMode(t *testing.T) {
 	forwardBody := "\n\n" + forwardedMessageMarker + "\nFrom: x"
 	newTitle := composerIconNew + " " + i18nT("composer.new_message")
-	replyTitle := "↩ " + i18nT("email_view.reply")
-	forwardTitle := "↪ " + i18nT("email_view.forward")
+	replyTitle := composerIconReply + " " + i18nT("email_view.reply")
+	forwardTitle := composerIconForward + " " + i18nT("email_view.forward")
 	for _, tc := range []struct {
 		name  string
 		mode  ComposeMode

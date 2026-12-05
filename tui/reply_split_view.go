@@ -19,9 +19,10 @@ const replySplitSwitchKey = "ctrl+]"
 //	horizontal → composer LEFT  | email RIGHT
 //	vertical   → composer TOP   | email BOTTOM
 //
-// The email pane is read-only: it scrolls and can toggle images, but its
-// actions (delete, archive, reply, …) are disabled so keystrokes meant for
-// the reply can never act on the original message.
+// The email pane is read-only: it scrolls, can toggle images and lets the
+// mouse pick and download its attachments, but its actions (delete,
+// archive, reply, …) are disabled so keystrokes meant for the reply can
+// never act on the original message.
 type ReplySplitView struct {
 	emailView     *EmailView
 	composer      *Composer
@@ -63,9 +64,15 @@ func NewReplySplitView(
 		height:        height,
 	}
 	r := m.emailContentRect()
-	m.emailView = NewEmailViewPreview(email, r.w, r.h, r.x, r.y, disableImages)
+	m.emailView = newFramedPreview(email, r, emailFrameOf(m.emailPanel()), disableImages)
 	m.emailView.readOnly = true
 	return m
+}
+
+// SetDateFormat sets the Go time layout the email's header writes its date
+// in: the one the user picked for the inbox (config.GetDateFormat).
+func (m *ReplySplitView) SetDateFormat(layout string) {
+	m.emailView.SetDateFormat(layout)
 }
 
 // Composer exposes the inner Composer so main.go can call composer-specific
@@ -103,17 +110,17 @@ func (m *ReplySplitView) emailPaneRect() paneRect {
 // emailContentRect is where the email view is drawn: inside its panel.
 func (m *ReplySplitView) emailContentRect() paneRect {
 	p := m.emailPaneRect()
-	x, y, w, h := m.emailPanel(nil).Inner()
+	x, y, w, h := m.emailPanel().Inner()
 	return paneRect{x: p.x + x, y: p.y + y, w: max(1, w), h: max(1, h)}
 }
 
-// emailPanel frames the email pane's lines, a column in from its sides:
-// in the focus color while the pane has focus, brightened while the
+// emailPanel is the email pane's frame, its lines a column in from its
+// sides: in the focus color while the pane has focus, brightened while the
 // pointer is over it otherwise (a click there focuses it).
-func (m *ReplySplitView) emailPanel(lines []string) Panel {
+func (m *ReplySplitView) emailPanel() Panel {
 	p := m.emailPaneRect()
 	return Panel{
-		Width: p.w, Height: p.h, Lines: lines, PadX: 1,
+		Width: p.w, Height: p.h, PadX: 1,
 		Focused: !m.focusComposer,
 		Hovered: m.focusComposer && m.emailHovered,
 	}
@@ -155,6 +162,7 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		r := m.emailContentRect()
 		m.emailView.SetColumnOffset(r.x)
 		m.emailView.SetRowOffset(r.y)
+		m.emailView.setFrame(emailFrameOf(m.emailPanel()))
 		_, ecmd := m.emailView.Update(tea.WindowSizeMsg{Width: r.w, Height: r.h})
 		return m, tea.Batch(cmd, ecmd)
 
@@ -168,15 +176,15 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.MouseClickMsg:
+		// A click focuses the pane it lands in and acts there: the email
+		// view maps it from screen cells with its own offsets.
 		m.pressedIn = m.paneAt(msg.X, msg.Y)
 		if m.pressedIn == replyPaneEmail {
 			// The click focuses the email pane, so a footer hint's key
 			// pressed by it comes back from the root to the email pane.
 			m.focusComposer = false
-			if m.emailHintAt(msg.X, msg.Y) {
-				return m, m.emailView.handleMouseClick(msg)
-			}
-			return m, nil
+			_, cmd := m.emailView.Update(msg)
+			return m, cmd
 		}
 		m.focusComposer = true
 		_, cmd := m.composer.Update(msg)
@@ -201,27 +209,42 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			_, cmd := m.composer.Update(msg)
 			return m, cmd
 		}
-		// Email pane focused: it only scrolls and toggles images.
-		switch s {
-		case kb.Global.Cancel, kb.Folder.FocusInbox, kb.Folder.FocusPreview:
-			m.focusComposer = true
-			return m, nil
-		case kb.Email.ToggleImages, m.emailView.loadRemoteImagesKey():
-			_, cmd := m.emailView.Update(msg)
-			return m, cmd
-		}
-		if isSwitch {
-			m.focusComposer = true
-			return m, nil
-		}
-		var cmd tea.Cmd
-		m.emailView.viewport, cmd = m.emailView.viewport.Update(msg)
-		return m, cmd
+		return m, m.updateEmailKey(msg, isSwitch)
 	}
 
 	// All other messages (spellcheck results, draft autosave, etc.) go to composer.
 	_, cmd := m.composer.Update(msg)
 	return m, cmd
+}
+
+// updateEmailKey handles a key while the email pane has focus. The pane
+// only scrolls and toggles images, and moves through and downloads the
+// attachments once a click focused them; the back and switch keys return
+// the focus to the composer.
+func (m *ReplySplitView) updateEmailKey(msg tea.KeyPressMsg, isSwitch bool) tea.Cmd {
+	kb := config.Keybinds
+	switch msg.String() {
+	case kb.Global.Cancel, kb.Folder.FocusInbox, kb.Folder.FocusPreview:
+		m.focusComposer = true
+		return nil
+	case kb.Email.ToggleImages, m.emailView.loadRemoteImagesKey():
+		_, cmd := m.emailView.Update(msg)
+		return cmd
+	}
+	if isSwitch {
+		m.focusComposer = true
+		return nil
+	}
+	if m.emailView.focusOnAttachments {
+		if handled, run := m.emailView.handleAttachmentFocusKey(msg); handled {
+			_, cmd := run()
+			m.emailView.syncLayout()
+			return cmd
+		}
+	}
+	var cmd tea.Cmd
+	m.emailView.viewport, cmd = m.emailView.viewport.Update(msg)
+	return cmd
 }
 
 // routeButton passes a drag (a move with the button held) or, when
@@ -245,50 +268,34 @@ func (m *ReplySplitView) routeButton(msg tea.MouseMsg, released bool) tea.Cmd {
 	return cmd
 }
 
-// Hover passes the pointer to the composer while it is over the composer's
-// pane, which sits at the origin so its cells are the composer's own, and
-// takes the composer's hover away when it leaves; over the email pane it
-// brightens that pane's border and lights up the email's footer hint under
-// it (see Hoverer). A move without a button held also proves that any
-// press has been released.
+// Hover passes the pointer to the pane it is over and takes it away from
+// the other one (see Hoverer): the composer's pane sits at the origin, so
+// its cells are the composer's own, and the email view maps screen cells
+// with its own offsets, its scrollbar on the panel's border included. Over
+// the email pane it also brightens that pane's border while the composer
+// has the focus. A move without a button held also proves that any press
+// has been released.
 func (m *ReplySplitView) Hover(x, y int) bool {
 	m.pressedIn = replyPaneNone
 	m.pointer.set(x, y)
 	overEmail := m.pointer.inside && m.paneAt(x, y) == replyPaneEmail
 	changed := m.focusComposer && overEmail != m.emailHovered
 	m.emailHovered = overEmail
-	if m.hoverEmailHint(x, y) {
-		changed = true
-	}
+	cx, cy, ex, ey := x, y, -1, -1
 	if !m.pointer.inside || overEmail {
-		x, y = -1, -1
+		cx, cy = -1, -1
 	}
-	return m.composer.Hover(x, y) || changed
-}
-
-// hoverEmailHint passes the pointer to the email view while it is over one
-// of the email's footer hints, and takes it away anywhere else: the hints
-// light up as on every footer, while the read-only email's attachments,
-// which take no clicks here, do not. It reports whether the email view's
-// drawing changed.
-func (m *ReplySplitView) hoverEmailHint(x, y int) bool {
-	relaid := m.emailView.syncLayout()
-	if !m.emailHovered || !m.emailHintAt(x, y) {
-		x, y = -1, -1
+	if overEmail {
+		ex, ey = x, y
 	}
-	return m.emailView.Hover(x, y) || relaid
+	composerChanged := m.composer.Hover(cx, cy)
+	emailChanged := m.emailView.Hover(ex, ey)
+	return composerChanged || emailChanged || changed
 }
 
-// emailHintAt reports whether screen cell (x, y) holds one of the email
-// pane's clickable footer hints ("back to reply", "toggle images"): a
-// click there presses its key like on every footer.
-func (m *ReplySplitView) emailHintAt(x, y int) bool {
-	ev := m.emailView
-	return ev.targetAt(x-ev.columnOffset, y-ev.rowOffset).kind == emailTargetHint
-}
-
-// PointerShape is the composer's shape over its pane; over the email, the
-// hand over a footer hint and the default elsewhere (see PointerShaper).
+// PointerShape is the shape the pane under the pointer asks for: the
+// composer's over its pane, the email view's over the email (see
+// PointerShaper).
 func (m *ReplySplitView) PointerShape() string {
 	switch {
 	case !m.pointer.inside:
@@ -304,11 +311,22 @@ func (m *ReplySplitView) PointerShape() string {
 func (m *ReplySplitView) View() tea.View {
 	c := m.composerRect()
 	composerPane := fitBox(m.composer.View().Content, c.w, c.h)
-	emailPane := m.emailPanel(strings.Split(m.emailView.View().Content, "\n")).Render()
+	emailPane := m.renderEmailPane()
 	if m.isVertical() {
 		return tea.NewView(lipgloss.JoinVertical(lipgloss.Left, composerPane, emailPane))
 	}
 	return tea.NewView(lipgloss.JoinHorizontal(lipgloss.Top, composerPane, emailPane))
+}
+
+// renderEmailPane draws the email in its panel with the email view's
+// scrollbar on the panel's right border, as the folder screen's preview
+// does. The view hears how the panel frames it first.
+func (m *ReplySplitView) renderEmailPane() string {
+	p := m.emailPanel()
+	m.emailView.setFrame(emailFrameOf(p))
+	p.Lines = strings.Split(m.emailView.View().Content, "\n")
+	p.Scroll, p.ScrollTop, p.ScrollRows = m.emailView.borderScrollbar()
+	return p.Render()
 }
 
 // VisibleImages reports the original email's out-of-band images.

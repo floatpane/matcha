@@ -56,7 +56,17 @@
       "encrypt_with": "Encrypt {method}",
       "select_account": "Select account",
       "wkd_missing": "Missing PGP keys for:",
-      "wkd_download": "Download from WKD?"
+      "wkd_download": "Download from WKD?",
+      "tip_from": "Select the account to send from.",
+      "tip_subject": "The subject line of your email.",
+      "tip_body": "The main content of your email. Markdown and HTML are supported.",
+      "tip_spelling": "Spelling: {accept} accept • {next}/{prev} navigate • {dismiss} dismiss",
+      "tip_signature": "Your email signature. This will be appended to the end of the email.",
+      "tip_attachments": "Enter: add file • ↑/↓: select attachment • {remove}: remove selected",
+      "tip_encrypt_smime": "Press Space or Enter to toggle S/MIME encryption on or off.",
+      "tip_sign_smime": "Press Space or Enter to toggle S/MIME signing on or off.",
+      "tip_sign_pgp": "Press Space or Enter to toggle PGP signing on or off.",
+      "tip_encrypt_pgp": "Press Space or Enter to toggle PGP encryption on or off."
     },
     "inbox": {
       "title": "Inbox",
@@ -97,7 +107,13 @@
       "commands": "commands",
       "quit": "quit",
       "run": "run",
-      "close": "close"
+      "close": "close",
+      "open": "open",
+      "folders": "folders",
+      "back": "back",
+      "switch_pane": "switch pane",
+      "close_preview": "close preview",
+      "accounts": "accounts"
     },
     "choice": {
       "what_to_do": "What would you like to do?",
@@ -464,7 +480,11 @@
       "in_day": {
         "one": "in 1 day",
         "other": "in {count} days"
-      }
+      },
+      "short_now": "now",
+      "short_minute": "{count}m",
+      "short_hour": "{count}h",
+      "short_day": "{count}d"
     },
     "toast": {
       "warning": "Warning",

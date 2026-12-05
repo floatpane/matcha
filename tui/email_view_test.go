@@ -17,10 +17,12 @@ import (
 	"github.com/floatpane/matcha/view"
 )
 
-// renderHelp renders the reader's whole footer, on as many rows as the
-// view's width needs, for the tests that read its wording.
+// renderHelp is the reader's footer as the view draws it, without styles:
+// the frame's bottom rows, one per row of hints, for the tests that read
+// its wording.
 func (m *EmailView) renderHelp() string {
-	return strings.Join(m.footerRows(footerLines(m.helpHints(), m.chromeWidth(), false)), "\n")
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+	return strings.Join(lines[max(0, len(lines)-len(m.chrome().footer)):], "\n")
 }
 
 func TestRemoteImagePermissionIsPerMessageView(t *testing.T) {
@@ -888,8 +890,12 @@ func TestFolderInboxPreviewForgetsThePointerWhenTheLayoutMoves(t *testing.T) {
 // chrome laid out before: the root passes on every move of the mouse, and
 // laying the footer's hints out again on each (dozens of allocations, and
 // inside tmux a run of tmux to ask whether it shows images) would make a
-// moving mouse slow. The bound leaves room for instrumented builds.
+// moving mouse slow. The race detector allocates on its own, so the check
+// is skipped under it.
 func TestEmailViewHoverAllocatesNothing(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector allocates on its own")
+	}
 	t.Setenv("TERM", "xterm-kitty")
 	RebuildStyles()
 	ev := NewEmailView(layoutEmailWithExtras(), 0, 100, 30, MailboxInbox, false)
@@ -911,7 +917,7 @@ func TestEmailViewHoverAllocatesNothing(t *testing.T) {
 		ev.Hover(c[0], c[1])
 		ev.PointerShape()
 	})
-	if allocs > 2 {
+	if allocs != 0 {
 		t.Fatalf("a move of the pointer allocates %.0f times: the chrome is laid out again", allocs)
 	}
 }

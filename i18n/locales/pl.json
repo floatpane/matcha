@@ -51,7 +51,17 @@
       "encrypt_with": "Zaszyfruj {method}",
       "select_account": "Wybierz konto",
       "wkd_missing": "Brak kluczy PGP dla:",
-      "wkd_download": "Pobrać z WKD?"
+      "wkd_download": "Pobrać z WKD?",
+      "tip_from": "Wybierz konto, z którego wysłać wiadomość.",
+      "tip_subject": "Temat Twojej wiadomości.",
+      "tip_body": "Główna treść wiadomości. Obsługiwane są Markdown i HTML.",
+      "tip_spelling": "Pisownia: {accept} zatwierdź • {next}/{prev} nawigacja • {dismiss} odrzuć",
+      "tip_signature": "Twój podpis e-mail. Zostanie dodany na końcu wiadomości.",
+      "tip_attachments": "Enter: dodaj plik • ↑/↓: wybierz załącznik • {remove}: usuń zaznaczony",
+      "tip_encrypt_smime": "Naciśnij Spację lub Enter, aby włączyć lub wyłączyć szyfrowanie S/MIME.",
+      "tip_sign_smime": "Naciśnij Spację lub Enter, aby włączyć lub wyłączyć podpisywanie S/MIME.",
+      "tip_sign_pgp": "Naciśnij Spację lub Enter, aby włączyć lub wyłączyć podpisywanie PGP.",
+      "tip_encrypt_pgp": "Naciśnij Spację lub Enter, aby włączyć lub wyłączyć szyfrowanie PGP."
     },
     "inbox": {
       "title": "Skrzynka odbiorcza",
@@ -94,7 +104,13 @@
       "commands": "polecenia",
       "quit": "wyjdź",
       "run": "uruchom",
-      "close": "zamknij"
+      "close": "zamknij",
+      "open": "otwórz",
+      "folders": "foldery",
+      "back": "wstecz",
+      "switch_pane": "przełącz panel",
+      "close_preview": "zamknij podgląd",
+      "accounts": "konta"
     },
     "choice": {
       "what_to_do": "Co chciałbyś zrobić?",
@@ -479,6 +495,15 @@
         "few": "za {count} dni",
         "many": "za {count} dni",
         "other": "za {count} dnia"
+      },
+      "short_now": "teraz",
+      "short_minute": "{count} min",
+      "short_hour": "{count} godz.",
+      "short_day": {
+        "one": "{count} dzień",
+        "few": "{count} dni",
+        "many": "{count} dni",
+        "other": "{count} dnia"
       }
     },
     "toast": {

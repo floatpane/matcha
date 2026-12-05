@@ -51,7 +51,17 @@
       "encrypt_with": "تشفير {method}",
       "select_account": "اختر الحساب",
       "wkd_missing": "مفاتيح PGP مفقودة لـ:",
-      "wkd_download": "هل تريد التنزيل من WKD؟"
+      "wkd_download": "هل تريد التنزيل من WKD؟",
+      "tip_from": "اختر الحساب الذي سترسل منه.",
+      "tip_subject": "سطر موضوع رسالتك.",
+      "tip_body": "المحتوى الرئيسي لرسالتك. يدعم Markdown وHTML.",
+      "tip_spelling": "الإملاء: {accept} قبول • {next}/{prev} تنقل • {dismiss} تجاهل",
+      "tip_signature": "توقيع بريدك الإلكتروني. سيُضاف إلى نهاية الرسالة.",
+      "tip_attachments": "Enter: إضافة ملف • ↑/↓: اختيار مرفق • {remove}: إزالة المحدد",
+      "tip_encrypt_smime": "اضغط Space أو Enter لتشغيل تشفير S/MIME أو إيقافه.",
+      "tip_sign_smime": "اضغط Space أو Enter لتشغيل توقيع S/MIME أو إيقافه.",
+      "tip_sign_pgp": "اضغط Space أو Enter لتشغيل توقيع PGP أو إيقافه.",
+      "tip_encrypt_pgp": "اضغط Space أو Enter لتشغيل تشفير PGP أو إيقافه."
     },
     "inbox": {
       "title": "صندوق الوارد",
@@ -96,7 +106,13 @@
       "commands": "الأوامر",
       "quit": "خروج",
       "run": "تشغيل",
-      "close": "إغلاق"
+      "close": "إغلاق",
+      "open": "فتح",
+      "folders": "المجلدات",
+      "back": "رجوع",
+      "switch_pane": "تبديل اللوحة",
+      "close_preview": "إغلاق المعاينة",
+      "accounts": "الحسابات"
     },
     "choice": {
       "what_to_do": "ماذا تريد أن تفعل؟",
@@ -491,7 +507,11 @@
         "few": "بعد {count} أيام",
         "many": "بعد {count} يوماً",
         "other": "بعد {count} يوم"
-      }
+      },
+      "short_now": "الآن",
+      "short_minute": "{count} د",
+      "short_hour": "{count} س",
+      "short_day": "{count} ي"
     },
     "toast": {
       "warning": "تحذير",

@@ -165,14 +165,17 @@ func (m *EmailView) Hover(x, y int) bool {
 }
 
 // resolveHover works out what the pointer is over from the layout as it is
-// now, and reports whether its highlight changed.
+// now, and reports whether its highlight changed. The selected attachment
+// row draws no hover (its selection shows), so the pointer over it counts
+// as over nothing: moving onto it changes nothing drawn.
 func (m *EmailView) resolveHover() bool {
 	target := emailTarget{}
 	if m.pointer.inside {
 		target = m.targetAt(m.pointer.x, m.pointer.y)
 	}
 	overBar := target.kind == emailTargetScrollbar
-	if target.kind != emailTargetAttachment && target.kind != emailTargetHint {
+	selected := target.kind == emailTargetAttachment && m.focusOnAttachments && target.index == m.cursorAttachment()
+	if (target.kind != emailTargetAttachment && target.kind != emailTargetHint) || selected {
 		target = emailTarget{}
 	}
 	changed := target != m.hover

@@ -541,43 +541,46 @@ func TestFolderInboxOverlayHintClickPressesKey(t *testing.T) {
 	}
 }
 
-// TestFolderInboxSwitchPaneHintIsNotClickable: with the split preview open
-// the footer offers "]/[: switch pane", keys that focus opposite panes. A
-// click could press only one, which does nothing once its pane has the
-// focus, so the hint takes no pointer and no click; "esc: close preview"
-// next to it does.
-func TestFolderInboxSwitchPaneHintIsNotClickable(t *testing.T) {
+// TestFolderInboxSwitchPaneHintPressesItsKey: with the split preview open
+// the footer offers the one key that moves the focus to the other pane,
+// "[" from the preview and "]" from the list, so a click on the hint
+// presses it under the hand pointer and the focus moves, as does a click
+// on "esc: close preview" next to it.
+func TestFolderInboxSwitchPaneHintPressesItsKey(t *testing.T) {
 	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
 	emails := layoutTestEmails(5, "a1")
 	fi := newLayoutFolderInbox(t, []string{"INBOX"}, one, emails, 200, 30)
 	openLayoutPreview(fi, emails[0], "Preview body text")
-	lines := strings.Split(ansi.Strip(fi.View().Content), "\n")
-	y := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "switch pane") })
-	if y < 0 {
-		t.Fatalf("no switch pane hint on screen:\n%s", strings.Join(lines, "\n"))
-	}
-	for _, tc := range []struct{ label, press string }{
-		{"]/[: switch pane", ""},
-		{"esc: close preview", "esc"},
+	for _, tc := range []struct {
+		label, press string
+		pane         PaneType
+	}{
+		{"[: switch pane", "[", FocusInbox},
+		{"]: switch pane", "]", FocusPreview},
+		{"esc: close preview", "esc", -1},
 	} {
-		col := strings.Index(lines[y], tc.label)
-		if col < 0 {
-			t.Fatalf("%q not in the footer %q", tc.label, lines[y])
+		lines := strings.Split(ansi.Strip(fi.View().Content), "\n")
+		y := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, tc.label) })
+		if y < 0 {
+			t.Fatalf("%q not on screen:\n%s", tc.label, strings.Join(lines, "\n"))
 		}
-		x := ansi.StringWidth(lines[y][:col]) + 1
+		before, _, _ := strings.Cut(lines[y], tc.label)
+		x := ansi.StringWidth(before) + 1
 		fi.Hover(x, y)
-		_, cmd := fi.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-		if tc.press == "" {
-			if fi.PointerShape() != "" || cmd != nil {
-				t.Errorf("%q: pointer %q, click pressed %v; want neither", tc.label, fi.PointerShape(), cmd != nil)
-			}
-			continue
-		}
 		if fi.PointerShape() != inboxHandPointer {
 			t.Errorf("%q: pointer %q, want the hand", tc.label, fi.PointerShape())
 		}
-		if got := hintKey(t, cmd); got.String() != tc.press {
-			t.Errorf("%q: a click pressed %q, want %q", tc.label, got.String(), tc.press)
+		_, cmd := fi.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		press := hintKey(t, cmd)
+		if press.String() != tc.press {
+			t.Fatalf("%q: a click pressed %q, want %q", tc.label, press.String(), tc.press)
+		}
+		if tc.pane < 0 {
+			continue
+		}
+		fi.Update(press)
+		if fi.focusedPane != tc.pane {
+			t.Fatalf("%q: pressing %q left the focus on pane %v, want %v", tc.label, tc.press, fi.focusedPane, tc.pane)
 		}
 	}
 }
