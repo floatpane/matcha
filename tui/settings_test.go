@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,6 +195,19 @@ func cellInRow(t *testing.T, frame string, y int, text string) int {
 	return ansi.StringWidth(line[:i])
 }
 
+// generalIndex returns the place of the General option labelled key in
+// the page's list.
+func generalIndex(t *testing.T, s *Settings, key string) int {
+	t.Helper()
+	for i, opt := range s.buildGeneralOptions() {
+		if opt.labelKey == key {
+			return i
+		}
+	}
+	t.Fatalf("there is no General option %q", key)
+	return -1
+}
+
 // TestSettingsViewFitsScreen draws every page, previewed from the menu and
 // opened, the crypto form, the delete confirmation and the encryption form
 // with an error, at a wide, a common and a narrow size: always exactly the
@@ -274,9 +289,10 @@ func TestSettingsLanguageCyclesThroughTranslations(t *testing.T) {
 	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
 	cfg := &config.Config{Language: "en"}
 	m := NewSettings(cfg)
+	language := generalIndex(t, m, "settings_general.language")
 	seen := map[string]bool{}
 	for range 20 {
-		m.handleGeneralOption(11, "enter") // used to divide by zero with no registered languages
+		m.handleGeneralOption(language, "enter") // used to divide by zero with no registered languages
 		if cfg.Language == "" || i18n.GetManager().GetLanguage() != cfg.Language {
 			t.Fatalf("language %q was selected but %q is active", cfg.Language, i18n.GetManager().GetLanguage())
 		}
@@ -550,7 +566,7 @@ func TestSettingsSwitchClicksFlipAtOnce(t *testing.T) {
 		labelX, y := cellOf(t, view, i18nT("settings_general.hide_tips"))
 		switchX := cellInRow(t, view, y, lsSwitchOff)
 		click(s, labelX, y)
-		if cfg.HideTips || s.generalCursor != 1 {
+		if cfg.HideTips || s.generalCursor != generalIndex(t, s, "settings_general.hide_tips") {
 			t.Fatalf("a click on the label should only select the option (on %v, cursor %d)", cfg.HideTips, s.generalCursor)
 		}
 		click(s, switchX, y)
@@ -934,7 +950,7 @@ func TestSettingsPreviewRowsLightUp(t *testing.T) {
 	_, y = cellOf(t, view, i18nT("settings_general.hide_tips"))
 	x = cellInRow(t, view, y, lsSwitchOff)
 	s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-	if s.activePane != PaneContent || s.generalCursor != 1 || s.cfg.HideTips {
+	if s.activePane != PaneContent || s.generalCursor != generalIndex(t, s, "settings_general.hide_tips") || s.cfg.HideTips {
 		t.Fatalf("a click on a switch of the preview should open General with its row selected and the switch as it was (pane %d, entry %d, on %v)", s.activePane, s.generalCursor, s.cfg.HideTips)
 	}
 }
@@ -973,7 +989,7 @@ func TestSettingsPreviewDoubleClickOnlySelects(t *testing.T) {
 	s.leaveContent()
 	s.Update(settingsKey("k"))
 	doubleClick(i18nT("settings_general.hide_tips"))
-	if s.activeCategory != CategoryGeneral || s.generalCursor != 1 || s.cfg.HideTips {
+	if s.activeCategory != CategoryGeneral || s.generalCursor != generalIndex(t, s, "settings_general.hide_tips") || s.cfg.HideTips {
 		t.Fatalf("a double click on an option of the preview should open General with it selected and its value kept (category %d, entry %d, on %v)", s.activeCategory, s.generalCursor, s.cfg.HideTips)
 	}
 }
@@ -1134,5 +1150,175 @@ func TestSettingsGeneralKeyHelpWorks(t *testing.T) {
 	x, y = cellOf(t, s.View().Content, "↑/↓: navigate")
 	if _, cmd := s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}); cmd != nil {
 		t.Fatal("a click on the arrows should press nothing")
+	}
+}
+
+// TestSettingsLoadRemoteImagesSwitch finds the switch that loads remote
+// images without asking right after Disable Image Display, off by default.
+// Enter, space and a click on the switch each flip it, and each change is
+// saved and reported (ConfigSavedMsg), so that the app hands it on to the
+// emails opened next; a click on its label only selects it.
+func TestSettingsLoadRemoteImagesSwitch(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	cfg := &config.Config{}
+	s := NewSettings(cfg)
+	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	s.openCategory(CategoryGeneral)
+
+	const key = "settings_general.auto_load_remote_images"
+	idx := generalIndex(t, s, key)
+	if images := generalIndex(t, s, "settings_general.disable_images"); idx != images+1 {
+		t.Fatalf("the switch is option %d, want %d: right after Disable Image Display", idx, images+1)
+	}
+	if opt := s.buildGeneralOptions()[idx]; !opt.toggle || opt.on {
+		t.Fatalf("the option should be a switch, off by default (switch %v, on %v)", opt.toggle, opt.on)
+	}
+	if label := i18nT(key); label != "Load Remote Images" {
+		t.Fatalf("the switch is labelled %q", label)
+	}
+	saved := func(cmd tea.Cmd) bool {
+		for _, msg := range collectMsgs(cmd) {
+			if _, ok := msg.(ConfigSavedMsg); ok {
+				return true
+			}
+		}
+		return false
+	}
+
+	s.generalCursor = idx
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want bool
+	}{
+		{tea.KeyPressMsg{Code: tea.KeyEnter}, true},
+		{tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}, false},
+	} {
+		_, cmd := s.Update(step.key)
+		if ok := saved(cmd); cfg.AutoLoadRemoteImages != step.want || !ok {
+			t.Fatalf("%s left the switch at %v (saved: %v), want %v", step.key, cfg.AutoLoadRemoteImages, ok, step.want)
+		}
+	}
+
+	s.generalCursor = 0
+	view := s.View().Content
+	labelX, y := cellOf(t, view, i18nT(key))
+	switchX := cellInRow(t, view, y, lsSwitchOff)
+	s.Update(tea.MouseClickMsg{X: labelX, Y: y, Button: tea.MouseLeft})
+	if cfg.AutoLoadRemoteImages || s.generalCursor != idx {
+		t.Fatalf("a click on the label should only select the switch (on %v, cursor %d)", cfg.AutoLoadRemoteImages, s.generalCursor)
+	}
+	_, cmd := s.Update(tea.MouseClickMsg{X: switchX, Y: y, Button: tea.MouseLeft})
+	if ok := saved(cmd); !cfg.AutoLoadRemoteImages || !ok {
+		t.Fatalf("a click on the switch should turn it on and save it (on %v, saved %v)", cfg.AutoLoadRemoteImages, ok)
+	}
+	s.Update(tea.MouseClickMsg{X: switchX, Y: y, Button: tea.MouseLeft})
+	if cfg.AutoLoadRemoteImages {
+		t.Fatal("a second click on the switch should turn it off")
+	}
+}
+
+// TestSettingsGeneralOptionsChangeTheirOwnSetting acts on each option of the
+// General page by its place in the list, as its keys and a click on its
+// switch do: each changes the setting its label names and no other, so the
+// list and the code that acts on it stay in step when an option is added.
+// Edit Signature opens the signature editor and changes nothing.
+func TestSettingsGeneralOptionsChangeTheirOwnSetting(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	mouse := config.MouseEnabled
+	t.Cleanup(func() {
+		config.MouseEnabled = mouse
+		_ = i18n.GetManager().SetLanguage("en")
+	})
+	settings := map[string]func(*config.Config) any{
+		"settings_general.disable_images":          func(c *config.Config) any { return c.DisableImages },
+		"settings_general.auto_load_remote_images": func(c *config.Config) any { return c.AutoLoadRemoteImages },
+		"settings_general.hide_tips":               func(c *config.Config) any { return c.HideTips },
+		"settings_general.disable_notifications":   func(c *config.Config) any { return c.DisableNotifications },
+		"settings_general.disable_daemon":          func(c *config.Config) any { return c.DisableDaemon },
+		"settings_general.enable_split_pane":       func(c *config.Config) any { return c.EnableSplitPane },
+		"settings_general.split_pane_orientation":  func(c *config.Config) any { return c.GetSplitPaneOrientation() },
+		"settings_general.enable_threaded":         func(c *config.Config) any { return c.EnableThreaded },
+		"settings_general.enable_detailed_dates":   func(c *config.Config) any { return c.EnableDetailedDates },
+		"settings_general.spellcheck":              func(c *config.Config) any { return c.DisableSpellcheck },
+		"settings_general.spell_suggestions":       func(c *config.Config) any { return c.DisableSpellSuggestions },
+		"settings_general.date_format":             func(c *config.Config) any { return c.DateFormat },
+		"settings_general.language":                func(c *config.Config) any { return c.Language },
+		"settings_general.mouse_support":           func(*config.Config) any { return config.MouseEnabled != nil && *config.MouseEnabled },
+		"settings_general.show_original_on_reply":  func(c *config.Config) any { return c.ShowOriginalOnReply },
+		"settings_general.show_cc_bcc_by_default":  func(c *config.Config) any { return c.ShowCcBccByDefault },
+	}
+	read := func(cfg *config.Config) map[string]any {
+		values := make(map[string]any, len(settings))
+		for key, get := range settings {
+			values[key] = get(cfg)
+		}
+		return values
+	}
+
+	for i, opt := range NewSettings(&config.Config{}).buildGeneralOptions() {
+		config.MouseEnabled = nil
+		_ = i18n.GetManager().SetLanguage("en")
+		cfg := &config.Config{Language: "en"}
+		s := NewSettings(cfg)
+		before := read(cfg)
+		press := "space"
+		if opt.labelKey == "settings_general.signature" {
+			press = keyEnter // space does not open the editor
+		}
+		_, cmd := s.handleGeneralOption(i, press)
+		var changed []string
+		for key, value := range read(cfg) {
+			if value != before[key] {
+				changed = append(changed, key)
+			}
+		}
+		slices.Sort(changed)
+
+		if opt.labelKey == "settings_general.signature" {
+			msgs := collectMsgs(cmd)
+			if len(changed) != 0 || len(msgs) != 1 {
+				t.Errorf("option %d, %s, changed %v and sent %v; want the signature editor alone", i, opt.labelKey, changed, msgs)
+			} else if _, ok := msgs[0].(GoToSignatureEditorMsg); !ok {
+				t.Errorf("option %d, %s, sent %#v; want the signature editor", i, opt.labelKey, msgs[0])
+			}
+			continue
+		}
+		if len(changed) != 1 || changed[0] != opt.labelKey {
+			t.Errorf("option %d, %s, changed %v", i, opt.labelKey, changed)
+		}
+	}
+}
+
+// TestSettingsLoadRemoteImagesIsTranslatedInEveryLocale checks the label of
+// the switch that loads remote images without asking.
+func TestSettingsLoadRemoteImagesIsTranslatedInEveryLocale(t *testing.T) {
+	paths, err := filepath.Glob("../i18n/locales/*.json")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no locales found: %v", err)
+	}
+	type locale struct {
+		Language string `json:"language"`
+		Messages struct {
+			SettingsGeneral map[string]string `json:"settings_general"`
+		} `json:"messages"`
+	}
+	const english = "Load Remote Images"
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var l locale
+		if err := json.Unmarshal(data, &l); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		switch text := strings.TrimSpace(l.Messages.SettingsGeneral["auto_load_remote_images"]); {
+		case text == "":
+			t.Errorf("%s: settings_general.auto_load_remote_images is missing", l.Language)
+		case l.Language == "en" && text != english:
+			t.Errorf("en: settings_general.auto_load_remote_images is %q, want %q", text, english)
+		case l.Language != "en" && text == english:
+			t.Errorf("%s: settings_general.auto_load_remote_images is not translated", l.Language)
+		}
 	}
 }

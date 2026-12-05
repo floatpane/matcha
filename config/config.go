@@ -138,6 +138,7 @@ type MailingList struct {
 type Config struct {
 	Accounts                []Account     `json:"accounts"`
 	DisableImages           bool          `json:"disable_images,omitempty"`
+	AutoLoadRemoteImages    bool          `json:"auto_load_remote_images,omitempty"` // Load remote images without asking (senders can see reads)
 	HideTips                bool          `json:"hide_tips,omitempty"`
 	DisableNotifications    bool          `json:"disable_notifications,omitempty"`
 	DisableDaemon           bool          `json:"disable_daemon,omitempty"`
@@ -555,6 +556,7 @@ type secureDiskAccount struct {
 type secureDiskConfig struct {
 	Accounts                []secureDiskAccount               `json:"accounts"`
 	DisableImages           bool                              `json:"disable_images,omitempty"`
+	AutoLoadRemoteImages    bool                              `json:"auto_load_remote_images,omitempty"`
 	HideTips                bool                              `json:"hide_tips,omitempty"`
 	DisableNotifications    bool                              `json:"disable_notifications,omitempty"`
 	DisableDaemon           bool                              `json:"disable_daemon,omitempty"`
@@ -618,6 +620,7 @@ func SaveConfig(config *Config) error {
 		// In secure mode, include passwords in the JSON (they'll be encrypted on disk)
 		sdc := secureDiskConfig{
 			DisableImages:           config.DisableImages,
+			AutoLoadRemoteImages:    config.AutoLoadRemoteImages,
 			HideTips:                config.HideTips,
 			DisableNotifications:    config.DisableNotifications,
 			DisableDaemon:           config.DisableDaemon,
@@ -747,6 +750,7 @@ func LoadConfig() (*Config, error) {
 	type diskConfig struct {
 		Accounts                []rawAccount                      `json:"accounts"`
 		DisableImages           bool                              `json:"disable_images,omitempty"`
+		AutoLoadRemoteImages    bool                              `json:"auto_load_remote_images,omitempty"`
 		HideTips                bool                              `json:"hide_tips,omitempty"`
 		DisableNotifications    bool                              `json:"disable_notifications,omitempty"`
 		DisableDaemon           bool                              `json:"disable_daemon,omitempty"`
@@ -796,6 +800,7 @@ func LoadConfig() (*Config, error) {
 	}
 
 	config.DisableImages = raw.DisableImages
+	config.AutoLoadRemoteImages = raw.AutoLoadRemoteImages
 	config.HideTips = raw.HideTips
 	config.DisableNotifications = raw.DisableNotifications
 	config.DisableDaemon = raw.DisableDaemon

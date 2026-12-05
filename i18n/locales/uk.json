@@ -292,6 +292,7 @@
     "settings_general": {
       "title": "Загальні налаштування",
       "disable_images": "Вимкнути показ зображень",
+      "auto_load_remote_images": "Завантажувати зовнішні зображення",
       "hide_tips": "Приховати контекстні підказки",
       "disable_notifications": "Вимкнути сповіщення",
       "disable_daemon": "Background Daemon",

@@ -295,6 +295,7 @@
     "settings_general": {
       "title": "Общие Настройки",
       "disable_images": "Отключить Отображение Изображений",
+      "auto_load_remote_images": "Загружать Внешние Изображения",
       "hide_tips": "Скрыть Контекстные Подсказки",
       "disable_notifications": "Отключить Уведомления",
       "disable_daemon": "Background Daemon",

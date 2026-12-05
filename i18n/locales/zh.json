@@ -283,6 +283,7 @@
     "settings_general": {
       "title": "常规设置",
       "disable_images": "禁用图片显示",
+      "auto_load_remote_images": "加载远程图片",
       "hide_tips": "隐藏上下文提示",
       "disable_notifications": "禁用通知",
       "disable_daemon": "Background Daemon",

@@ -296,6 +296,7 @@
     "settings_general": {
       "title": "General Settings",
       "disable_images": "Disable Image Display",
+      "auto_load_remote_images": "Load Remote Images",
       "hide_tips": "Hide Contextual Tips",
       "disable_notifications": "Disable Notifications",
       "disable_daemon": "Background Daemon",

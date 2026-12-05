@@ -283,6 +283,7 @@
     "settings_general": {
       "title": "一般設定",
       "disable_images": "画像表示を無効化",
+      "auto_load_remote_images": "リモート画像を読み込む",
       "hide_tips": "コンテキストヒントを非表示",
       "disable_notifications": "通知を無効化",
       "disable_daemon": "Background Daemon",

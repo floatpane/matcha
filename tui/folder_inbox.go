@@ -49,6 +49,9 @@ type FolderInbox struct {
 
 	// Image rendering preference, propagated from config.
 	disableImages bool
+	// autoLoadRemoteImages makes new previews load their remote images
+	// without the user asking, propagated from config.
+	autoLoadRemoteImages bool
 
 	// sidebarOffset is the index of the first folder row drawn in the
 	// sidebar when there are more folders than rows.
@@ -183,6 +186,13 @@ func (m *FolderInbox) SetDefaultThreaded(v bool) {
 // future split-view previews; an already-open preview keeps its current state.
 func (m *FolderInbox) SetDisableImages(v bool) {
 	m.disableImages = v
+}
+
+// SetAutoLoadRemoteImages propagates the choice to load remote images
+// without asking. Like SetDisableImages, it affects future split-view
+// previews; an already-open preview keeps its current state.
+func (m *FolderInbox) SetAutoLoadRemoteImages(v bool) {
+	m.autoLoadRemoteImages = v
 }
 
 // NewFolderInbox creates a new FolderInbox with the given folders and accounts.
@@ -437,7 +447,10 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		r := m.previewContentRect()
 		m.previewPane = newFramedPreview(*email, r, m.previewEmailFrame(), m.disableImages)
 		m.previewPane.SetDateFormat(m.inbox.dateFormat)
-		return m, nil
+		m.previewPane.SetAutoLoadRemoteImages(m.autoLoadRemoteImages)
+		// The new preview starts like an opened email: Init loads its
+		// remote images when the user chose that.
+		return m, m.previewPane.Init()
 	}
 
 	// Forward to inbox

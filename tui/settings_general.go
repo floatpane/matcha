@@ -26,7 +26,8 @@ func boolOption(labelKey string, on bool, tip string) generalOption {
 
 func (m *Settings) buildGeneralOptions() []generalOption {
 	opts := []generalOption{
-		boolOption("settings_general.disable_images", m.cfg.DisableImages, "Start emails with images hidden. Remote images always require per-message permission."),
+		boolOption("settings_general.disable_images", m.cfg.DisableImages, "Start emails with images hidden. Remote images need per-message permission unless the option below is on."),
+		boolOption("settings_general.auto_load_remote_images", m.cfg.AutoLoadRemoteImages, "Load remote images without asking. Senders can see when you read their email."),
 		boolOption("settings_general.hide_tips", m.cfg.HideTips, "Hide helpful hints displayed at the bottom of the screen."),
 		boolOption("settings_general.disable_notifications", m.cfg.DisableNotifications, "Turn off desktop notifications for new mail."),
 		boolOption("settings_general.disable_daemon", !m.cfg.DisableDaemon, "Run a background daemon for push notifications and sync. Takes effect on restart."),
@@ -67,29 +68,31 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 	switch idx {
 	case 0: // Image Display
 		m.cfg.DisableImages = !m.cfg.DisableImages
-	case 1: // Contextual Tips
+	case 1: // Load Remote Images
+		m.cfg.AutoLoadRemoteImages = !m.cfg.AutoLoadRemoteImages
+	case 2: // Contextual Tips
 		m.cfg.HideTips = !m.cfg.HideTips
-	case 2: // Desktop Notifications
+	case 3: // Desktop Notifications
 		m.cfg.DisableNotifications = !m.cfg.DisableNotifications
-	case 3: // Background Daemon
+	case 4: // Background Daemon
 		m.cfg.DisableDaemon = !m.cfg.DisableDaemon
-	case 4: // Split Pane View
+	case 5: // Split Pane View
 		m.cfg.EnableSplitPane = !m.cfg.EnableSplitPane
-	case 5: // Split Pane Orientation
+	case 6: // Split Pane Orientation
 		if m.cfg.GetSplitPaneOrientation() == config.SplitPaneVertical {
 			m.cfg.SplitPaneOrientation = config.SplitPaneHorizontal
 		} else {
 			m.cfg.SplitPaneOrientation = config.SplitPaneVertical
 		}
-	case 6: // Threaded Conversation View
+	case 7: // Threaded Conversation View
 		m.cfg.EnableThreaded = !m.cfg.EnableThreaded
-	case 7: // Detailed Dates
+	case 8: // Detailed Dates
 		m.cfg.EnableDetailedDates = !m.cfg.EnableDetailedDates
-	case 8: // Spellcheck
+	case 9: // Spellcheck
 		m.cfg.DisableSpellcheck = !m.cfg.DisableSpellcheck
-	case 9: // Spell Suggestions
+	case 10: // Spell Suggestions
 		m.cfg.DisableSpellSuggestions = !m.cfg.DisableSpellSuggestions
-	case 10: // Date Format
+	case 11: // Date Format
 		switch m.cfg.DateFormat {
 		case config.DateFormatEU:
 			m.cfg.DateFormat = config.DateFormatUS
@@ -98,7 +101,7 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 		default: // or ISO
 			m.cfg.DateFormat = config.DateFormatEU
 		}
-	case 11: // Language
+	case 12: // Language
 		// Cycle through the languages that have translations, in a stable
 		// order (the list comes from a map).
 		langs := i18n.GetManager().AvailableLanguages()
@@ -125,18 +128,18 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 			func() tea.Msg { return ConfigSavedMsg{} },
 			func() tea.Msg { return LanguageChangedMsg{} },
 		)
-	case 12: // Edit Signature
+	case 13: // Edit Signature
 		if key == keyEnter || key == keyRight || key == "l" {
 			return m, func() tea.Msg { return GoToSignatureEditorMsg{} }
 		}
 		return m, nil
-	case 13: // Mouse Support
+	case 14: // Mouse Support
 		enabled := config.MouseEnabled == nil || !*config.MouseEnabled
 		config.MouseEnabled = &enabled
 		return m, func() tea.Msg { return MouseSupportChosenMsg{Enabled: enabled} }
-	case 14: // Show Original on Reply
+	case 15: // Show Original on Reply
 		m.cfg.ShowOriginalOnReply = !m.cfg.ShowOriginalOnReply
-	case 15: // Show CC/BCC by Default
+	case 16: // Show CC/BCC by Default
 		m.cfg.ShowCcBccByDefault = !m.cfg.ShowCcBccByDefault
 	default:
 		return m, nil
