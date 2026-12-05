@@ -109,6 +109,12 @@ type Composer struct {
 	confirmingExit   bool
 	hideTips         bool
 
+	// inPane is set while the composer is a pane of a split, beside another
+	// panel (see ReplySplitView): its card then fills the area, neither
+	// capped nor centred, and keeps its border down to
+	// composerPaneCardMinWidth columns, so that the two panels line up.
+	inPane bool
+
 	// Multi-account support
 	accounts            []config.Account
 	selectedAccountIdx  int

@@ -386,7 +386,8 @@
       "verified": "проверено",
       "untrusted": "ненадёжно",
       "unverified": "не проверено",
-      "patch": "патч"
+      "patch": "патч",
+      "original_message": "Исходное сообщение"
     },
     "calendar": {
       "title": "Календарь",

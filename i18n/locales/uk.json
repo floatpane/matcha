@@ -383,7 +383,8 @@
       "verified": "перевірено",
       "untrusted": "ненадійно",
       "unverified": "не перевірено",
-      "patch": "патч"
+      "patch": "патч",
+      "original_message": "Оригінальне повідомлення"
     },
     "calendar": {
       "title": "Календар",

@@ -389,7 +389,8 @@
       "verified": "تم التحقق",
       "untrusted": "غير موثوق",
       "unverified": "لم يتم التحقق",
-      "patch": "رقعة"
+      "patch": "رقعة",
+      "original_message": "الرسالة الأصلية"
     },
     "calendar": {
       "title": "التقويم",

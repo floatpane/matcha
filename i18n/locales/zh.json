@@ -374,7 +374,8 @@
       "verified": "已验证",
       "untrusted": "不受信任",
       "unverified": "未验证",
-      "patch": "补丁"
+      "patch": "补丁",
+      "original_message": "原始邮件"
     },
     "calendar": {
       "title": "日历",

@@ -18,6 +18,11 @@ const (
 	// form drops the card's border and centring and fills the area.
 	composerCardMinWidth  = 60
 	composerCardMinHeight = 14
+	// composerPaneCardMinWidth replaces composerCardMinWidth in a composer
+	// that is a pane of a split (see Composer.inPane), so that its card
+	// stays in line with the panel beside it: the reply split gives its
+	// composer at least this many columns on any screen of 60 or more.
+	composerPaneCardMinWidth = 40
 	// composerLabelGap separates the label gutter from the values, and a
 	// value from the link at the end of its row.
 	composerLabelGap = 2
@@ -54,7 +59,9 @@ type composerLayout struct {
 	toLink, fromLink string
 }
 
-// formLayout lays the form out for the composer's size and state.
+// formLayout lays the form out for the composer's size and state. A
+// composer in a pane draws its card across the whole pane, so that the
+// card lines up with the panel beside it.
 func (m *Composer) formLayout() composerLayout {
 	l := composerLayout{footer: true, gutter: composerGutterWidth()}
 	if w, h := m.width, m.height; w > 0 && h > 0 {
@@ -63,10 +70,14 @@ func (m *Composer) formLayout() composerLayout {
 		if l.footer {
 			l.h--
 		}
-		l.card = w >= composerCardMinWidth && h >= composerCardMinHeight
+		minW, maxW := composerCardMinWidth, composerCardMaxWidth
+		if m.inPane {
+			minW, maxW = composerPaneCardMinWidth, w
+		}
+		l.card = w >= minW && h >= composerCardMinHeight
 		l.innerW, l.innerH = l.w, l.h
 		if l.card {
-			l.w = min(w, composerCardMaxWidth)
+			l.w = min(w, maxW)
 			l.x = (w - l.w) / 2
 			innerX, innerY, innerW, innerH := Panel{Width: l.w, Height: l.h}.Inner()
 			l.innerX, l.innerY, l.innerW, l.innerH = l.x+innerX, innerY, innerW, innerH

@@ -389,7 +389,8 @@
       "verified": "verified",
       "untrusted": "untrusted",
       "unverified": "unverified",
-      "patch": "patch"
+      "patch": "patch",
+      "original_message": "Original message"
     },
     "calendar": {
       "title": "Calendar",

@@ -386,7 +386,8 @@
       "verified": "zweryfikowana",
       "untrusted": "niezaufana",
       "unverified": "niezweryfikowana",
-      "patch": "łatka"
+      "patch": "łatka",
+      "original_message": "Oryginalna wiadomość"
     },
     "calendar": {
       "title": "Kalendarz",

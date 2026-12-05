@@ -374,7 +374,8 @@
       "verified": "検証済み",
       "untrusted": "信頼できない",
       "unverified": "未検証",
-      "patch": "パッチ"
+      "patch": "パッチ",
+      "original_message": "元のメッセージ"
     },
     "calendar": {
       "title": "カレンダー",

@@ -29,6 +29,9 @@ type ReplySplitView struct {
 	focusComposer bool // true = composer focused (default); false = email view focused
 	orientation   string
 	width, height int
+	// subject is the original email's subject on one line, "" when it has
+	// none: the email pane's title (see emailTitle).
+	subject string
 
 	// pointer is where the mouse pointer is; emailHovered is set while it
 	// is over the email pane.
@@ -48,7 +51,9 @@ const (
 	replyPaneEmail
 )
 
-// NewReplySplitView creates a split view for replying to an email.
+// NewReplySplitView creates a split view for replying to an email. The
+// composer becomes a pane: its card fills its side, in line with the email
+// pane's panel.
 func NewReplySplitView(
 	email fetcher.Email,
 	composer *Composer,
@@ -62,7 +67,9 @@ func NewReplySplitView(
 		focusComposer: true,
 		width:         width,
 		height:        height,
+		subject:       strings.TrimSpace(normalizeInboxRowText(email.Subject)),
 	}
+	composer.inPane = true
 	r := m.emailContentRect()
 	m.emailView = newFramedPreview(email, r, emailFrameOf(m.emailPanel()), disableImages)
 	m.emailView.readOnly = true
@@ -97,14 +104,29 @@ func (m *ReplySplitView) composerRect() paneRect {
 	return paneRect{x: 0, y: 0, w: replySplitFirstPane(w, 40, 20), h: h}
 }
 
-// emailPaneRect is the email pane, including its panel's border.
+// emailPaneRect is the email pane, including its panel's border. Beside
+// the composer it is as tall as the composer's form, so that its border
+// ends on the reply card's last row and the composer's footer row runs
+// under the composer alone, with blank cells beside it that belong to
+// neither pane (see paneAt). Under the composer it takes the rows below
+// that footer row.
 func (m *ReplySplitView) emailPaneRect() paneRect {
 	c := m.composerRect()
 	w, h := max(1, m.width), max(1, m.height)
 	if m.isVertical() {
 		return paneRect{x: 0, y: c.h, w: w, h: max(1, h-c.h)}
 	}
-	return paneRect{x: c.w, y: 0, w: max(1, w-c.w), h: h}
+	return paneRect{x: c.w, y: 0, w: max(1, w-c.w), h: replyFormRows(c.h)}
+}
+
+// replyFormRows is how many of the composer pane's rows its form (the
+// reply's card) takes: all but the footer row of key hints and Send that
+// the composer draws under the form once it has two rows (see formLayout).
+func replyFormRows(paneRows int) int {
+	if paneRows >= 2 {
+		return paneRows - 1
+	}
+	return paneRows
 }
 
 // emailContentRect is where the email view is drawn: inside its panel.
@@ -116,22 +138,44 @@ func (m *ReplySplitView) emailContentRect() paneRect {
 
 // emailPanel is the email pane's frame, its lines a column in from its
 // sides: in the focus color while the pane has focus, brightened while the
-// pointer is over it otherwise (a click there focuses it).
+// pointer is over it otherwise (a click there focuses it). Like the folder
+// screen's preview, it carries the email's subject in its top border when
+// it has a border to carry it; the title takes no content row.
 func (m *ReplySplitView) emailPanel() Panel {
-	p := m.emailPaneRect()
-	return Panel{
-		Width: p.w, Height: p.h, PadX: 1,
+	r := m.emailPaneRect()
+	p := Panel{
+		Width: r.w, Height: r.h, PadX: 1,
 		Focused: !m.focusComposer,
 		Hovered: m.focusComposer && m.emailHovered,
 	}
+	if p.Bordered() {
+		p.Title, p.MutedTitle = m.emailTitle()
+	}
+	return p
 }
 
-// paneAt is the pane at (x, y).
-func (m *ReplySplitView) paneAt(x, y int) replyPane {
-	if m.emailPaneRect().contains(x, y) {
-		return replyPaneEmail
+// emailTitle is the email pane's title: the email's subject, muted since it
+// is content rather than the pane's name, or the pane's name for an email
+// without a subject. Under either the view's header starts at the sender
+// line (see emailFrameOf).
+func (m *ReplySplitView) emailTitle() (title string, muted bool) {
+	if m.subject != "" {
+		return m.subject, true
 	}
-	return replyPaneComposer
+	return t("email_view.original_message"), false
+}
+
+// paneAt is the pane at (x, y), replyPaneNone outside both: on the blank
+// cells beside the composer's footer row, under the email pane, nothing is
+// drawn, so the pointer, the wheel and a click there reach neither pane.
+func (m *ReplySplitView) paneAt(x, y int) replyPane {
+	switch {
+	case m.emailPaneRect().contains(x, y):
+		return replyPaneEmail
+	case m.composerRect().contains(x, y):
+		return replyPaneComposer
+	}
+	return replyPaneNone
 }
 
 // replySplitFirstPane sizes the composer: 60% when vertical, 50% when
@@ -167,28 +211,27 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmd, ecmd)
 
 	case tea.MouseWheelMsg:
-		if m.emailPaneRect().contains(msg.X, msg.Y) {
-			var cmd tea.Cmd
-			m.emailView.viewport, cmd = m.emailView.viewport.Update(msg)
-			return m, cmd
-		}
-		_, cmd := m.composer.Update(msg)
-		return m, cmd
+		return m, m.routeWheel(msg)
 
 	case tea.MouseClickMsg:
 		// A click focuses the pane it lands in and acts there: the email
-		// view maps it from screen cells with its own offsets.
+		// view maps it from screen cells with its own offsets. A click on
+		// neither pane does nothing.
 		m.pressedIn = m.paneAt(msg.X, msg.Y)
-		if m.pressedIn == replyPaneEmail {
+		switch m.pressedIn {
+		case replyPaneEmail:
 			// The click focuses the email pane, so a footer hint's key
 			// pressed by it comes back from the root to the email pane.
 			m.focusComposer = false
 			_, cmd := m.emailView.Update(msg)
 			return m, cmd
+		case replyPaneComposer:
+			m.focusComposer = true
+			_, cmd := m.composer.Update(msg)
+			return m, cmd
+		default:
+			return m, nil
 		}
-		m.focusComposer = true
-		_, cmd := m.composer.Update(msg)
-		return m, cmd
 
 	case tea.MouseMotionMsg:
 		return m, m.routeButton(msg, false)
@@ -247,10 +290,27 @@ func (m *ReplySplitView) updateEmailKey(msg tea.KeyPressMsg, isSwitch bool) tea.
 	return cmd
 }
 
+// routeWheel scrolls what is under the pointer: the email in the email
+// pane, the composer's editors in its pane, and nothing over neither pane.
+func (m *ReplySplitView) routeWheel(msg tea.MouseWheelMsg) tea.Cmd {
+	switch m.paneAt(msg.X, msg.Y) {
+	case replyPaneEmail:
+		var cmd tea.Cmd
+		m.emailView.viewport, cmd = m.emailView.viewport.Update(msg)
+		return cmd
+	case replyPaneComposer:
+		_, cmd := m.composer.Update(msg)
+		return cmd
+	default:
+		return nil
+	}
+}
+
 // routeButton passes a drag (a move with the button held) or, when
 // released, the release to the pane the button went down in, so a drag
 // that strays over the other pane keeps going and its release always ends
-// it. Without a press seen, the pane under the pointer gets it.
+// it. Without a press seen in a pane, the pane under the pointer gets it,
+// and over neither pane neither does.
 func (m *ReplySplitView) routeButton(msg tea.MouseMsg, released bool) tea.Cmd {
 	pane := m.pressedIn
 	if pane == replyPaneNone {
@@ -260,30 +320,35 @@ func (m *ReplySplitView) routeButton(msg tea.MouseMsg, released bool) tea.Cmd {
 	if released {
 		m.pressedIn = replyPaneNone
 	}
-	if pane == replyPaneEmail {
+	switch pane {
+	case replyPaneEmail:
 		_, cmd := m.emailView.Update(msg)
 		return cmd
+	case replyPaneComposer:
+		_, cmd := m.composer.Update(msg)
+		return cmd
+	default:
+		return nil
 	}
-	_, cmd := m.composer.Update(msg)
-	return cmd
 }
 
 // Hover passes the pointer to the pane it is over and takes it away from
-// the other one (see Hoverer): the composer's pane sits at the origin, so
-// its cells are the composer's own, and the email view maps screen cells
-// with its own offsets, its scrollbar on the panel's border included. Over
-// the email pane it also brightens that pane's border while the composer
-// has the focus. A move without a button held also proves that any press
-// has been released.
+// the other one (see Hoverer), or from both over neither: the composer's
+// pane sits at the origin, so its cells are the composer's own, and the
+// email view maps screen cells with its own offsets, its scrollbar on the
+// panel's border included. Over the email pane it also brightens that
+// pane's border while the composer has the focus. A move without a button
+// held also proves that any press has been released.
 func (m *ReplySplitView) Hover(x, y int) bool {
 	m.pressedIn = replyPaneNone
 	m.pointer.set(x, y)
-	overEmail := m.pointer.inside && m.paneAt(x, y) == replyPaneEmail
+	pane := m.paneAt(x, y) // none once the pointer left: (-1, -1)
+	overEmail := pane == replyPaneEmail
 	changed := m.focusComposer && overEmail != m.emailHovered
 	m.emailHovered = overEmail
-	cx, cy, ex, ey := x, y, -1, -1
-	if !m.pointer.inside || overEmail {
-		cx, cy = -1, -1
+	cx, cy, ex, ey := -1, -1, -1, -1
+	if pane == replyPaneComposer {
+		cx, cy = x, y
 	}
 	if overEmail {
 		ex, ey = x, y
@@ -295,7 +360,8 @@ func (m *ReplySplitView) Hover(x, y int) bool {
 
 // PointerShape is the shape the pane under the pointer asks for: the
 // composer's over its pane, the email view's over the email (see
-// PointerShaper).
+// PointerShaper), and the default over neither, where the composer has no
+// pointer.
 func (m *ReplySplitView) PointerShape() string {
 	switch {
 	case !m.pointer.inside:
@@ -307,7 +373,9 @@ func (m *ReplySplitView) PointerShape() string {
 }
 
 // View draws the composer's pane and, beside or under it, the email in its
-// panel.
+// panel. Beside the composer the panel stops above the composer's footer
+// row (see emailPaneRect): joined at the top, the cells beside that row
+// are left blank.
 func (m *ReplySplitView) View() tea.View {
 	c := m.composerRect()
 	composerPane := fitBox(m.composer.View().Content, c.w, c.h)
@@ -320,7 +388,7 @@ func (m *ReplySplitView) View() tea.View {
 
 // renderEmailPane draws the email in its panel with the email view's
 // scrollbar on the panel's right border, as the folder screen's preview
-// does. The view hears how the panel frames it first.
+// does. The view hears how the panel frames it first, its title included.
 func (m *ReplySplitView) renderEmailPane() string {
 	p := m.emailPanel()
 	m.emailView.setFrame(emailFrameOf(p))

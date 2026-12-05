@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/view"
 )
 
 // litAt reports whether the cell at (x, y) of frame is painted with the
@@ -159,4 +161,93 @@ func TestReplySplitViewUsesTheDateFormat(t *testing.T) {
 		}
 	}
 	t.Errorf("the reply split's email does not write its date as %q:\n%s", want, ansi.Strip(rs.View().Content))
+}
+
+// TestReplySplitViewEmailPaneMouseMatchesTheScreen: at every size, in
+// either orientation, the pointer and clicks reach the email cell drawn
+// under them: the thumb drawn on the pane's border lights under the
+// pointer, a click on the track's cell beside the last body row drawn
+// scrolls the email to its end (the thumb is then drawn down to that row),
+// and a click on the attachment drawn as "image.png" selects it.
+func TestReplySplitViewEmailPaneMouseMatchesTheScreen(t *testing.T) {
+	RebuildStyles()
+	for _, orientation := range []string{config.SplitPaneHorizontal, config.SplitPaneVertical} {
+		for _, sz := range replySplitSizes {
+			w, h := sz[0], sz[1]
+			t.Run(fmt.Sprintf("%s %dx%d", orientation, w, h), func(t *testing.T) {
+				rs, _ := newReplySplit(orientation, w, h, 1)
+				ev := rs.emailView
+				frame := rs.View().Content
+				rows := strippedRows(frame)
+				pane := rs.emailPaneRect()
+				barX := pane.x + pane.w - 1
+				first, last := -1, -1
+				for y := pane.y; y < pane.y+pane.h; y++ {
+					if strings.Contains(ansi.Cut(rows[y], pane.x, barX), "Line of body text") {
+						if first < 0 {
+							first = y
+						}
+						last = y
+					}
+				}
+				if first < 0 || replyGlyphAt(rows, barX, first) != scrollThumbGlyph {
+					t.Fatalf("no thumb on the email pane's border beside the first body row %d:\n%s", first, ansi.Strip(frame))
+				}
+				if !rs.Hover(barX, first) || !ev.scroll.Hovered() || rs.PointerShape() != pointerShapeHand {
+					t.Fatalf("hovering the drawn thumb at (%d, %d) did not light it", barX, first)
+				}
+
+				rs.Update(leftClick(barX, last))
+				rs.Update(tea.MouseReleaseMsg{X: barX, Y: last, Button: tea.MouseLeft})
+				if !ev.viewport.AtBottom() || rs.focusComposer {
+					t.Fatalf("a click on the track beside row %d: offset %d, composer focused %v", last, ev.viewport.YOffset(), rs.focusComposer)
+				}
+				rows = strippedRows(rs.View().Content)
+				if replyGlyphAt(rows, barX, last) != scrollThumbGlyph || replyGlyphAt(rows, barX, last+1) == scrollThumbGlyph {
+					t.Fatalf("at the end the thumb does not stop at row %d: %q", last, scrollbarColumn(rs.View().Content, barX, pane.y, pane.h))
+				}
+
+				ax, ay := cellOf(t, frame, "image.png")
+				rs.Update(leftClick(ax, ay))
+				if !ev.focusOnAttachments || ev.cursorAttachment() != 1 {
+					t.Fatalf("a click on image.png at (%d, %d): attachments focused %v, cursor %d", ax, ay, ev.focusOnAttachments, ev.cursorAttachment())
+				}
+			})
+		}
+	}
+}
+
+// TestReplySplitViewPlacesImagesInTheEmailPane: the original email's images
+// are placed at the screen cells its body is drawn at, in either
+// orientation: from the first body row under the pane's titled border, and
+// clipped at the last body row above its bottom.
+func TestReplySplitViewPlacesImagesInTheEmailPane(t *testing.T) {
+	RebuildStyles()
+	for _, orientation := range []string{config.SplitPaneHorizontal, config.SplitPaneVertical} {
+		t.Run(orientation, func(t *testing.T) {
+			rs, _ := newReplySplit(orientation, 140, 40, 1)
+			ev := rs.emailView
+			frame := rs.View().Content
+			x, first := cellOf(t, frame, "Line of body text")
+			last := first + ev.viewport.Height() - 1
+			if rows := strippedRows(frame); !strings.Contains(rows[last], "Line of body text") || strings.Contains(rows[last+1], "Line of body text") {
+				t.Fatalf("row %d is not the body's last drawn row: %q", last, rows[last])
+			}
+			ev.showImages = true
+			ev.imagePlacements = []view.ImagePlacement{
+				{Line: 0, Rows: 2, Cols: 10, ID: 9, Protocol: view.ImageProtocolKitty, PixelW: 80, PixelH: 32},
+				{Line: ev.viewport.Height() - 1, Rows: 3, Cols: 10, ID: 10, Protocol: view.ImageProtocolKitty, PixelW: 80, PixelH: 48},
+			}
+			images := rs.VisibleImages()
+			if len(images) != 2 {
+				t.Fatalf("got %d images, want both", len(images))
+			}
+			if top := images[0]; top.Row != first || top.Col != x || top.Rows != 2 {
+				t.Fatalf("the image on the body's first line is placed at %+v, want row %d, column %d", top, first, x)
+			}
+			if bottom := images[1]; bottom.Row != last || bottom.Col != x || bottom.Rows != 1 {
+				t.Fatalf("the image on the body's last row is placed at %+v, want one row at row %d, column %d", bottom, last, x)
+			}
+		})
+	}
 }
