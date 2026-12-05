@@ -42,10 +42,20 @@ const (
 	// toastMaxWidth is the width of every toast, border included, on
 	// screens wide enough for it.
 	toastMaxWidth = 44
-	// toastMargin keeps the stack off the edges of the views' area: its
-	// top, its right edge (the left one too on narrow screens) and its
-	// bottom row, where most screens draw their key hints.
-	toastMargin = 1
+	// toastMarginTop keeps the stack off the top of the views' area: over a
+	// panel that fills the screen, a blank row of the panel then shows
+	// between the panel's top border and the first toast's. On a screen too
+	// short for the toasts to fit whole under it, the stack starts a row
+	// higher (see toastTop).
+	toastMarginTop = 2
+	// toastMarginBottom keeps the stack off the bottom row of the views'
+	// area, where most screens draw their key hints.
+	toastMarginBottom = 1
+	// toastMarginX keeps the stack off the right edge of the views' area
+	// (the left one too on narrow screens): over a panel that fills the
+	// screen, a blank cell of the panel then shows between the panel's
+	// border and the toast's.
+	toastMarginX = 2
 	// toastMinWidth is the narrowest toast drawn inside the margins; on
 	// screens too narrow for it toasts take the whole width.
 	toastMinWidth = 16
@@ -115,22 +125,23 @@ func (m *Model) visibleToasts() []slottedToast {
 }
 
 // toastStack lays the visible toasts out: toastMaxWidth wide (narrower on
-// small screens), toastMargin cells below the top of the screen and left of
-// its right edge, each right under the one before, and all of them above
-// the bottom margin of the views' area (above the log panel, when it
-// shows). Where they do not all fit whole, they are cut short (see
-// toastHeights).
+// small screens), toastTop cells below the top of the screen and
+// toastMarginX left of its right edge, each right under the one before,
+// and all of them above the bottom margin of the views' area (above the log
+// panel, when it shows). Where they do not all fit whole, they are cut
+// short (see toastHeights).
 func (m *Model) toastStack() []placedToast {
 	toasts := m.visibleToasts()
 	if len(toasts) == 0 {
 		return nil
 	}
 	width, col := m.toastColumns()
+	top := m.toastTop(toasts, width)
 	// The rows between the top and bottom margins: none on a tiny screen.
-	rows := max(0, m.contentHeight()-2*toastMargin)
+	rows := max(0, m.contentHeight()-top-toastMarginBottom)
 	heights := toastHeights(toasts, width, rows)
 	stack := make([]placedToast, 0, len(toasts))
-	row := toastMargin
+	row := top
 	for i, st := range toasts {
 		if heights[i] == 0 {
 			continue
@@ -140,6 +151,21 @@ func (m *Model) toastStack() []placedToast {
 		row += height
 	}
 	return stack
+}
+
+// toastTop is the row the stack starts at: toastMarginTop, or a row higher
+// when the toasts, width cells wide, would not all fit whole under that
+// gap, which is only there for looks and so never cuts a toast short.
+func (m *Model) toastTop(toasts []slottedToast, width int) int {
+	need := 0
+	for _, st := range toasts {
+		_, full := tui.ToastHeights(st.toast, width)
+		need += full
+	}
+	if need > m.contentHeight()-toastMarginTop-toastMarginBottom {
+		return toastMarginTop - 1
+	}
+	return toastMarginTop
 }
 
 // toastHeights shares rows out among toasts width cells wide and returns
@@ -169,13 +195,13 @@ func toastHeights(toasts []slottedToast, width, rows int) []int {
 
 // toastColumns returns the width of the toasts and the column they start
 // at: toastMaxWidth, or the screen less its margins when that is narrower,
-// toastMargin cells left of the right edge.
+// toastMarginX cells left of the right edge.
 func (m *Model) toastColumns() (width, col int) {
-	width = min(toastMaxWidth, m.width-2*toastMargin)
+	width = min(toastMaxWidth, m.width-2*toastMarginX)
 	if width < toastMinWidth {
 		return max(0, m.width), 0
 	}
-	return width, m.width - toastMargin - width
+	return width, m.width - toastMarginX - width
 }
 
 // toastAt returns the toast drawn at the screen cell (x, y), with the index

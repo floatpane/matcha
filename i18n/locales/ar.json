@@ -271,7 +271,11 @@
       "no_accounts": "لم يتم تكوين حسابات.",
       "add_account": "إضافة حساب جديد",
       "help": "↑/↓: التنقل • enter: تعديل إعدادات التشفير • e: تعديل الخادم • s: تعديل التوقيع • d: حذف",
-      "delete_confirm": "حذف الحساب؟"
+      "delete_confirm": "حذف الحساب؟",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "التوقيع",
+      "catch_all": "استقبال الكل"
     },
     "settings_theme": {
       "title": "المظهر",
@@ -313,7 +317,8 @@
       "show_cc_bcc_by_default": "إظهار CC/BCC افتراضياً",
       "on": "تشغيل",
       "off": "إيقاف",
-      "restart_required": "يتطلب إعادة التشغيل لتطبيق تغيير اللغة"
+      "restart_required": "يتطلب إعادة التشغيل لتطبيق تغيير اللغة",
+      "help": "↑/↓: التنقل • enter/مسافة: تبديل/تعديل"
     },
     "settings_encryption": {
       "title": "تشفير التطبيق",
@@ -413,7 +418,6 @@
       "no_recipient": "(بدون مستلم)",
       "to": "إلى: {to}",
       "empty": "لا توجد مسودات محفوظة.",
-      "empty_hint": "اضغط {Cancel} للرجوع.",
       "no_matches": "لا توجد مسودات تطابق عامل التصفية.",
       "filter_placeholder": "تصفية المسودات",
       "delete_confirm": "حذف هذه المسودة؟",
@@ -516,7 +520,6 @@
     "toast": {
       "warning": "تحذير",
       "info": "معلومات",
-      "close": "إغلاق",
       "undo": "تراجع"
     }
   }

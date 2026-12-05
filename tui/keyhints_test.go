@@ -249,7 +249,7 @@ func TestListHelpWordsNavigationWithArrows(t *testing.T) {
 
 // TestKeyHintsAreTranslatedInEveryLocale checks the shared hint
 // descriptions that views with sentence-like help (choice.help) build their
-// hints from.
+// hints from, and the close hint of the palette and the toasts.
 func TestKeyHintsAreTranslatedInEveryLocale(t *testing.T) {
 	paths, err := filepath.Glob("../i18n/locales/*.json")
 	if err != nil || len(paths) == 0 {
@@ -277,7 +277,7 @@ func TestKeyHintsAreTranslatedInEveryLocale(t *testing.T) {
 		}
 		locales = append(locales, l)
 	}
-	keys := []string{"navigate", "select", "jump", "commands", "quit"}
+	keys := []string{"navigate", "select", "jump", "commands", "quit", "close"}
 	for _, l := range locales {
 		for _, k := range keys {
 			text := strings.TrimSpace(l.Messages.KeyHints[k])

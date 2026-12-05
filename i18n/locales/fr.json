@@ -84,7 +84,7 @@
       "mark_read": "marquer comme lu",
       "mark_unread": "marquer comme non lu",
       "help_visual": "v: mode visuel • d: supprimer • a: archiver",
-      "help_navigation": "j/k: naviguer • entrée: ouvrir • r: actualiser",
+      "help_navigation": "j/k: naviguer • enter: ouvrir • r: actualiser",
       "threaded": "conversations",
       "search_title": "Rechercher des e-mails",
       "searching": "Recherche en cours...",
@@ -135,7 +135,7 @@
         "one": "Déplacer {count} e-mail vers le dossier :",
         "other": "Déplacer {count} e-mails vers le dossier :"
       },
-      "help": "{NavArrows}: naviguer  entrée: déplacer  {Cancel}: annuler",
+      "help": "{NavArrows}: naviguer  enter: déplacer  {Cancel}: annuler",
       "help_folders": "tab: dossier suivant • shift+tab: dossier précédent • m: déplacer",
       "filter_placeholder": "Filtrer les dossiers...",
       "no_matching_folders": "Aucun dossier correspondant",
@@ -247,7 +247,7 @@
       "category_encryption": "Chiffrement de l'Application",
       "category_plugins": "Plugins",
       "category_contacts": "Contacts",
-      "help_menu": "↑/↓: naviguer • droite/entrée: sélectionner • esc: retour",
+      "help_menu": "↑/↓: naviguer • droite/enter: sélectionner • esc: retour",
       "help_content": "left/esc: retour au menu"
     },
     "settings_contacts": {
@@ -255,19 +255,23 @@
       "no_contacts": "Aucun contact nommé pour l'instant.",
       "add_contact": "Ajouter un Nouveau Contact",
       "delete_confirm": "Supprimer le contact ?",
-      "help": "↑/↓: naviguer • e/entrée: modifier • d: supprimer • entrée sur +: ajouter • esc: menu"
+      "help": "↑/↓: naviguer • e/enter: modifier • d: supprimer • enter sur +: ajouter • esc: menu"
     },
     "settings_accounts": {
       "title": "Paramètres des Comptes",
       "no_accounts": "Aucun compte configuré.",
       "add_account": "Ajouter un Nouveau Compte",
-      "help": "↑/↓: naviguer • entrée: modifier config. crypto • e: modifier serveur • s: modifier signature • d: supprimer",
-      "delete_confirm": "Supprimer le compte ?"
+      "help": "↑/↓: naviguer • enter: modifier config. crypto • e: modifier serveur • s: modifier signature • d: supprimer",
+      "delete_confirm": "Supprimer le compte ?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "signature",
+      "catch_all": "catch-all"
     },
     "settings_theme": {
       "title": "Thème",
       "current": "actif",
-      "help": "↑/↓: naviguer • entrée/espace: appliquer le thème"
+      "help": "↑/↓: naviguer • enter/espace: appliquer le thème"
     },
     "settings_mailing_lists": {
       "title": "Listes de Diffusion",
@@ -278,7 +282,7 @@
         "one": "{count} adresse",
         "other": "{count} adresses"
       },
-      "help": "↑/↓: naviguer • entrée: sélectionner • e: modifier • d: supprimer"
+      "help": "↑/↓: naviguer • enter: sélectionner • e: modifier • d: supprimer"
     },
     "settings_general": {
       "title": "Paramètres Généraux",
@@ -302,7 +306,8 @@
       "show_cc_bcc_by_default": "Afficher CC/BCC par défaut",
       "on": "ACTIVÉ",
       "off": "DÉSACTIVÉ",
-      "restart_required": "Redémarrage requis pour appliquer le changement de langue"
+      "restart_required": "Redémarrage requis pour appliquer le changement de langue",
+      "help": "↑/↓: naviguer • enter/espace: basculer/modifier"
     },
     "settings_encryption": {
       "title": "Chiffrement de l'Application",
@@ -323,15 +328,15 @@
       "strength_strong": "fort",
       "error_empty": "Le mot de passe ne peut pas être vide",
       "error_mismatch": "Les mots de passe ne correspondent pas",
-      "help": "tab: suivant • entrée: enregistrer",
-      "help_enabled": "entrée: désactiver"
+      "help": "tab: suivant • enter: enregistrer",
+      "help_enabled": "enter: désactiver"
     },
     "password_prompt": {
       "title": "Matcha est verrouillé",
       "enter_password": "Entrez votre mot de passe",
       "error_empty": "Le mot de passe ne peut pas être vide",
       "error_incorrect": "Mot de passe incorrect",
-      "help": "entrée: déverrouiller • ctrl+c: quitter",
+      "help": "enter: déverrouiller • ctrl+c: quitter",
       "verifying": "Vérification…"
     },
     "editor": {
@@ -394,7 +399,7 @@
       "install_confirm": "Installer {title} ?",
       "install_author": "par {author}",
       "unverified_warning": "Auteur non vérifié. Installation à vos propres risques.",
-      "help": "{NavArrows}: naviguer • entrée: installer • d: supprimer • {Cancel}: retour"
+      "help": "{NavArrows}: naviguer • enter: installer • d: supprimer • {Cancel}: retour"
     },
     "drafts": {
       "title": "Brouillons",
@@ -402,7 +407,6 @@
       "no_recipient": "(sans destinataire)",
       "to": "À : {to}",
       "empty": "Aucun brouillon enregistré.",
-      "empty_hint": "Appuyez sur {Cancel} pour revenir.",
       "no_matches": "Aucun brouillon ne correspond au filtre.",
       "filter_placeholder": "filtrer les brouillons",
       "delete_confirm": "Supprimer ce brouillon ?",
@@ -478,7 +482,6 @@
     "toast": {
       "warning": "Avertissement",
       "info": "Information",
-      "close": "fermer",
       "undo": "annuler"
     }
   }

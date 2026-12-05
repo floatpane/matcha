@@ -318,7 +318,9 @@ func TestToastKindsTakeTheirColors(t *testing.T) {
 	}
 }
 
-// TestToastTextIsTranslatedInEveryLocale checks the toast's own keys.
+// TestToastTextIsTranslatedInEveryLocale checks the toast's own keys. Its
+// close hint is described with the shared key_hints.close, which
+// TestKeyHintsAreTranslatedInEveryLocale checks.
 func TestToastTextIsTranslatedInEveryLocale(t *testing.T) {
 	paths, err := filepath.Glob("../i18n/locales/*.json")
 	if err != nil || len(paths) == 0 {
@@ -330,7 +332,7 @@ func TestToastTextIsTranslatedInEveryLocale(t *testing.T) {
 			Toast map[string]string `json:"toast"`
 		} `json:"messages"`
 	}
-	english := map[string]string{"warning": "Warning", "info": "Info", "close": "close", "undo": "undo"}
+	english := map[string]string{"warning": "Warning", "info": "Info", "undo": "undo"}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {

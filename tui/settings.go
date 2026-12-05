@@ -586,7 +586,7 @@ func (m *Settings) currentPage(width int) settingsPage {
 	case CategoryGeneral:
 		page = m.generalPage(width)
 	case CategoryAccounts:
-		page = m.accountsPage()
+		page = m.accountsPage(width)
 	case CategoryTheme:
 		page = m.themePage(width)
 	case CategoryMailingLists:

@@ -139,7 +139,7 @@ func (toast Toast) layout(width int) toastBox {
 		box.actions = append(box.actions, ToastUndo)
 	}
 	if toast.CloseKey != "" {
-		box.hints = append(box.hints, keyHint{Key: toast.CloseKey, Desc: t("toast.close"), Press: toast.CloseKey})
+		box.hints = append(box.hints, keyHint{Key: toast.CloseKey, Desc: t("key_hints.close"), Press: toast.CloseKey})
 		box.actions = append(box.actions, ToastClose)
 	}
 	return box

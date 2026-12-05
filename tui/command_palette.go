@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 	overlay "github.com/floatpane/bubble-overlay"
 )
 
@@ -479,10 +481,42 @@ func (p *CommandPalette) renderRow(cmd PaletteCommand, selected bool, inner int)
 
 // Render composites the palette box as a floating layer centered over the given
 // background using overlay.Center from github.com/floatpane/bubble-overlay.
-// The background is preserved on all sides; only the box's own cells are replaced.
-// It remembers where the box landed, for HoverAt and PointerShape.
+// The background stays visible on all sides, dimmed behind the palette (see
+// scrim); only the box's own cells are replaced. It remembers where the box
+// landed, for HoverAt and PointerShape.
 func (p *CommandPalette) Render(background string, screenW, screenH int) string {
 	box, g := p.layout(screenW, screenH)
 	p.geom = g
-	return overlay.Center(background, box, screenW, screenH)
+	return overlay.Center(scrim(background), box, screenW, screenH)
+}
+
+// scrim dims a screen drawn behind a modal: every line keeps its text but
+// loses its colors and styles and is drawn in the faint text color, so
+// nothing behind the modal (the home screen's logo in the accent) competes
+// with it. Images drawn as text are blanked instead (see hideImageCells), as
+// the other images are hidden behind modals too.
+func scrim(screen string) string {
+	faint := lipgloss.NewStyle().Foreground(ui.FgFaint)
+	lines := strings.Split(screen, "\n")
+	for i, line := range lines {
+		if text := hideImageCells(ansi.Strip(line)); text != "" {
+			lines[i] = faint.Render(text)
+		} else {
+			lines[i] = ""
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// imageCell matches one cell of a Kitty image drawn as text, which is how
+// images are shown inside tmux (see view/kitty_tmux.go): the placeholder
+// character followed by its row, column and image id diacritics.
+var imageCell = regexp.MustCompile(string(kitty.Placeholder) + `\p{Mn}*`)
+
+// hideImageCells blanks the cells of Kitty images drawn as text. Such a
+// cell names its image through its foreground color, so recolored it would
+// show another image, or none; each becomes one blank cell, which keeps the
+// line's width.
+func hideImageCells(text string) string {
+	return imageCell.ReplaceAllLiteralString(text, " ")
 }

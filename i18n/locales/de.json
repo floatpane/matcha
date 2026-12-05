@@ -262,7 +262,11 @@
       "no_accounts": "Keine Konten konfiguriert.",
       "add_account": "Neues Konto Hinzufügen",
       "help": "↑/↓: navigieren • enter: Krypto-Konfig. bearbeiten • e: Server bearbeiten • s: Signatur bearbeiten • d: löschen",
-      "delete_confirm": "Konto löschen?"
+      "delete_confirm": "Konto löschen?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "Signatur",
+      "catch_all": "Catch-All"
     },
     "settings_theme": {
       "title": "Design",
@@ -302,7 +306,8 @@
       "show_cc_bcc_by_default": "CC/BCC standardmäßig anzeigen",
       "on": "AN",
       "off": "AUS",
-      "restart_required": "Neustart erforderlich, um die Sprachänderung anzuwenden"
+      "restart_required": "Neustart erforderlich, um die Sprachänderung anzuwenden",
+      "help": "↑/↓: navigieren • enter/Leertaste: umschalten/bearbeiten"
     },
     "settings_encryption": {
       "title": "App-Verschlüsselung",
@@ -402,7 +407,6 @@
       "no_recipient": "(kein Empfänger)",
       "to": "An: {to}",
       "empty": "Keine Entwürfe gespeichert.",
-      "empty_hint": "Drücke {Cancel}, um zurückzugehen.",
       "no_matches": "Keine Entwürfe passen zum Filter.",
       "filter_placeholder": "Entwürfe filtern",
       "delete_confirm": "Diesen Entwurf löschen?",
@@ -478,7 +482,6 @@
     "toast": {
       "warning": "Warnung",
       "info": "Hinweis",
-      "close": "schließen",
       "undo": "rückgängig"
     }
   }

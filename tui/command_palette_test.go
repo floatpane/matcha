@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/i18n"
 )
@@ -48,6 +50,61 @@ func TestCommandPaletteRenderKeepsBackgroundOnBoxRows(t *testing.T) {
 	}
 	if !strings.Contains(out, "Refresh") {
 		t.Error("composited output missing palette content")
+	}
+}
+
+// TestCommandPaletteDimsTheBackground draws the palette over a screen in
+// the accent: behind the palette the screen keeps its text but loses its
+// colors and styles, drawn in the faint text color exactly as a screen
+// without colors would be, while the box keeps its own colors.
+func TestCommandPaletteDimsTheBackground(t *testing.T) {
+	const screenW, screenH = 100, 24
+	text := "L" + strings.Repeat("M", screenW-2) + "R"
+	screen := func(style lipgloss.Style) string {
+		return strings.TrimSuffix(strings.Repeat(style.Render(text)+"\n", screenH), "\n")
+	}
+	p := NewCommandPalette(paletteCommands(3), screenW, screenH)
+	colored := p.Render(screen(lipgloss.NewStyle().Foreground(ui.Accent).Bold(true)), screenW, screenH)
+	assertExactSize(t, "palette", colored, screenW, screenH)
+	if plain := p.Render(screen(lipgloss.NewStyle()), screenW, screenH); colored != plain {
+		t.Error("the screen's own colors show behind the palette")
+	}
+	rows := strings.Split(colored, "\n")
+	if want := lipgloss.NewStyle().Foreground(ui.FgFaint).Render(text); rows[0] != want {
+		t.Errorf("the first row behind the palette is %q, want it faint: %q", rows[0], want)
+	}
+	_, y := cellOf(t, colored, "Command 0")
+	if !strings.Contains(rows[y], ansi.Style{}.BackgroundColor(ui.SelectionBg).String()) {
+		t.Errorf("the palette's selected row lost its colors: %q", rows[y])
+	}
+}
+
+// TestCommandPaletteBlanksImagesDrawnAsText draws the palette over a Kitty
+// image drawn as text, the way images are shown inside tmux: each cell names
+// its image through its color, so recolored in the faint color it would show
+// another image. Behind the palette the image's cells are blank instead,
+// like the other images, and the text beside them stays.
+func TestCommandPaletteBlanksImagesDrawnAsText(t *testing.T) {
+	const screenW, screenH, cols = 100, 24, 6
+	text := "L" + strings.Repeat("M", screenW-cols-2) + "R"
+	rows := make([]string, screenH)
+	for r := range rows {
+		var image strings.Builder
+		image.WriteString("\x1b[38;5;244m")
+		for c := range cols {
+			image.WriteString(string([]rune{kitty.Placeholder, kitty.Diacritic(r), kitty.Diacritic(c), kitty.Diacritic(7)}))
+		}
+		rows[r] = image.String() + "\x1b[39m" + text
+	}
+	p := NewCommandPalette(paletteCommands(3), screenW, screenH)
+	frame := p.Render(strings.Join(rows, "\n"), screenW, screenH)
+	assertExactSize(t, "palette", frame, screenW, screenH)
+	if strings.ContainsRune(frame, kitty.Placeholder) {
+		t.Error("the image's cells are still drawn behind the palette, in another color")
+	}
+	first := strings.Split(frame, "\n")[0]
+	if want := lipgloss.NewStyle().Foreground(ui.FgFaint).Render(strings.Repeat(" ", cols) + text); first != want {
+		t.Errorf("the first row behind the palette is %q, want the image blanked: %q", first, want)
 	}
 }
 

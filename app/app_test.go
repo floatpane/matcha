@@ -18,8 +18,10 @@ import (
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/internal/palette"
 	"github.com/floatpane/matcha/internal/testhome"
+	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/tui"
 	"github.com/floatpane/matcha/view"
+	"github.com/zalando/go-keyring"
 )
 
 // TestMain keeps the tests away from the developer's real matcha config and
@@ -81,6 +83,46 @@ func TestViewAppliesMouseModeToEveryScreen(t *testing.T) {
 	setMouse(t, &off)
 	if got := m.View().MouseMode; got != tea.MouseModeNone {
 		t.Fatalf("mouse disabled: MouseMode = %v, want none", got)
+	}
+}
+
+// TestUnlockAppliesTheSavedSettings unlocks the config with the password
+// prompt, as startup does when the config is encrypted: what startup takes
+// from a config it can read, the mouse setting and the plugins' settings,
+// is applied once the password opens it.
+func TestUnlockAppliesTheSavedSettings(t *testing.T) {
+	useFreshHome(t)
+	keyring.MockInit()
+	setMouse(t, nil)
+	on := true
+	saved := &config.Config{
+		Accounts:          []config.Account{{ID: "acct", Email: "me@example.com", Protocol: "maildir", MaildirPath: t.TempDir()}},
+		HasSeenSetupGuide: true,
+		Language:          "en",
+		MouseEnabled:      &on,
+		PluginSettings:    map[string]map[string]interface{}{"demo": {"greeting": "hello"}},
+	}
+	if err := config.SaveConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+	plugins := plugin.NewManager()
+	t.Cleanup(plugins.Close)
+	m := NewModel(nil, nil, plugins, false, nil, nil)
+	m.SetPasswordPrompt()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if got := m.View().MouseMode; got != tea.MouseModeNone {
+		t.Fatalf("before the unlock MouseMode = %v, want none", got)
+	}
+
+	m.Update(tui.PasswordVerifiedMsg{})
+	if m.config == nil {
+		t.Fatal("the unlock did not load the saved config")
+	}
+	if got := m.View().MouseMode; got != tea.MouseModeAllMotion {
+		t.Errorf("after the unlock MouseMode = %v, want all motion, as saved", got)
+	}
+	if got := plugins.AllSettingValues()["demo"]["greeting"]; got != "hello" {
+		t.Errorf("after the unlock the plugin setting is %v, want the saved hello", got)
 	}
 }
 

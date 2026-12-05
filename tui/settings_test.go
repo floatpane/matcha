@@ -1010,3 +1010,128 @@ func TestSettingsNarrowScreenKeepsGeneralValues(t *testing.T) {
 		}
 	}
 }
+
+// accountText returns the text of the account row of line that starts with
+// label: what the content panel draws from there to its right border.
+func accountText(line, label string) string {
+	_, rest, ok := strings.Cut(line, label)
+	if !ok {
+		return ""
+	}
+	text := label + rest
+	if end := strings.Index(text, "│"); end >= 0 {
+		text = text[:end]
+	}
+	return strings.TrimRight(text, " ")
+}
+
+// TestSettingsAccountRowsNameTheirParts draws the Accounts page in English
+// and German: each row is the account's name, then, muted and joined with
+// " · ", the address its mail is fetched for, where the mail comes from
+// (the provider, the server of a custom IMAP account, else the protocol,
+// also for a custom IMAP account without a server)
+// and, translated, what is set up for it. An account without a name is
+// labelled with its address. On a narrow screen a row too long is cut with
+// an ellipsis, never right after a separator, and the screen keeps its
+// size.
+func TestSettingsAccountRowsNameTheirParts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
+	cfg := &config.Config{Accounts: []config.Account{
+		{ID: "maildir", Name: "Ada Lovelace", Email: "ada@matcha.email", ServiceProvider: config.ProviderCustom, Protocol: "maildir", MaildirPath: t.TempDir()},
+		{ID: "gmail", Name: "Bob Builder", Email: "bob@gmail.com", FetchEmail: "bob@gmail.com", ServiceProvider: "gmail", SMIMECert: "cert.pem", SMIMEKey: "key.pem", PGPPublicKey: "public.asc", PGPPrivateKey: "private.asc", CatchAll: true},
+		{ID: "custom", Name: "Carol", Email: "carol@login.example", FetchEmail: "carol@work.example", ServiceProvider: config.ProviderCustom, IMAPServer: "imap.work.example"},
+		{ID: "jmap", Email: "dave@example.org", Protocol: "jmap"},
+		{ID: "bare", Name: "Eve", Email: "eve@example.com", ServiceProvider: config.ProviderCustom},
+	}}
+	open := func(w, h int) *Settings {
+		s := NewSettings(cfg)
+		s.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		s.openCategory(CategoryAccounts)
+		s.accountSignatures["gmail"] = true
+		return s
+	}
+	type row struct{ label, details string }
+	rowsOf := func() []row {
+		tags := strings.Join([]string{
+			i18nT("settings_accounts.smime"), i18nT("settings_accounts.pgp"),
+			i18nT("settings_accounts.signature"), i18nT("settings_accounts.catch_all"),
+		}, " · ")
+		return []row{
+			{"Ada Lovelace", " · ada@matcha.email · maildir"},
+			{"Bob Builder", " · bob@gmail.com · gmail · " + tags},
+			{"Carol", " · carol@work.example · custom · imap.work.example"},
+			{"dave@example.org", " · jmap"},
+			{"Eve", " · eve@example.com · imap"},
+		}
+	}
+
+	for _, lang := range []string{"en", "de"} {
+		if err := i18n.GetManager().SetLanguage(lang); err != nil {
+			t.Fatal(err)
+		}
+		s := open(120, 36)
+		lines := strings.Split(s.View().Content, "\n")
+		for _, want := range rowsOf() {
+			y := settingsRowOf(t, s, want.label+want.details)
+			if text := accountText(ansi.Strip(lines[y]), want.label); strings.ContainsAny(text, "()[]") {
+				t.Errorf("%s: the row of %s still has brackets: %q", lang, want.label, text)
+			}
+			if !strings.Contains(lines[y], lsStyles.muted.Render(want.details)) {
+				t.Errorf("%s: the details of %s are not muted: %q", lang, want.label, lines[y])
+			}
+		}
+	}
+
+	for _, w := range []int{64, 50} {
+		s := open(w, 16)
+		view := s.View().Content
+		assertExactSize(t, "accounts", view, w, 16)
+		lines := strings.Split(ansi.Strip(view), "\n")
+		for _, want := range rowsOf() {
+			full := want.label + want.details
+			text := accountText(lines[settingsRowOf(t, s, want.label)], want.label)
+			if text == full {
+				continue
+			}
+			kept, cut := strings.CutSuffix(text, hintEllipsis)
+			if !cut || !strings.HasPrefix(full, kept) || strings.HasSuffix(kept, " ") || strings.HasSuffix(kept, "·") {
+				t.Errorf("at %d columns the row of %s is %q: want %q cut with an ellipsis after a word", w, want.label, text, full)
+			}
+		}
+	}
+}
+
+// TestSettingsGeneralKeyHelpWorks opens General: its panel ends with key
+// help, like the other pages, naming keys that work there. A click on
+// "enter/space: toggle/edit" presses enter, which flips the selected
+// option; the arrows name no single key, so a click on them presses
+// nothing.
+func TestSettingsGeneralKeyHelpWorks(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg := &config.Config{}
+	s := NewSettings(cfg)
+	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	s.openCategory(CategoryGeneral)
+	view := s.View().Content
+	assertExactSize(t, "general", view, 80, 24)
+
+	x, y := cellOf(t, view, "enter/space: toggle/edit")
+	if !s.Hover(x, y) || s.PointerShape() != listScreenPointer {
+		t.Fatal("the enter/space hint should light up under the pointer hand")
+	}
+	_, cmd := s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	key := hintKey(t, cmd)
+	if key.String() != keyEnter {
+		t.Fatalf("the hint pressed %q, want enter", key.String())
+	}
+	s.Update(key)
+	if !cfg.DisableImages {
+		t.Fatal("pressing enter should flip the selected option")
+	}
+
+	x, y = cellOf(t, s.View().Content, "↑/↓: navigate")
+	if _, cmd := s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}); cmd != nil {
+		t.Fatal("a click on the arrows should press nothing")
+	}
+}

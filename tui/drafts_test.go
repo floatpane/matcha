@@ -274,3 +274,52 @@ func TestDraftsHoverOnSelectedDraftReportsNoChange(t *testing.T) {
 		t.Fatal("the selected draft is still clickable")
 	}
 }
+
+// TestDraftsEmptyStateKeepsTheWayBackInTheKeyHelp draws Drafts without
+// drafts: the panel holds only the note, muted and centred, and the way
+// back is the key help under the panel, as on the other list screens,
+// where a click on it leaves Drafts. The note itself is not clickable.
+func TestDraftsEmptyStateKeepsTheWayBackInTheKeyHelp(t *testing.T) {
+	d := NewDrafts(nil)
+	d.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	view := d.View().Content
+	assertExactSize(t, "empty drafts", view, 80, 24)
+	rows := strings.Split(ansi.Strip(view), "\n")
+
+	note := i18nT("drafts.empty")
+	x, y := cellOf(t, view, note)
+	px, py, iw, ih := d.frame().panel.Inner()
+	left, right := x-px, px+iw-x-ansi.StringWidth(note)
+	if left-right > 1 || right-left > 1 || y != py+(ih-1)/2 {
+		t.Errorf("the note is at %d,%d, not centred in the panel's %dx%d inside at %d,%d", x, y, iw, ih, px, py)
+	}
+	if line := strings.Split(view, "\n")[y]; !strings.Contains(line, lsStyles.muted.Render(note)) {
+		t.Errorf("the note is not muted: %q", line)
+	}
+	for i := py; i < py+ih; i++ {
+		if i != y && strings.Trim(rows[i], "│ ") != "" {
+			t.Errorf("row %d of the panel should be blank: %q", i, rows[i])
+		}
+	}
+	if got, want := strings.TrimRight(rows[len(rows)-1], " "), " esc: "+i18nT("drafts.back"); got != want {
+		t.Fatalf("the key help is %q, want only the way back %q", got, want)
+	}
+
+	if d.Hover(x, y) || d.PointerShape() != "" {
+		t.Fatal("the note should be neither highlighted nor clickable")
+	}
+	if _, cmd := d.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}); cmd != nil {
+		t.Fatal("a click on the note should do nothing")
+	}
+	x, y = cellOf(t, view, "esc")
+	if !d.Hover(x, y) || d.PointerShape() != listScreenPointer {
+		t.Fatal("the esc hint should take the hover and the pointer hand")
+	}
+	_, cmd := d.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	if _, cmd = d.Update(hintKey(t, cmd)); cmd == nil {
+		t.Fatal("the esc hint should leave Drafts")
+	}
+	if _, ok := cmd().(GoToChoiceMenuMsg); !ok {
+		t.Fatal("the esc hint should leave Drafts")
+	}
+}

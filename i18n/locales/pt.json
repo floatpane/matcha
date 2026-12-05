@@ -262,7 +262,11 @@
       "no_accounts": "Nenhuma conta configurada.",
       "add_account": "Adicionar Nova Conta",
       "help": "↑/↓: navegar • enter: editar config. de criptografia • e: editar servidor • s: editar assinatura • d: excluir",
-      "delete_confirm": "Excluir conta?"
+      "delete_confirm": "Excluir conta?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "assinatura",
+      "catch_all": "catch-all"
     },
     "settings_theme": {
       "title": "Tema",
@@ -302,7 +306,8 @@
       "show_cc_bcc_by_default": "Mostrar CC/BCC por padrão",
       "on": "ATIVADO",
       "off": "DESATIVADO",
-      "restart_required": "Reinicialização necessária para aplicar a mudança de idioma"
+      "restart_required": "Reinicialização necessária para aplicar a mudança de idioma",
+      "help": "↑/↓: navegar • enter/espaço: alternar/editar"
     },
     "settings_encryption": {
       "title": "Criptografia do Aplicativo",
@@ -402,7 +407,6 @@
       "no_recipient": "(sem destinatário)",
       "to": "Para: {to}",
       "empty": "Nenhum rascunho salvo.",
-      "empty_hint": "Pressione {Cancel} para voltar.",
       "no_matches": "Nenhum rascunho corresponde ao filtro.",
       "filter_placeholder": "filtrar rascunhos",
       "delete_confirm": "Excluir este rascunho?",
@@ -478,7 +482,6 @@
     "toast": {
       "warning": "Aviso",
       "info": "Informação",
-      "close": "fechar",
       "undo": "desfazer"
     }
   }

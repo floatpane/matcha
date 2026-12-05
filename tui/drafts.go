@@ -190,9 +190,14 @@ func draftsGeometry(w, h int) draftsFrame {
 
 // frame lays the screen out at its current size, with the selected draft's
 // position in the panel's bottom border, where every list screen shows it.
+// Without drafts the panel holds only a note (see noDraftsLines): no
+// filter row and no rule under it.
 func (m *Drafts) frame() draftsFrame {
 	w, h := lsScreenSize(m.width, m.height)
 	f := draftsGeometry(w, h)
+	if len(m.drafts) == 0 {
+		f.panel.Dividers = nil
+	}
 	if n := len(m.list.VisibleItems()); n > 0 {
 		f.panel.Footer = fmt.Sprintf("%d/%d", m.list.Index()+1, n)
 	}
@@ -217,7 +222,9 @@ func draftSubject(d config.Draft) string {
 }
 
 // footerHints is the key help: how to finish the filter being typed, or
-// how to move, open, delete and leave (or clear the filter first).
+// how to move, open, delete and leave (or clear the filter first). Without
+// drafts there is nothing to move to, open or delete: only the way back is
+// left.
 func (m *Drafts) footerHints() []keyHint {
 	keys := m.list.KeyMap
 	if m.list.FilterState() == list.Filtering {
@@ -231,19 +238,22 @@ func (m *Drafts) footerHints() []keyHint {
 		return hints
 	}
 	kb := config.Keybinds
+	cancel := kbKey(kb.Global.Cancel, "esc")
+	back := keyHint{Key: cancel, Desc: t("drafts.back"), Press: pressForLabel(cancel)}
+	if m.list.FilterState() == list.FilterApplied {
+		back.Desc = t("drafts.clear_filter")
+	}
+	if len(m.drafts) == 0 {
+		return []keyHint{back}
+	}
 	nav := navArrowsLabel()
 	open := kbKey(kb.Drafts.Open, keyEnter)
 	del := kbKey(kb.Drafts.Delete, "d")
-	cancel := kbKey(kb.Global.Cancel, "esc")
-	back := t("drafts.back")
-	if m.list.FilterState() == list.FilterApplied {
-		back = t("drafts.clear_filter")
-	}
 	return []keyHint{
 		{Key: nav, Desc: t("key_hints.navigate"), Press: pressForLabel(nav)},
 		{Key: open, Desc: t("drafts.open"), Press: pressForLabel(open)},
 		{Key: del, Desc: t("drafts.delete"), Press: pressForLabel(del)},
-		{Key: cancel, Desc: back, Press: pressForLabel(cancel)},
+		back,
 	}
 }
 
@@ -280,9 +290,10 @@ type draftsTarget struct {
 }
 
 // targetAt returns what frame f draws at screen cell (x, y). Only things a
-// click acts on are targets: while a filter is typed only the key help is.
+// click acts on are targets: while a filter is typed, or when there are no
+// drafts, only the key help is.
 func (m *Drafts) targetAt(f draftsFrame, x, y int) draftsTarget {
-	if len(m.drafts) == 0 || x < 0 || y < 0 || x >= f.width || y >= f.height {
+	if x < 0 || y < 0 || x >= f.width || y >= f.height {
 		return draftsTarget{}
 	}
 	if f.dialog != nil {
@@ -298,7 +309,7 @@ func (m *Drafts) targetAt(f draftsFrame, x, y int) draftsTarget {
 		}
 		return draftsTarget{}
 	}
-	if m.list.FilterState() == list.Filtering || x < f.listX || x >= f.listX+f.listW {
+	if len(m.drafts) == 0 || m.list.FilterState() == list.Filtering || x < f.listX || x >= f.listX+f.listW {
 		return draftsTarget{}
 	}
 	if y == f.filterY && m.list.KeyMap.Filter.Enabled() {
@@ -510,13 +521,10 @@ func (m *Drafts) removeDraft(id string) {
 
 // View draws the screen at exactly its size: the drafts of the page in a
 // panel above the key help, with what lies under the pointer highlighted
-// and the delete confirmation over them, or a note when there are no
-// drafts. It only reads the model.
+// and the delete confirmation over them, or a note in the panel when there
+// are no drafts. It only reads the model.
 func (m *Drafts) View() tea.View {
 	f := m.frame()
-	if len(m.drafts) == 0 {
-		return tea.NewView(renderNoDrafts(f.width, f.height))
-	}
 	return tea.NewView(m.render(f, m.hoverTarget(f)))
 }
 
@@ -527,7 +535,11 @@ func (m *Drafts) render(f draftsFrame, hover draftsTarget) string {
 	var rows []string
 	if f.panel.Height > 0 {
 		panel := f.panel
-		panel.Lines = append([]string{m.filterLine(f, hover), ""}, m.draftLines(f, hover)...)
+		if len(m.drafts) == 0 {
+			panel.Lines = noDraftsLines(panel)
+		} else {
+			panel.Lines = append([]string{m.filterLine(f, hover), ""}, m.draftLines(f, hover)...)
+		}
 		rows = strings.Split(panel.Render(), "\n")
 	}
 	hint := -1
@@ -577,26 +589,18 @@ func (m *Drafts) draftLines(f draftsFrame, hover draftsTarget) []string {
 	return lines
 }
 
-// renderNoDrafts draws the w x h screen of a user without drafts: a panel
-// with a centred note saying so and how to go back.
-func renderNoDrafts(w, h int) string {
-	panel := Panel{Title: t("drafts.title"), Width: w, Height: h}
+// noDraftsLines are the rows of the panel of a user without drafts: a note
+// saying so, muted and centred in the panel. How to go back is the key
+// help under the panel, as on every list screen.
+func noDraftsLines(panel Panel) []string {
 	_, _, iw, ih := panel.Inner()
-	var text []string
-	for _, line := range []lsLine{
-		{Text: t("drafts.empty"), Style: lsStyles.muted},
-		{},
-		{Text: keybindHelp("drafts.empty_hint"), Style: lsStyles.faint},
-	} {
-		if line.Text == "" {
-			text = append(text, "")
-		}
-		for _, row := range lsWrap(line.Text, iw) {
-			text = append(text, lsCenter(line.Style.Render(row), iw))
-		}
+	note := lsWrap(t("drafts.empty"), iw)
+	top := max(0, (ih-len(note))/2)
+	lines := make([]string, top, top+len(note))
+	for _, row := range note {
+		lines = append(lines, lsCenter(lsStyles.muted.Render(row), iw))
 	}
-	panel.Lines = append(make([]string, max(0, (ih-len(text))/2)), text...)
-	return panel.Render()
+	return lines
 }
 
 // SetDrafts replaces the drafts listed.

@@ -2358,6 +2358,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.current = tui.NewLogin(false)
 		} else {
 			m.config = cfg
+			// What startup takes from an unencrypted config, before
+			// anything is drawn, is only readable now: the mouse setting
+			// (see updateCurrentFromConfig) and the plugins' settings (see
+			// setupPlugins in main.go).
+			config.MouseEnabled = cfg.MouseEnabled
+			if m.plugins != nil {
+				m.plugins.LoadSettingValues(cfg.PluginSettings)
+			}
 			if m.mailtoURL != nil && len(cfg.Accounts) > 0 {
 				to, subject, body := parseMailto(m.mailtoURL)
 				composer := tui.NewComposerWithAccounts(cfg.Accounts, cfg.Accounts[0].ID, to, subject, body, cfg.HideTips)

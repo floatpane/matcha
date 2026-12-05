@@ -2,16 +2,19 @@ package app
 
 import (
 	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/internal/emailstore"
 	"github.com/floatpane/matcha/internal/palette"
+	"github.com/floatpane/matcha/theme"
 	"github.com/floatpane/matcha/tui"
 	"github.com/floatpane/matcha/view"
 )
@@ -93,8 +96,8 @@ func TestToastsStackTopDownWithoutOverlapping(t *testing.T) {
 		t.Fatalf("%d toasts laid out for an error and a send notice, want 2", len(rects))
 	}
 	first, second := rects[0], rects[1]
-	if first[0] != toastMargin || first[1]+first[3] != m.width-toastMargin {
-		t.Errorf("the first toast %v is not in the top-right corner, %d cell from the edges", first, toastMargin)
+	if first[0] != toastMarginTop || first[1]+first[3] != m.width-toastMarginX {
+		t.Errorf("the first toast %v is not in the top-right corner, %d rows from the top and %d cells from the right edge", first, toastMarginTop, toastMarginX)
 	}
 	if second[0] != first[0]+first[2] || second[1] != first[1] || second[3] != first[3] {
 		t.Errorf("the send notice %v is not stacked right under the error %v", second, first)
@@ -104,6 +107,32 @@ func TestToastsStackTopDownWithoutOverlapping(t *testing.T) {
 	}
 	if x, y := cellOf(t, strings.Join(frame, "\n"), "Sending email..."); y <= first[0]+first[2] || x < second[1] {
 		t.Errorf("the send notice's text is drawn at (%d, %d), outside its box %v", x, y, second)
+	}
+}
+
+// TestToastsKeepARowFromTheTopWhenTheyFit: the first toast starts
+// toastMarginTop rows down, so over a panel that fills the screen a blank
+// row of the panel shows between the two top borders; on a screen too
+// short for the toasts to fit whole under that gap they start a row higher
+// instead of being cut shorter for it.
+func TestToastsKeepARowFromTheTopWhenTheyFit(t *testing.T) {
+	m, _ := newToastModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.showErrorCmd("Could not refresh INBOX")
+	rects := m.notificationRects()
+	if len(rects) != 1 || rects[0][0] != toastMarginTop {
+		t.Fatalf("toasts at %v on a 100x30 screen, want one starting at row %d", rects, toastMarginTop)
+	}
+
+	long := strings.Repeat("the server said something rather long ", 8)
+	m, _ = newToastModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 11})
+	m.showErrorCmd(long)
+	m.sendNotice = "Message sent (u to undo)"
+	m.pendingJobID = "job-1"
+	rects = m.notificationRects()
+	if len(rects) == 0 || rects[0][0] != toastMarginTop-1 {
+		t.Fatalf("toasts at %v on a 100x11 screen, want the first one at row %d", rects, toastMarginTop-1)
 	}
 }
 
@@ -128,7 +157,7 @@ func TestNotificationRectsAreTheDrawnToasts(t *testing.T) {
 		}
 		for i, r := range rects {
 			assertBoxAt(t, frame, r)
-			if r[1] < 0 || r[1]+r[3] > size[0] || r[0]+r[2] > m.contentHeight()-toastMargin {
+			if r[1] < 0 || r[1]+r[3] > size[0] || r[0]+r[2] > m.contentHeight()-toastMarginBottom {
 				t.Errorf("%v: toast %v does not fit inside the margins", size, r)
 			}
 			if i > 0 && r[0] != rects[i-1][0]+rects[i-1][2] {
@@ -157,7 +186,7 @@ func TestToastsAreCutToFitAShortScreen(t *testing.T) {
 	}
 	for _, r := range rects {
 		assertBoxAt(t, frame, r)
-		if r[0]+r[2] > m.contentHeight()-toastMargin {
+		if r[0]+r[2] > m.contentHeight()-toastMarginBottom {
 			t.Errorf("toast %v reaches into the bottom margin", r)
 		}
 	}
@@ -246,6 +275,75 @@ func TestClickOnAToastBodyStaysOnTheToast(t *testing.T) {
 	}
 }
 
+// paintedView fills a width x height screen with M's in one color.
+type paintedView struct {
+	color         color.Color
+	width, height int
+}
+
+func (v paintedView) Init() tea.Cmd                       { return nil }
+func (v paintedView) Update(tea.Msg) (tea.Model, tea.Cmd) { return v, nil }
+func (v paintedView) View() tea.View {
+	row := lipgloss.NewStyle().Foreground(v.color).Render(strings.Repeat("M", v.width))
+	return tea.NewView(strings.TrimSuffix(strings.Repeat(row+"\n", v.height), "\n"))
+}
+
+// fgParams returns the SGR parameters that draw text in c, such as
+// "38;5;42": they find c in a frame whatever else the same sequence sets.
+func fgParams(c color.Color) string {
+	return strings.TrimSuffix(strings.TrimPrefix(ansi.Style{}.ForegroundColor(c).String(), "\x1b["), "m")
+}
+
+// TestPaletteDimsTheScreenButNotTheToasts opens the command palette over a
+// screen drawn in the accent: what shows of the screen loses its color
+// while the palette is open, but a toast, drawn above the palette, keeps
+// its own. Closing the palette gives the screen its color back.
+func TestPaletteDimsTheScreenButNotTheToasts(t *testing.T) {
+	m := newTestModel(t)
+	m.current = paintedView{color: theme.ActiveTheme.Accent, width: m.width, height: m.height}
+	m.showErrorCmd("boom")
+	accent, danger := fgParams(theme.ActiveTheme.Accent), fgParams(theme.ActiveTheme.Danger)
+	toast := m.notificationRects()[0]
+	m.palette.Open(palette.BuildCommands(m.current, nil, nil), m.width, m.contentHeight())
+
+	rows := strings.Split(m.View().Content, "\n")
+	for _, y := range []int{0, len(rows) - 1} { // above the toast, below the palette
+		if strings.Contains(rows[y], accent) || ansi.Strip(rows[y]) != strings.Repeat("M", m.width) {
+			t.Errorf("row %d of the screen behind the palette keeps its color: %q", y, rows[y])
+		}
+	}
+	if !strings.Contains(rows[toast[0]], danger) {
+		t.Errorf("the error toast over the palette lost its color: %q", rows[toast[0]])
+	}
+
+	m.palette.Close()
+	if rows := strings.Split(m.View().Content, "\n"); !strings.Contains(rows[0], accent) {
+		t.Errorf("the screen stays dim after the palette closed: %q", rows[0])
+	}
+}
+
+// TestToastsKeepAGapFromTheEdge shows a toast over a screen whose panel
+// fills it: a blank cell parts the toast's right border from the panel's,
+// and the box is drawn exactly where notificationRects says.
+func TestToastsKeepAGapFromTheEdge(t *testing.T) {
+	m := newConfiguredModel(t)
+	m.current = tui.NewDrafts(nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.showErrorCmd("Could not refresh INBOX for 1 account(s); showing cached mail")
+	frame := toastFrame(m)
+	rects := m.notificationRects()
+	if len(rects) != 1 {
+		t.Fatalf("%d toasts laid out for one error", len(rects))
+	}
+	r := rects[0]
+	assertBoxAt(t, frame, r)
+	for y := r[0]; y < r[0]+r[2]; y++ {
+		if got := cellsAt(frame, r[1]+r[3], y, 2); got != " │" {
+			t.Errorf("row %d: %q right of the toast, want a blank cell and the panel's border", y, got)
+		}
+	}
+}
+
 // TestToastsAreAboveThePalette checks that toasts, drawn over the open
 // palette, take the clicks on them: closing a toast leaves the palette
 // open.
@@ -302,7 +400,7 @@ func TestHoverLightsTheToastCloseHint(t *testing.T) {
 // covers the pointer and gets it back when the toast goes.
 func TestToastOverTheRestingPointerTakesTheHover(t *testing.T) {
 	m, v := newHoverModel(t)
-	x, y := m.width-toastMargin-2, toastMargin+1
+	x, y := m.width-toastMarginX-2, toastMarginTop+1
 	move(m, x, y)
 	m.Update(tui.NotifyMsg{Message: "boom"})
 	if got := v.hovers(); got[len(got)-1] != "hover -1,-1" {
@@ -319,7 +417,7 @@ func TestToastOverTheRestingPointerTakesTheHover(t *testing.T) {
 // the view would end its drag, so it is not hovered until the button is up.
 func TestToastUnderAHeldButtonLeavesTheViewAlone(t *testing.T) {
 	m, v := newHoverModel(t)
-	x, y := m.width-toastMargin-2, toastMargin+1 // where the toast comes
+	x, y := m.width-toastMarginX-2, toastMarginTop+1 // where the toast comes
 	m.Update(tea.MouseClickMsg{X: x, Y: y + 10, Button: tea.MouseLeft})
 	m.Update(tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseLeft})
 	m.Update(tui.NotifyMsg{Message: "boom"})

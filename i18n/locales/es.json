@@ -268,7 +268,11 @@
       "no_accounts": "No hay cuentas configuradas.",
       "add_account": "Agregar Nueva Cuenta",
       "help": "↑/↓: navegar • enter: editar config. de cifrado • e: editar servidor • s: editar firma • d: eliminar",
-      "delete_confirm": "¿Eliminar cuenta?"
+      "delete_confirm": "¿Eliminar cuenta?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "firma",
+      "catch_all": "catch-all"
     },
     "settings_theme": {
       "title": "Tema",
@@ -310,7 +314,8 @@
       "off": "DESACTIVADO",
       "restart_required": "Se requiere reiniciar para aplicar el cambio de idioma",
       "mouse_support": "Mouse Support",
-      "show_original_on_reply": "Show Original on Reply"
+      "show_original_on_reply": "Show Original on Reply",
+      "help": "↑/↓: navegar • enter/espacio: alternar/editar"
     },
     "settings_encryption": {
       "title": "Cifrado de Aplicación",
@@ -410,7 +415,6 @@
       "no_recipient": "(sin destinatario)",
       "to": "Para: {to}",
       "empty": "No hay borradores guardados.",
-      "empty_hint": "Pulsa {Cancel} para volver.",
       "no_matches": "Ningún borrador coincide con el filtro.",
       "filter_placeholder": "filtrar borradores",
       "delete_confirm": "¿Eliminar este borrador?",
@@ -486,7 +490,6 @@
     "toast": {
       "warning": "Advertencia",
       "info": "Información",
-      "close": "cerrar",
       "undo": "deshacer"
     }
   }

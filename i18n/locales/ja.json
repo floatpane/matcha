@@ -259,7 +259,11 @@
       "no_accounts": "アカウントが設定されていません。",
       "add_account": "新しいアカウントを追加",
       "help": "↑/↓: 移動 • enter: 暗号化設定を編集 • e: サーバーを編集 • s: 署名を編集 • d: 削除",
-      "delete_confirm": "アカウントを削除しますか？"
+      "delete_confirm": "アカウントを削除しますか？",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "署名",
+      "catch_all": "キャッチオール"
     },
     "settings_theme": {
       "title": "テーマ",
@@ -298,7 +302,8 @@
       "show_cc_bcc_by_default": "デフォルトでCC/BCCを表示",
       "on": "オン",
       "off": "オフ",
-      "restart_required": "言語変更を適用するには再起動が必要です"
+      "restart_required": "言語変更を適用するには再起動が必要です",
+      "help": "↑/↓: 移動 • enter/スペース: 切り替え/編集"
     },
     "settings_encryption": {
       "title": "アプリの暗号化",
@@ -398,7 +403,6 @@
       "no_recipient": "(宛先なし)",
       "to": "宛先: {to}",
       "empty": "保存された下書きはありません。",
-      "empty_hint": "{Cancel} を押すと戻ります。",
       "no_matches": "フィルタに一致する下書きはありません。",
       "filter_placeholder": "下書きをフィルタ",
       "delete_confirm": "この下書きを削除しますか？",
@@ -465,7 +469,6 @@
     "toast": {
       "warning": "警告",
       "info": "お知らせ",
-      "close": "閉じる",
       "undo": "元に戻す"
     }
   }

@@ -147,9 +147,10 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 
 // generalPage lists the general options for a panel width cells wide
 // inside; the selected option's tip is shown below them when there is
-// room. The values line up in a column when the panel is wide enough for
-// it, else each follows its label, which is shortened when the row would
-// not fit. A boolean option's switch is a control: a click on it flips it.
+// room, and the page's key help at the bottom, like every page's. The
+// values line up in a column when the panel is wide enough for it, else
+// each follows its label, which is shortened when the row would not fit.
+// A boolean option's switch is a control: a click on it flips it.
 func (m *Settings) generalPage(width int) settingsPage {
 	options := m.buildGeneralOptions()
 	labels := make([]string, len(options))
@@ -183,6 +184,10 @@ func (m *Settings) generalPage(width int) settingsPage {
 		key:      "general",
 		focusTop: m.generalCursor,
 		focusBot: m.generalCursor,
+		// A click on the enter/space hint presses enter, which changes
+		// whatever option is selected; space does too, but for the
+		// signature, which only enter opens.
+		help:     t("settings_general.help"),
 		rows:     true,
 		selected: m.pageSelection(m.generalCursor),
 		controls: controls,

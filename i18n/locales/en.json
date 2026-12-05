@@ -271,7 +271,11 @@
       "no_accounts": "No accounts configured.",
       "add_account": "Add New Account",
       "help": "↑/↓: navigate • enter: edit crypto config • e: edit server • s: edit signature • d: delete",
-      "delete_confirm": "Delete account?"
+      "delete_confirm": "Delete account?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "signature",
+      "catch_all": "catch-all"
     },
     "settings_theme": {
       "title": "Theme",
@@ -313,7 +317,8 @@
       "show_cc_bcc_by_default": "Show CC/BCC by Default",
       "on": "ON",
       "off": "OFF",
-      "restart_required": "Restart required to apply language change"
+      "restart_required": "Restart required to apply language change",
+      "help": "↑/↓: navigate • enter/space: toggle/edit"
     },
     "settings_encryption": {
       "title": "App Encryption",
@@ -413,7 +418,6 @@
       "no_recipient": "(no recipient)",
       "to": "To: {to}",
       "empty": "No drafts saved.",
-      "empty_hint": "Press {Cancel} to go back.",
       "no_matches": "No drafts match the filter.",
       "filter_placeholder": "filter drafts",
       "delete_confirm": "Delete this draft?",
@@ -489,7 +493,6 @@
     "toast": {
       "warning": "Warning",
       "info": "Info",
-      "close": "close",
       "undo": "undo"
     }
   }
