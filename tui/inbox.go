@@ -2,37 +2,20 @@ package tui
 
 import (
 	"fmt"
-	"io"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	overlay "github.com/floatpane/bubble-overlay"
 	threading "github.com/floatpane/jwz-go"
+	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
-	"github.com/floatpane/matcha/theme"
 )
-
-var (
-	// In bubbles v2, list.DefaultStyles() takes a boolean for hasDarkBackground
-	paginationStyle = list.DefaultStyles(true).PaginationStyle.PaddingLeft(2)
-	inboxHelpStyle  = list.DefaultStyles(true).HelpStyle.Padding(0, 0, 0, 2)
-	tabStyle        = lipgloss.NewStyle().Padding(0, 2)
-	activeTabStyle  = lipgloss.NewStyle().Padding(0, 2).Foreground(lipgloss.Color("42")).Bold(true).Underline(true)
-	tabBarStyle     = lipgloss.NewStyle().BorderStyle(lipgloss.NormalBorder()).BorderBottom(true).PaddingBottom(1).MarginBottom(1)
-)
-
-var unreadEmailStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
-var readEmailStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-var visualSelectedStyle lipgloss.Style
-var selectedDateStyle lipgloss.Style
-var inboxCursorStyle lipgloss.Style
 
 type item struct {
 	title, desc   string
@@ -49,6 +32,11 @@ type item struct {
 	threadChild   bool
 	threadDepth   int
 	expanded      bool
+
+	// sender, subject and accountTag are the texts the item's row shows,
+	// worked out once by prepare; prepared tells they are set.
+	sender, subject, accountTag string
+	prepared                    bool
 }
 
 func (i item) Title() string       { return i.title }
@@ -73,202 +61,40 @@ func commandPaletteKey() string {
 	return config.Keybinds.Global.CommandPalette
 }
 
-type itemDelegate struct {
-	inbox *Inbox
-}
-
-func (d itemDelegate) Height() int                               { return 1 }
-func (d itemDelegate) Spacing() int                              { return 0 }
-func (d itemDelegate) Update(msg tea.Msg, m *list.Model) tea.Cmd { return nil }
-func (d itemDelegate) Render(w io.Writer, m list.Model, index int, listItem list.Item) {
-	i, ok := listItem.(item)
-	if !ok {
-		return
-	}
-
-	// A zero-width list has no cells to draw. Negative widths are treated the same.
-	listWidth := m.Width()
-	if listWidth <= 0 {
-		return
-	}
-
-	isSelected := index == m.Index()
-	inVisualSelection := false
-	if d.inbox != nil && d.inbox.visualMode {
-		_, inVisualSelection = d.inbox.selectedUIDs[i.uid]
-	}
-	rowStyle, marker := inboxRowStyle(isSelected, inVisualSelection)
-	rowBg := rowStyle.GetBackground()
-	_, noBg := rowBg.(lipgloss.NoColor)
-	hasBG := !noBg
-	seg := lipgloss.NewStyle()
-	if hasBG {
-		seg = seg.Foreground(rowStyle.GetForeground()).Background(rowBg)
-	}
-	plain := func(text string) string {
-		if hasBG {
-			return seg.Render(text)
-		}
-		return text
-	}
-
-	contentWidth := listWidth - rowStyle.GetHorizontalFrameSize()
-	if contentWidth < 0 {
-		contentWidth = 0
-	}
-
-	prefix := fmt.Sprintf("%d. ", index+1)
-	// For "ALL" view, show account indicator instead of the bare number.
-	if i.accountEmail != "" {
-		prefix = fmt.Sprintf("%d. [%s] ", index+1, truncateEmail(i.accountEmail))
-	}
-
-	statusIcon, statusStyle := inboxStatusPresentation(i)
-	if hasBG {
-		statusStyle = seg.Bold(!i.isRead)
-	}
-	// Normalize before parsing so a tab or newline still separates "Name <email>".
-	sender := parseSenderName(normalizeInboxRowText(i.desc))
-	subject := inboxSubjectText(i)
-
-	layout := ""
-	detailedDates := false
-	if d.inbox != nil {
-		layout = d.inbox.dateFormat
-		detailedDates = d.inbox.detailedDates
-	}
-	dateStr := formatInboxDate(i.date, layout, detailedDates)
-	var styledDate string
-	if isSelected && !hasBG {
-		styledDate = selectedDateStyle.Render(dateStr)
-	} else {
-		styledDate = statusStyle.Render(dateStr)
-	}
-
-	// dateGap is the minimum space between the subject and a right-aligned date.
-	const dateGap = 2
-	const ellipsis = "…"
-	separator := " · "
-
-	markerWidth := ansi.StringWidth(marker)
-	prefixWidth := ansi.StringWidth(prefix)
-	iconWidth := ansi.StringWidth(statusIcon) + 1 // trailing space after the icon
-	sepWidth := ansi.StringWidth(separator)
-	fixedWidth := markerWidth + prefixWidth + iconWidth + sepWidth
-	dateWidth := lipgloss.Width(styledDate)
-
-	// Drop the date before clipping the row chrome. Budgets clamp at zero.
-	showDate := dateWidth > 0 && contentWidth >= fixedWidth+dateWidth+dateGap
-	textBudget := contentWidth - fixedWidth
-	leftBudget := contentWidth
-	if showDate {
-		textBudget -= dateWidth + dateGap
-		leftBudget -= dateWidth + dateGap
-	}
-	if textBudget < 0 {
-		textBudget = 0
-	}
-	if leftBudget < 0 {
-		leftBudget = 0
-	}
-
-	senderBudget := textBudget / 2
-	sender = ansi.Truncate(sender, senderBudget, ellipsis)
-	subjectBudget := textBudget - ansi.StringWidth(sender)
-	if subjectBudget < 0 {
-		subjectBudget = 0
-	}
-	subject = ansi.Truncate(subject, subjectBudget, ellipsis)
-
-	left := plain(marker+prefix) + statusStyle.Render(statusIcon) + plain(" ") +
-		statusStyle.Render(sender) + plain(separator) + statusStyle.Render(subject)
-	if ansi.StringWidth(left) > leftBudget {
-		left = ansi.Truncate(left, leftBudget, ellipsis)
-	}
-
-	content := left
-	if showDate {
-		pad := contentWidth - ansi.StringWidth(left) - dateWidth
-		if pad < 0 {
-			pad = 0
-		}
-		content += plain(strings.Repeat(" ", pad)) + styledDate
-	}
-	if used := ansi.StringWidth(content); hasBG && used < contentWidth {
-		content += seg.Render(strings.Repeat(" ", contentWidth-used))
-	}
-
-	rendered := rowStyle.Render(content)
-	if lipgloss.Width(rendered) > listWidth {
-		rendered = ansi.Truncate(rendered, listWidth, "")
-	}
-	fmt.Fprint(w, rendered) //nolint:errcheck
-}
-
-// inboxRowStyle chooses the row chrome and cursor marker before any truncation
-// so marker cells are part of the width budget.
-func inboxRowStyle(isSelected, inVisualSelection bool) (lipgloss.Style, string) {
-	switch {
-	case isSelected && inVisualSelection:
-		return inboxCursorStyle, "* "
-	case isSelected:
-		return inboxCursorStyle, ""
-	case inVisualSelection:
-		return visualSelectedStyle, "* "
-	default:
-		return itemStyle, ""
-	}
-}
-
-// inboxStatusPresentation returns the row icon and the read/unread color.
-func inboxStatusPresentation(i item) (string, lipgloss.Style) {
-	statusStyle := unreadEmailStyle
-	statusIcon := "\uf0e0"
-	if i.isRead {
-		statusStyle = readEmailStyle
-		statusIcon = "\uf2b6"
-	}
-	if i.threadRoot && i.threadCount > 1 {
-		if i.expanded {
-			statusIcon = "▾"
-		} else {
-			statusIcon = "▸"
-		}
-	}
-	if i.threadHeader {
-		statusIcon = "▴"
-	}
-	return statusIcon, statusStyle
-}
-
-// inboxSubjectText composes the one-line subject, including thread chrome.
-// Stored titles are not modified.
-func inboxSubjectText(i item) string {
-	subject := i.title
-	if i.threadChild {
-		subject = strings.Repeat("  ", i.threadDepth) + "↳ " + subject
-	}
-	if i.threadHeader {
-		subject = fmt.Sprintf("Close thread (%d)", i.threadCount)
-	}
-	if i.threadRoot && i.threadCount > 1 {
-		subject = fmt.Sprintf("%s (%d)", subject, i.threadCount)
-	}
-	return normalizeInboxRowText(subject)
-}
-
 // normalizeInboxRowText replaces embedded line breaks and tabs with spaces so
 // sender and subject text stay on the single list row.
 func normalizeInboxRowText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	return strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
+	return labelSpaces.Replace(s)
 }
+
+// relativeDateKeys are the i18n keys a relative date is written with: the
+// text for under a minute, then the plural messages for minutes, hours and
+// days.
+type relativeDateKeys struct {
+	now, minutes, hours, days string
+}
+
+// Relative dates in full ("6 hours ago") and in the compact form of narrow
+// rows ("6h").
+var (
+	fullDateKeys    = relativeDateKeys{now: "time.just_now", minutes: "time.minute_ago", hours: "time.hour_ago", days: "time.day_ago"}
+	compactDateKeys = relativeDateKeys{now: "time.short_now", minutes: "time.short_minute", hours: "time.short_hour", days: "time.short_day"}
+)
 
 // formatInboxDate formats a time as relative unless detailed dates are enabled
 // or the timestamp is older than a week. Absolute dates use the caller-supplied
 // Go time layout.
 // When layout is empty, falls back to the built-in short/long defaults.
 func formatInboxDate(timestamp time.Time, layout string, detailedDates bool) string {
+	return formatRowDate(timestamp, layout, detailedDates, false)
+}
+
+// formatRowDate is formatInboxDate for a row of the email list: compact
+// writes a relative date in the short form ("6h" for "6 hours ago") and an
+// older one in the compact layout ("27/11" for "27/11/2026 14:30", see
+// compactDateLayout), which leave a narrow row's subject more room. Every
+// date reads the same either way while detailed dates are on.
+func formatRowDate(timestamp time.Time, layout string, detailedDates, compact bool) string {
 	if timestamp.IsZero() {
 		return ""
 	}
@@ -276,21 +102,28 @@ func formatInboxDate(timestamp time.Time, layout string, detailedDates bool) str
 	if detailedDates {
 		return formatAbsoluteDate(timestamp, layout, now)
 	}
+	keys := fullDateKeys
+	if compact {
+		keys = compactDateKeys
+	}
 	d := now.Sub(timestamp)
 
 	switch {
 	case d < time.Minute:
-		return t("time.just_now")
+		return t(keys.now)
 	case d < time.Hour:
 		mins := int(d.Minutes())
-		return tn("time.minute_ago", mins, map[string]interface{}{keyCount: mins})
+		return tn(keys.minutes, mins, map[string]interface{}{keyCount: mins})
 	case d < 24*time.Hour:
 		hours := int(d.Hours())
-		return tn("time.hour_ago", hours, map[string]interface{}{keyCount: hours})
+		return tn(keys.hours, hours, map[string]interface{}{keyCount: hours})
 	case d < 7*24*time.Hour:
 		days := int(d.Hours() / 24)
-		return tn("time.day_ago", days, map[string]interface{}{keyCount: days})
+		return tn(keys.days, days, map[string]interface{}{keyCount: days})
 	default:
+		if compact {
+			layout = compactDateLayout(layout, timestamp.Local().Year() != now.Year())
+		}
 		return formatAbsoluteDate(timestamp, layout, now)
 	}
 }
@@ -369,7 +202,7 @@ type Inbox struct {
 	mailbox            MailboxKind
 	folderName         string          // Custom folder name override for title
 	noMoreByAccount    map[string]bool // Per-account: true when pagination returns 0 results
-	extraShortHelpKeys []key.Binding
+	footerHintsContext func() inboxFooterContext
 	pluginStatus       string // Persistent status text set by plugins
 	pluginKeyBindings  []PluginKeyBinding
 	searchOverlay      *SearchOverlay
@@ -391,8 +224,36 @@ type Inbox struct {
 	dateFormat    string
 	detailedDates bool
 
-	lastClickTime  time.Time
-	lastClickIndex int
+	// embedded is set when a FolderInbox shows the inbox: the folder inbox
+	// draws the key-hint footer across the whole screen, so the inbox
+	// leaves it out.
+	embedded bool
+	// loading shows the loading state instead of the empty one while a
+	// folder's first emails are on their way (set by FolderInbox).
+	loading bool
+	// focused draws the list panel's border in the focus color: the folder
+	// inbox sets it while a split preview could take the keys instead.
+	focused bool
+	// offset is the index, into the list's visible items, of the first row
+	// drawn: the list scrolls row by row instead of by pages.
+	offset int
+	// unreadCount is the number of unread emails listed.
+	unreadCount int
+	// tabUnread is the number of unread emails of each account tab, in the
+	// order of tabs (see countTabUnread).
+	tabUnread []int
+	// accountWidth and dateWidth are the widths of the rows' account and
+	// date columns, measured over the whole list (see measureColumns) so
+	// the columns keep their place while the list scrolls;
+	// compactDateWidth is the date column's width on narrow rows, which
+	// write dates in the compact form (see compactRowDates).
+	accountWidth, dateWidth, compactDateWidth int
+	// scroll is the scrollbar on the list panel's right border.
+	scroll Scrollbar
+	// pointer is where the pointer was last seen, in cells of the inbox.
+	pointer pointerPos
+	// clicks recognizes double clicks on rows.
+	clicks clickTracker
 }
 
 // SetDateFormat configures the Go time layout used to render absolute
@@ -400,6 +261,7 @@ type Inbox struct {
 // config.Config.GetDateFormat.
 func (m *Inbox) SetDateFormat(layout string) {
 	m.dateFormat = layout
+	m.measureColumns()
 }
 
 // SetDetailedDates configures whether the email list should always render
@@ -476,6 +338,8 @@ func NewInboxSingleAccount(emails []fetcher.Email) *Inbox {
 	return NewInbox(emails, nil)
 }
 
+// updateList rebuilds the list from the emails to show, keeping the
+// selected index and a window that shows it.
 func (m *Inbox) updateList() {
 	// Capture current index to restore later
 	currentIndex := m.list.Index()
@@ -483,6 +347,8 @@ func (m *Inbox) updateList() {
 	displayEmails := m.displayEmails()
 	m.emailsCount = len(displayEmails)
 	m.totalEmailCount = len(displayEmails)
+	m.unreadCount = countUnread(displayEmails)
+	m.countTabUnread()
 
 	var showAccountLabel bool
 	if m.searchActive {
@@ -497,41 +363,44 @@ func (m *Inbox) updateList() {
 
 	items := m.itemsForEmails(displayEmails, showAccountLabel)
 
+	// The inbox draws the list's window, title, counts and help itself;
+	// the list model keeps the items, the filter and the selection.
 	l := list.New(items, itemDelegate{inbox: m}, 20, 14)
-	l.Title = m.getTitle()
-	// When threaded, hide the built-in status bar (which counts list items =
-	// threads) and render our own that counts actual emails.
-	l.SetShowStatusBar(!m.isThreaded())
+	l.SetShowTitle(false)
+	l.SetShowFilter(false)
+	l.SetShowStatusBar(false)
+	l.SetShowPagination(false)
+	l.SetShowHelp(false)
 	l.SetFilteringEnabled(true)
-	l.Styles.Title = lipgloss.NewStyle().Foreground(theme.ActiveTheme.Accent).Bold(true)
-	l.Styles.PaginationStyle = paginationStyle
-	l.Styles.HelpStyle = inboxHelpStyle
-	l.SetStatusBarItemName("email", "emails")
-	// The help bar is deliberately minimal: navigation essentials plus a hint
-	// for the command palette. Less-common actions (visual mode, threaded,
-	// delete, archive, refresh, search, …) are reachable from the palette
-	// instead of crowding the bar — see buildPaletteCommands in main.go.
-	l.AdditionalShortHelpKeys = func() []key.Binding {
-		var bindings []key.Binding
-		if len(m.tabs) > 1 {
-			prevTab := kbKey(config.Keybinds.Inbox.PrevTab, "h")
-			nextTab := kbKey(config.Keybinds.Inbox.NextTab, "l")
-			bindings = append(bindings,
-				key.NewBinding(key.WithKeys("left", prevTab), key.WithHelp(joinKeys("←", prevTab), "prev tab")),
-				key.NewBinding(key.WithKeys("right", nextTab), key.WithHelp(joinKeys("→", nextTab), "next tab")),
-			)
-		}
-		bindings = append(bindings, m.extraShortHelpKeys...)
-		if pk := commandPaletteKey(); pk != "" {
-			bindings = append(bindings, key.NewBinding(key.WithKeys(pk), key.WithHelp(pk, "commands")))
-		}
-		for _, pk := range m.pluginKeyBindings {
-			bindings = append(bindings, key.NewBinding(key.WithKeys(pk.Key), key.WithHelp(pk.Key, pk.Description)))
-		}
-		return bindings
-	}
+	l.FilterInput.Prompt = inboxFilterGlyph + " "
+	l.FilterInput.SetStyles(ThemedTextInputStyles())
+	setInboxListKeys(&l)
 
-	l.KeyMap.Quit.SetEnabled(false)
+	m.list = l
+	m.measureColumns()
+	m.sizeList()
+
+	// Restore index
+	// If index is out of bounds (e.g. list shrank), clamp it.
+	if currentIndex >= len(items) {
+		currentIndex = len(items) - 1
+	}
+	if currentIndex < 0 {
+		currentIndex = 0
+	}
+	m.list.Select(currentIndex)
+	// The rows moved: what was under the pointer is gone.
+	m.pointer.clear()
+	m.followCursor(currentIndex)
+}
+
+// setInboxListKeys sets the list model's key bindings for the inbox: the
+// configured navigation and filter keys, page keys on pgup/pgdown, no quit
+// keys (the app quits) and no full help (the footer has one row).
+func setInboxListKeys(l *list.Model) {
+	l.DisableQuitKeybindings()
+	l.KeyMap.ShowFullHelp = key.NewBinding()
+	l.KeyMap.CloseFullHelp = key.NewBinding()
 	l.KeyMap.Filter = key.NewBinding(key.WithKeys(filterKey()), key.WithHelp(filterKey(), t("inbox.filter")))
 	l.KeyMap.NextPage = key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdn", "next page"))
 	l.KeyMap.PrevPage = key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "prev page"))
@@ -547,25 +416,17 @@ func (m *Inbox) updateList() {
 		l.KeyMap.ClearFilter = key.NewBinding(key.WithKeys(cancel), key.WithHelp(cancel, "clear filter"))
 		l.KeyMap.CancelWhileFiltering = key.NewBinding(key.WithKeys(cancel), key.WithHelp(cancel, "cancel"))
 	}
+}
 
-	// Disable default help to render it manually at the bottom
-	l.SetShowHelp(false)
-
-	m.list = l
-	m.relayout()
-	l = m.list
-
-	// Restore index
-	// If index is out of bounds (e.g. list shrank), clamp it.
-	if currentIndex >= len(items) {
-		currentIndex = len(items) - 1
+// countUnread counts the unread emails.
+func countUnread(emails []fetcher.Email) int {
+	n := 0
+	for _, email := range emails {
+		if !email.IsRead {
+			n++
+		}
 	}
-	if currentIndex < 0 {
-		currentIndex = 0
-	}
-	l.Select(currentIndex)
-
-	m.list = l
+	return n
 }
 
 func (m *Inbox) displayEmails() []fetcher.Email {
@@ -646,6 +507,23 @@ func dedupeEmailsForAccounts(emails []fetcher.Email, accounts []config.Account) 
 	return deduped
 }
 
+// shownCopy returns the email the list shows for email: email itself, or
+// the copy of it another account holds, which took its place when the
+// emails were merged (see dedupeEmailsForAccounts).
+func (m *Inbox) shownCopy(email fetcher.Email) fetcher.Email {
+	shown := m.displayEmails()
+	if slices.ContainsFunc(shown, func(e fetcher.Email) bool {
+		return e.UID == email.UID && e.AccountID == email.AccountID
+	}) {
+		return email
+	}
+	key := emailDedupKey(email)
+	if i := slices.IndexFunc(shown, func(e fetcher.Email) bool { return emailDedupKey(e) == key }); i >= 0 {
+		return shown[i]
+	}
+	return email
+}
+
 func emailDedupKey(email fetcher.Email) string {
 	if email.MessageID != "" {
 		return email.MessageID
@@ -694,29 +572,14 @@ func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel b
 	if !m.isThreaded() {
 		items := make([]list.Item, len(displayEmails))
 		for i, email := range displayEmails {
-			items[i] = m.itemForEmail(email, i, showAccountLabel)
+			items[i] = m.itemForEmail(email, i, showAccountLabel).prepare()
 		}
 		return items
 	}
 
-	emailIndex := make(map[string]int, len(displayEmails))
-	headers := make([]threading.EmailHeader, 0, len(displayEmails))
-	for i, email := range displayEmails {
-		id := inboxEmailID(email)
-		emailIndex[id] = i
-		headers = append(headers, threading.EmailHeader{
-			ID:         email.MessageID,
-			InReplyTo:  email.InReplyTo,
-			References: email.References,
-			Subject:    email.Subject,
-			Date:       email.Date,
-			EmailID:    id,
-			Sender:     email.From,
-		})
-	}
-
+	threads, emailIndex := buildThreads(displayEmails)
 	var items []list.Item
-	for _, thread := range threading.Build(headers) {
+	for _, thread := range threads {
 		key := threadItemKey(thread.Root)
 		root := firstEmailNode(thread.Root)
 		if root == nil {
@@ -768,7 +631,63 @@ func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel b
 			items = append(items, rootItem)
 		}
 	}
+	for i, li := range items {
+		items[i] = li.(item).prepare()
+	}
 	return items
+}
+
+// buildThreads groups emails into conversations; index maps the thread id
+// of every email (see inboxEmailID) to its place in emails.
+func buildThreads(emails []fetcher.Email) (threads []threading.Thread, index map[string]int) {
+	index = make(map[string]int, len(emails))
+	headers := make([]threading.EmailHeader, 0, len(emails))
+	for i, email := range emails {
+		id := inboxEmailID(email)
+		index[id] = i
+		headers = append(headers, threading.EmailHeader{
+			ID:         email.MessageID,
+			InReplyTo:  email.InReplyTo,
+			References: email.References,
+			Subject:    email.Subject,
+			Date:       email.Date,
+			EmailID:    id,
+			Sender:     email.From,
+		})
+	}
+	return threading.Build(headers), index
+}
+
+// openThreadOf opens the closed thread that holds email, which then has no
+// row of its own, and reports whether it did.
+func (m *Inbox) openThreadOf(email fetcher.Email) bool {
+	if !m.isThreaded() {
+		return false
+	}
+	threads, _ := buildThreads(m.displayEmails())
+	id := inboxEmailID(email)
+	for _, thread := range threads {
+		if key := threadItemKey(thread.Root); !m.expanded[key] && threadHolds(thread.Root, id) {
+			m.expanded[key] = true
+			m.updateList()
+			return true
+		}
+	}
+	return false
+}
+
+// threadHolds reports whether the thread under node holds the email whose
+// thread ID is emailID (see inboxEmailID).
+func threadHolds(node *threading.ThreadNode, emailID string) bool {
+	if node == nil {
+		return false
+	}
+	if node.EmailID == emailID {
+		return true
+	}
+	return slices.ContainsFunc(node.Children, func(child *threading.ThreadNode) bool {
+		return threadHolds(child, emailID)
+	})
 }
 
 func appendThreadChildren(items []list.Item, m *Inbox, emails []fetcher.Email, emailIndex map[string]int, showAccountLabel bool, nodes []*threading.ThreadNode, depth int) []list.Item {
@@ -803,56 +722,21 @@ func (m *Inbox) itemForEmail(email fetcher.Email, index int, showAccountLabel bo
 	}
 }
 
-func (m *Inbox) getTitle() string {
-	var title string
-	switch {
-	case m.searchActive:
-		title = fmt.Sprintf("Search Results - %s", m.searchQuery)
-	case m.currentAccountID == "":
-		title = m.getBaseTitle() + " - " + t("inbox.all_accounts")
-	default:
-		title = m.getBaseTitle()
-		for _, acc := range m.accounts {
-			if acc.ID == m.currentAccountID {
-				if acc.Name != "" {
-					title = fmt.Sprintf("%s - %s", m.getBaseTitle(), acc.Name)
-				} else {
-					title = fmt.Sprintf("%s - %s", m.getBaseTitle(), accountDisplayEmail(acc))
-				}
-				break
-			}
-		}
-	}
-	if m.isRefreshing {
-		title += " (refreshing...)"
-	}
-	if m.isFetching {
-		title += " (loading more...)"
-	}
-	if m.isThreaded() {
-		title += " (threaded)"
-	}
-	if m.pluginStatus != "" {
-		title += " (" + m.pluginStatus + ")"
-	}
-	return m.fitTitle(title)
-}
-
+// getBaseTitle names what the inbox lists: its folder, or its mailbox.
 func (m *Inbox) getBaseTitle() string {
 	if m.folderName != "" {
-		return m.folderName
+		return folderDisplayName(m.folderName)
 	}
 	switch m.mailbox {
 	case MailboxSent:
-		return "Sent"
+		return t("inbox.sent")
 	case MailboxTrash:
-		return "Trash"
+		return t("inbox.trash")
 	case MailboxArchive:
-		return "Archive"
-	case MailboxInbox:
-		return "Inbox"
+		return t("common.archive")
+	default:
+		return t("inbox.title")
 	}
-	return "Inbox"
 }
 
 func (m *Inbox) folderKey() string {
@@ -910,222 +794,34 @@ func (m *Inbox) Init() tea.Cmd {
 	return nil
 }
 
-func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
-	var cmds []tea.Cmd
-
+func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
-		if m.searchOverlay != nil || m.list.FilterState() == list.Filtering {
-			return m, nil
-		}
-		switch msg.Button {
-		case tea.MouseWheelDown:
-			m.list.CursorDown()
-		case tea.MouseWheelUp:
-			m.list.CursorUp()
-		default:
-			return m, nil
-		}
-		if m.visualMode {
-			m.updateVisualSelection()
-		}
-		if m.shouldFetchMore() {
-			return m, tea.Batch(m.fetchMoreCmds()...)
-		}
-		return m, nil
+		return m, m.handleMouseWheel(msg)
 
 	case tea.MouseClickMsg:
 		return m, m.handleMouseClick(msg)
 
+	case tea.MouseMotionMsg:
+		// Pointer motion never reaches the list: every message it handles
+		// ends in a fetch-more check, and a move must not request mail.
+		m.handleMouseMotion(msg)
+		return m, nil
+
+	case tea.MouseReleaseMsg:
+		return m, m.handleMouseRelease()
+
 	case tea.KeyPressMsg:
-		if m.searchOverlay != nil {
-			if msg.String() == config.Keybinds.Global.Cancel {
-				m.searchOverlay = nil
-				return m, nil
-			}
-			cmd := m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID)
+		if cmd, handled := m.handleKey(msg); handled {
 			return m, cmd
 		}
-		if m.list.FilterState() == list.Filtering {
-			// Don't allow visual mode while filtering
-			if m.visualMode {
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateListTitle()
-			}
-			break
-		}
-		kb := config.Keybinds
-		searchBinding := searchKey()
-		switch keypress := msg.String(); keypress {
-		case searchBinding:
-			m.searchOverlay = NewSearchOverlay(m.width, m.height)
-			return m, m.searchOverlay.Init()
-		case m.toggleThreadedKey():
-			m.toggleThreaded()
-			m.updateList()
-			return m, nil
-		case kb.Inbox.VisualMode:
-			if !m.visualMode {
-				// Enter visual mode
-				m.visualMode = true
-				m.visualAnchor = m.list.Index()
-				selectedItem, ok := m.list.SelectedItem().(item)
-				if ok {
-					m.selectedUIDs = make(map[uint32]string)
-					m.selectionOrder = []uint32{}
-					m.selectedUIDs[selectedItem.uid] = selectedItem.accountID
-					m.selectionOrder = append(m.selectionOrder, selectedItem.uid)
-				}
-				m.updateListTitle()
-			} else {
-				// Exit visual mode
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateListTitle()
-			}
-			return m, nil
-		case kb.Global.Cancel:
-			if m.searchActive {
-				m.searchActive = false
-				m.searchQuery = ""
-				m.searchResults = nil
-				m.updateList()
-				return m, nil
-			}
-			if m.visualMode {
-				// Exit visual mode on cancel key
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateListTitle()
-				return m, nil
-			}
-		case kb.Global.NavDown, keyDown, kb.Global.NavUp, "up":
-			if m.visualMode {
-				// Let the list handle navigation first
-				var cmd tea.Cmd
-				m.list, cmd = m.list.Update(msg)
-				// Then update selection
-				m.updateVisualSelection()
-				return m, cmd
-			}
-		case "left", kb.Inbox.PrevTab:
-			if len(m.tabs) > 1 {
-				m.activeTabIndex--
-				if m.activeTabIndex < 0 {
-					m.activeTabIndex = len(m.tabs) - 1
-				}
-				m.currentAccountID = m.tabs[m.activeTabIndex].ID
-				// Exit visual mode when switching tabs
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateList()
-				return m, nil
-			}
-		case keyRight, kb.Inbox.NextTab:
-			if len(m.tabs) > 1 {
-				m.activeTabIndex++
-				if m.activeTabIndex >= len(m.tabs) {
-					m.activeTabIndex = 0
-				}
-				m.currentAccountID = m.tabs[m.activeTabIndex].ID
-				// Exit visual mode when switching tabs
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateList()
-				return m, nil
-			}
-		case kb.Inbox.Delete:
-			if m.visualMode && len(m.selectedUIDs) > 0 {
-				// Batch delete
-				uids := make([]uint32, len(m.selectionOrder))
-				copy(uids, m.selectionOrder)
-				accountID := ""
-				for _, aid := range m.selectedUIDs {
-					accountID = aid // Get any account (all should be same in single-account selection)
-					break
-				}
 
-				// Exit visual mode
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateListTitle()
-
-				return m, func() tea.Msg {
-					return BatchDeleteEmailsMsg{UIDs: uids, AccountID: accountID, Mailbox: m.mailbox}
-				}
-			}
-			// Single delete
-			selectedItem, ok := m.list.SelectedItem().(item)
-			if ok && selectedItem.uid != 0 {
-				return m, func() tea.Msg {
-					return DeleteEmailMsg{UID: selectedItem.uid, AccountID: selectedItem.accountID, Mailbox: m.mailbox}
-				}
-			}
-		case kb.Inbox.Archive:
-			if m.visualMode && len(m.selectedUIDs) > 0 {
-				// Batch archive
-				uids := make([]uint32, len(m.selectionOrder))
-				copy(uids, m.selectionOrder)
-				accountID := ""
-				for _, aid := range m.selectedUIDs {
-					accountID = aid
-					break
-				}
-
-				// Exit visual mode
-				m.visualMode = false
-				m.selectedUIDs = make(map[uint32]string)
-				m.selectionOrder = []uint32{}
-				m.updateListTitle()
-
-				return m, func() tea.Msg {
-					return BatchArchiveEmailsMsg{UIDs: uids, AccountID: accountID, Mailbox: m.mailbox}
-				}
-			}
-			// Single archive
-			selectedItem, ok := m.list.SelectedItem().(item)
-			if ok && selectedItem.uid != 0 {
-				return m, func() tea.Msg {
-					return ArchiveEmailMsg{UID: selectedItem.uid, AccountID: selectedItem.accountID, Mailbox: m.mailbox}
-				}
-			}
-		case kb.Inbox.Refresh:
-			m.isRefreshing = true
-			m.list.Title = m.getTitle()
-			// Copy counts to avoid race conditions if used elsewhere (though here it's just passing data)
-			counts := make(map[string]int)
-			for k, v := range m.emailCountByAcct {
-				counts[k] = v
-			}
-			return m, func() tea.Msg {
-				return RequestRefreshMsg{Mailbox: m.mailbox, Counts: counts}
-			}
-		case kb.Inbox.Open:
-			if cmd := m.openSelected(); cmd != nil {
-				return m, cmd
-			}
-			if _, ok := m.list.SelectedItem().(item); ok {
-				return m, nil
-			}
-		}
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		m.relayout()
+		m.SetSize(msg.Width, msg.Height)
 		if m.searchOverlay != nil {
-			return m, m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID)
+			return m, nil
 		}
-		if m.shouldFetchMore() {
-			return m, tea.Batch(m.fetchMoreCmds()...)
-		}
-		return m, nil
+		return m, m.fetchMoreIfNeeded()
 
 	case SearchResultsMsg:
 		if m.searchOverlay == nil {
@@ -1134,19 +830,11 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID)
 
 	case ApplySearchResultsMsg:
-		m.searchOverlay = nil
-		m.searchActive = true
-		m.searchQuery = msg.Query.Raw
-		m.searchResults = dedupeEmailsForAccounts(msg.Emails, m.accounts)
-		m.visualMode = false
-		m.selectedUIDs = make(map[uint32]string)
-		m.selectionOrder = []uint32{}
-		m.updateList()
+		m.applySearchResults(msg.Query, msg.Emails)
 		return m, nil
 
 	case FetchingMoreEmailsMsg:
 		m.isFetching = true
-		m.list.Title = m.getTitle()
 		return m, nil
 
 	case EmailsAppendedMsg:
@@ -1154,57 +842,269 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		m.isFetching = false
-		m.list.Title = m.getTitle()
-
-		if len(msg.Emails) == 0 {
-			if m.noMoreByAccount == nil {
-				m.noMoreByAccount = make(map[string]bool)
-			}
-			m.noMoreByAccount[msg.AccountID] = true
-			return m, nil
-		}
-
-		// Add emails to the appropriate account
-		for _, email := range msg.Emails {
-			m.emailsByAccount[email.AccountID] = append(m.emailsByAccount[email.AccountID], email)
-			m.allEmails = append(m.allEmails, email)
-		}
-		m.emailCountByAcct[msg.AccountID] = len(m.emailsByAccount[msg.AccountID])
-
-		m.updateList()
+		m.appendEmails(msg.AccountID, msg.Emails)
 		return m, nil
 
 	case RefreshingEmailsMsg:
-		if msg.Mailbox != m.mailbox {
-			return m, nil
+		if msg.Mailbox == m.mailbox {
+			m.isRefreshing = true
 		}
-		m.isRefreshing = true
-		m.list.Title = m.getTitle()
 		return m, nil
 
 	case EmailsRefreshedMsg:
-		if msg.Mailbox != m.mailbox {
-			return m, nil
-		}
 		// Only clear the refreshing indicator. The actual email data is
 		// merged by the main model (preserving paginated emails) and
 		// pushed to us via SetEmails, so we must not overwrite it here.
-		m.isRefreshing = false
-		m.list.Title = m.getTitle()
+		if msg.Mailbox == m.mailbox {
+			m.isRefreshing = false
+		}
 		return m, nil
 	}
-
-	var cmd tea.Cmd
-	m.list, cmd = m.list.Update(msg)
-	cmds = append(cmds, cmd)
-	m.list.Title = m.fitTitle(m.list.Title)
-
-	if m.shouldFetchMore() {
-		cmds = append(cmds, m.fetchMoreCmds()...)
-	}
-	return m, tea.Batch(cmds...)
+	return m, m.updateListModel(msg)
 }
 
+// updateListModel passes msg on to the list model (keys it navigates or
+// filters with, its own messages), keeps the cursor in the window, and asks
+// for more mail when the window reaches the end of what is loaded.
+func (m *Inbox) updateListModel(msg tea.Msg) tea.Cmd {
+	index, count := m.list.Index(), len(m.list.VisibleItems())
+	var cmd tea.Cmd
+	m.list, cmd = m.list.Update(msg)
+	if m.list.Index() != index || len(m.list.VisibleItems()) != count {
+		m.followCursor(index)
+	}
+	return tea.Batch(cmd, m.fetchMoreIfNeeded())
+}
+
+// handleKey handles the inbox's own keys and reports whether it did; the
+// others go on to the list model.
+func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if m.searchOverlay != nil {
+		if msg.String() == config.Keybinds.Global.Cancel {
+			m.closeSearchOverlay()
+			return nil, true
+		}
+		return m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID), true
+	}
+	if m.list.FilterState() == list.Filtering {
+		// Don't allow visual mode while filtering
+		if m.visualMode {
+			m.exitVisualMode()
+		}
+		return nil, false
+	}
+	if key.Matches(msg, m.list.KeyMap.NextPage, m.list.KeyMap.PrevPage) {
+		pages := 1
+		if key.Matches(msg, m.list.KeyMap.PrevPage) {
+			pages = -1
+		}
+		m.pageBy(pages)
+		return m.fetchMoreIfNeeded(), true
+	}
+	kb := config.Keybinds
+	switch msg.String() {
+	case searchKey():
+		m.openSearchOverlay()
+		return m.searchOverlay.Init(), true
+	case m.toggleThreadedKey():
+		m.toggleThreaded()
+		m.updateList()
+		return nil, true
+	case kb.Inbox.VisualMode:
+		m.toggleVisualMode()
+		return nil, true
+	case kb.Global.Cancel:
+		if m.searchActive {
+			m.searchActive = false
+			m.searchQuery = ""
+			m.searchResults = nil
+			m.updateList()
+			return nil, true
+		}
+		if m.visualMode {
+			// Exit visual mode on cancel key
+			m.exitVisualMode()
+			return nil, true
+		}
+	case kb.Global.NavDown, keyDown, kb.Global.NavUp, "up":
+		if m.visualMode {
+			// Let the list handle navigation first
+			from := m.list.Index()
+			var cmd tea.Cmd
+			m.list, cmd = m.list.Update(msg)
+			m.followCursor(from)
+			// Then update selection
+			m.updateVisualSelection()
+			return cmd, true
+		}
+	case "left", kb.Inbox.PrevTab:
+		if len(m.tabs) > 1 {
+			m.selectTab((m.activeTabIndex + len(m.tabs) - 1) % len(m.tabs))
+			return nil, true
+		}
+	case keyRight, kb.Inbox.NextTab:
+		if len(m.tabs) > 1 {
+			m.selectTab((m.activeTabIndex + 1) % len(m.tabs))
+			return nil, true
+		}
+	case kb.Inbox.Delete:
+		return m.removeSelected(false)
+	case kb.Inbox.Archive:
+		return m.removeSelected(true)
+	case kb.Inbox.Refresh:
+		return m.refresh(), true
+	case kb.Inbox.Open:
+		if cmd := m.openSelected(); cmd != nil {
+			return cmd, true
+		}
+		if _, ok := m.list.SelectedItem().(item); ok {
+			return nil, true
+		}
+	}
+	return nil, false
+}
+
+// toggleVisualMode enters visual mode, anchored at and picking the selected
+// email, or leaves it.
+func (m *Inbox) toggleVisualMode() {
+	if m.visualMode {
+		m.exitVisualMode()
+		return
+	}
+	m.visualMode = true
+	m.visualAnchor = m.list.Index()
+	if selectedItem, ok := m.list.SelectedItem().(item); ok {
+		m.selectedUIDs = map[uint32]string{selectedItem.uid: selectedItem.accountID}
+		m.selectionOrder = []uint32{selectedItem.uid}
+	}
+}
+
+// exitVisualMode leaves visual mode and drops the emails it picked.
+func (m *Inbox) exitVisualMode() {
+	m.visualMode = false
+	m.selectedUIDs = make(map[uint32]string)
+	m.selectionOrder = []uint32{}
+}
+
+// isPicked reports whether the item is picked in visual mode.
+func (m *Inbox) isPicked(it item) bool {
+	if !m.visualMode {
+		return false
+	}
+	_, ok := m.selectedUIDs[it.uid]
+	return ok
+}
+
+// selectTab shows the emails of account tab i, leaving visual mode.
+func (m *Inbox) selectTab(i int) {
+	m.activeTabIndex = i
+	m.currentAccountID = m.tabs[i].ID
+	m.exitVisualMode()
+	m.updateList()
+}
+
+// removeSelected deletes (or archives) the emails picked in visual mode,
+// else the selected email. It reports false when there is nothing to
+// remove, letting the key reach the list.
+func (m *Inbox) removeSelected(archive bool) (tea.Cmd, bool) {
+	mailbox := m.mailbox
+	if m.visualMode && len(m.selectedUIDs) > 0 {
+		uids := make([]uint32, len(m.selectionOrder))
+		copy(uids, m.selectionOrder)
+		accountID := ""
+		for _, aid := range m.selectedUIDs {
+			accountID = aid // Get any account (all should be same in single-account selection)
+			break
+		}
+		m.exitVisualMode()
+		if archive {
+			return func() tea.Msg { return BatchArchiveEmailsMsg{UIDs: uids, AccountID: accountID, Mailbox: mailbox} }, true
+		}
+		return func() tea.Msg { return BatchDeleteEmailsMsg{UIDs: uids, AccountID: accountID, Mailbox: mailbox} }, true
+	}
+	selectedItem, ok := m.list.SelectedItem().(item)
+	if !ok || selectedItem.uid == 0 {
+		return nil, false
+	}
+	if archive {
+		return func() tea.Msg {
+			return ArchiveEmailMsg{UID: selectedItem.uid, AccountID: selectedItem.accountID, Mailbox: mailbox}
+		}, true
+	}
+	return func() tea.Msg {
+		return DeleteEmailMsg{UID: selectedItem.uid, AccountID: selectedItem.accountID, Mailbox: mailbox}
+	}, true
+}
+
+// refresh asks the app to fetch the mailbox's newest emails.
+func (m *Inbox) refresh() tea.Cmd {
+	m.isRefreshing = true
+	// Copy counts to avoid race conditions if used elsewhere (though here it's just passing data)
+	counts := make(map[string]int)
+	for k, v := range m.emailCountByAcct {
+		counts[k] = v
+	}
+	mailbox := m.mailbox
+	return func() tea.Msg {
+		return RequestRefreshMsg{Mailbox: mailbox, Counts: counts}
+	}
+}
+
+// appendEmails adds a page of an account's older emails, or records that
+// the account has no more when the page is empty.
+func (m *Inbox) appendEmails(accountID string, emails []fetcher.Email) {
+	if len(emails) == 0 {
+		if m.noMoreByAccount == nil {
+			m.noMoreByAccount = make(map[string]bool)
+		}
+		m.noMoreByAccount[accountID] = true
+		return
+	}
+	// Add emails to the appropriate account
+	for _, email := range emails {
+		m.emailsByAccount[email.AccountID] = append(m.emailsByAccount[email.AccountID], email)
+		m.allEmails = append(m.allEmails, email)
+	}
+	m.emailCountByAcct[accountID] = len(m.emailsByAccount[accountID])
+	m.updateList()
+}
+
+// openSearchOverlay opens the search box over the list.
+func (m *Inbox) openSearchOverlay() {
+	m.searchOverlay = NewSearchOverlay(m.width, m.height)
+	m.searchOverlay.dateFormat, m.searchOverlay.detailedDates = m.dateFormat, m.detailedDates
+	m.pointer.clear()
+}
+
+// closeSearchOverlay closes the search box.
+func (m *Inbox) closeSearchOverlay() {
+	m.searchOverlay = nil
+	m.pointer.clear()
+}
+
+// applySearchResults lists the results of a search in place of the folder.
+func (m *Inbox) applySearchResults(query backend.SearchQuery, emails []fetcher.Email) {
+	m.closeSearchOverlay()
+	m.searchActive = true
+	m.searchQuery = query.Raw
+	m.searchResults = dedupeEmailsForAccounts(emails, m.accounts)
+	m.exitVisualMode()
+	m.updateList()
+}
+
+// fetchMoreIfNeeded returns the commands that request more mail when the
+// window has reached the end of what is loaded, else nil.
+func (m *Inbox) fetchMoreIfNeeded() tea.Cmd {
+	if !m.shouldFetchMore() {
+		return nil
+	}
+	return tea.Batch(m.fetchMoreCmds()...)
+}
+
+// shouldFetchMore reports whether more mail should be requested: the window
+// or the cursor reached the last loaded email, nothing is being fetched yet
+// and the accounts may have more. Not while a filter or a search narrows the
+// list: what it shows does not end where the loaded mail does.
 func (m *Inbox) shouldFetchMore() bool {
 	if m.isFetching || m.isRefreshing {
 		return false
@@ -1215,14 +1115,11 @@ func (m *Inbox) shouldFetchMore() bool {
 	if m.allAccountsExhausted() {
 		return false
 	}
-	if len(m.list.Items()) == 0 {
+	total := len(m.list.Items())
+	if total == 0 || m.list.FilterState() != list.Unfiltered {
 		return false
 	}
-	if m.list.FilterState() == list.Filtering {
-		return false
-	}
-	// Fetch if we've reached the bottom OR if we don't have enough items to fill the view
-	return m.list.Index() >= len(m.list.Items())-1 || len(m.list.Items()) < m.list.Height()
+	return m.offset+m.visibleRows() >= total || m.list.Index() >= total-1
 }
 
 // allAccountsExhausted returns true if all relevant accounts have no more emails to fetch.
@@ -1242,12 +1139,11 @@ func (m *Inbox) allAccountsExhausted() bool {
 	return len(m.accounts) > 0
 }
 
+// fetchMoreCmds requests the next page of older emails of every account
+// the list shows, at least a screenful of them.
 func (m *Inbox) fetchMoreCmds() []tea.Cmd {
 	var cmds []tea.Cmd
-	limit := uint32(m.list.Height())
-	if limit < 20 {
-		limit = 20
-	}
+	limit := uint32(max(m.visibleRows(), 20))
 
 	if m.currentAccountID == "" {
 		if len(m.accounts) == 0 {
@@ -1278,211 +1174,6 @@ func (m *Inbox) fetchMoreCmds() []tea.Cmd {
 		}
 	}(m.currentAccountID, offset))
 	return cmds
-}
-
-func (m *Inbox) View() tea.View {
-	// Keep the list sized to the space left by the tab bar and help bar, so
-	// the help bar always sits on the last row.
-	m.relayout()
-
-	var sections []string
-	if tabs := m.renderTabs(); tabs != "" {
-		sections = append(sections, tabs)
-	}
-
-	// Toggle the list title visibility based on the header component state.
-	// The list title is the "Inbox" / "Sent" / folder name header line.
-	m.list.SetShowTitle(isUIVisible("header"))
-	sections = append(sections, m.list.View())
-
-	// When threaded, the built-in status bar is hidden because it counts
-	// list items (threads) instead of actual emails. Render our own.
-	if m.isThreaded() {
-		sections = append(sections, m.threadedStatusBar())
-	}
-
-	content := strings.Join(sections, "\n")
-	help := m.renderHelpBar()
-	if m.height > 0 {
-		used := lipgloss.Height(content)
-		helpHeight := 0
-		if help != "" {
-			helpHeight = lipgloss.Height(help)
-		}
-		if gap := m.height - used - helpHeight; gap > 0 {
-			content += strings.Repeat("\n", gap)
-		}
-	}
-	if help != "" {
-		content += "\n" + help
-	}
-	if m.width > 0 && m.height > 0 {
-		content = fitBox(content, m.width, m.height)
-	}
-
-	if m.searchOverlay != nil {
-		w, h := max(m.width, 1), max(m.height, 1)
-		content = overlay.Center(content, m.searchOverlay.View(), w, h)
-	}
-
-	return tea.NewView(content)
-}
-
-// renderHelpBar renders the one-line help bar, or "" when a plugin hid the
-// status bar.
-func (m *Inbox) renderHelpBar() string {
-	if !isUIVisible("status_bar") {
-		return ""
-	}
-	return inboxHelpStyle.Render(m.list.Help.View(m.list))
-}
-
-// renderTabs renders the account tab bar (multiple accounts only), fitted to
-// the inbox width.
-func (m *Inbox) renderTabs() string {
-	if !isUIVisible("header") || len(m.tabs) <= 1 {
-		return ""
-	}
-	labels := m.tabLabels()
-	views := make([]string, len(labels))
-	for i, label := range labels {
-		if i == m.activeTabIndex {
-			views[i] = activeTabStyle.Render(label)
-		} else {
-			views[i] = tabStyle.Render(label)
-		}
-	}
-	return tabBarStyle.Render(lipgloss.JoinHorizontal(lipgloss.Top, views...))
-}
-
-// tabLabels returns the tab labels, shortened so the tab bar fits the width.
-func (m *Inbox) tabLabels() []string {
-	labels := make([]string, len(m.tabs))
-	for i, tab := range m.tabs {
-		labels[i] = tab.Label
-		if tab.ID == "" {
-			labels[i] = "ALL"
-		}
-	}
-	if m.width <= 0 {
-		return labels
-	}
-	frame := tabStyle.GetHorizontalFrameSize()
-	total := func(limit int) int {
-		sum := 0
-		for _, l := range labels {
-			sum += min(ansi.StringWidth(l), limit) + frame
-		}
-		return sum
-	}
-	limit := 0
-	for _, l := range labels {
-		limit = max(limit, ansi.StringWidth(l))
-	}
-	for limit > 6 && total(limit) > m.width {
-		limit--
-	}
-	for i, l := range labels {
-		labels[i] = ansi.Truncate(l, limit, "…")
-	}
-	return labels
-}
-
-// tabsHeight is the number of rows the tab bar occupies.
-func (m *Inbox) tabsHeight() int {
-	if tabs := m.renderTabs(); tabs != "" {
-		return lipgloss.Height(tabs)
-	}
-	return 0
-}
-
-// relayout sizes the list to the rows left over by the tab bar, the threaded
-// status bar and the help bar.
-func (m *Inbox) relayout() {
-	if m.width <= 0 || m.height <= 0 {
-		return
-	}
-	m.list.Help.SetWidth(max(1, m.width-inboxHelpStyle.GetHorizontalFrameSize()))
-	reserved := m.tabsHeight()
-	if help := m.renderHelpBar(); help != "" {
-		reserved += lipgloss.Height(help)
-	}
-	if m.isThreaded() {
-		reserved += lipgloss.Height(m.threadedStatusBar())
-	}
-	m.list.SetSize(m.width, max(1, m.height-reserved))
-	// The help bar is rendered with inboxHelpStyle's padding; leave room for
-	// it so the help truncates with "…" instead of being clipped mid-word.
-	m.list.Help.SetWidth(max(1, m.width-inboxHelpStyle.GetHorizontalFrameSize()))
-	m.list.Title = m.fitTitle(m.list.Title)
-}
-
-// fitTitle truncates a list title so the title bar never wraps.
-func (m *Inbox) fitTitle(title string) string {
-	if m.width <= 0 {
-		return title
-	}
-	return ansi.Truncate(title, max(1, m.width-m.list.Styles.TitleBar.GetHorizontalFrameSize()-1), "…")
-}
-
-// itemsTop is the row, relative to the inbox, of the first list item.
-func (m *Inbox) itemsTop() int {
-	top := m.tabsHeight()
-	if m.list.ShowTitle() || (m.list.ShowFilter() && m.list.FilteringEnabled()) {
-		top += 1 + m.list.Styles.TitleBar.GetVerticalFrameSize()
-	}
-	if m.list.ShowStatusBar() {
-		top += 1 + m.list.Styles.StatusBar.GetVerticalFrameSize()
-	}
-	return top
-}
-
-// handleMouseClick selects the clicked row (double-click opens it) or
-// switches to the clicked account tab. Coordinates are relative to the inbox.
-func (m *Inbox) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
-	if msg.Button != tea.MouseLeft || m.searchOverlay != nil || m.list.FilterState() == list.Filtering {
-		return nil
-	}
-	if tabs := m.renderTabs(); tabs != "" && msg.Y == 0 {
-		x := 0
-		for i, label := range m.tabLabels() {
-			w := ansi.StringWidth(label) + tabStyle.GetHorizontalFrameSize()
-			if msg.X >= x && msg.X < x+w {
-				if i != m.activeTabIndex {
-					m.activeTabIndex = i
-					m.currentAccountID = m.tabs[i].ID
-					m.visualMode = false
-					m.selectedUIDs = make(map[uint32]string)
-					m.selectionOrder = []uint32{}
-					m.updateList()
-				}
-				return nil
-			}
-			x += w
-		}
-		return nil
-	}
-
-	row := msg.Y - m.itemsTop()
-	onPage := m.list.Paginator.ItemsOnPage(len(m.list.VisibleItems()))
-	if row < 0 || row >= onPage {
-		return nil
-	}
-	idx := m.list.Paginator.Page*m.list.Paginator.PerPage + row
-	m.list.Select(idx)
-	if m.visualMode {
-		m.updateVisualSelection()
-	}
-
-	now := time.Now()
-	isDoubleClick := idx == m.lastClickIndex && now.Sub(m.lastClickTime) < 500*time.Millisecond
-	m.lastClickTime = now
-	m.lastClickIndex = idx
-	if !isDoubleClick {
-		return nil
-	}
-	m.lastClickTime = time.Time{}
-	return m.openSelected()
 }
 
 // openSelected opens the selected email, or expands/collapses a thread.
@@ -1517,29 +1208,6 @@ func (m *Inbox) openSelected() tea.Cmd {
 	return func() tea.Msg {
 		return ViewEmailMsg{Index: idx, UID: uid, AccountID: accountID, Mailbox: mailbox, Email: email}
 	}
-}
-
-// threadedStatusBar renders a custom status bar for threaded view that shows
-// the actual number of emails (not the number of threads/list-items).
-func (m *Inbox) threadedStatusBar() string {
-	total := m.totalEmailCount
-	visible := total
-	itemName := "emails"
-	if visible == 1 {
-		itemName = "email"
-	}
-	status := fmt.Sprintf("%d %s", visible, itemName)
-
-	// When a filter is applied, show filtered count too
-	if m.list.FilterState() == list.FilterApplied {
-		filteredCount := len(m.list.VisibleItems())
-		numFiltered := total - filteredCount
-		if numFiltered > 0 {
-			status += fmt.Sprintf(" • %d filtered", numFiltered)
-		}
-	}
-
-	return m.list.Styles.StatusBar.Render(status)
 }
 
 // GetCurrentAccountID returns the currently selected account ID
@@ -1589,40 +1257,41 @@ func (m *Inbox) GetSelectedEmail() *fetcher.Email {
 
 // MarkEmailAsRead marks an email as read by UID and account ID, updating it in all stores.
 func (m *Inbox) MarkEmailAsRead(uid uint32, accountID string) {
-	for i := range m.allEmails {
-		if m.allEmails[i].UID == uid && m.allEmails[i].AccountID == accountID {
-			m.allEmails[i].IsRead = true
-			break
-		}
-	}
-	if emails, ok := m.emailsByAccount[accountID]; ok {
-		for i := range emails {
-			if emails[i].UID == uid {
-				emails[i].IsRead = true
-				break
-			}
-		}
-	}
-	m.updateList()
+	m.setRead(uid, accountID, true)
 }
 
 // MarkEmailAsUnread marks an email as unread by UID and account ID, updating it in all stores.
 func (m *Inbox) MarkEmailAsUnread(uid uint32, accountID string) {
-	for i := range m.allEmails {
-		if m.allEmails[i].UID == uid && m.allEmails[i].AccountID == accountID {
-			m.allEmails[i].IsRead = false
-			break
-		}
-	}
-	if emails, ok := m.emailsByAccount[accountID]; ok {
+	m.setRead(uid, accountID, false)
+}
+
+// setRead sets an email's read state in every store the inbox lists from
+// and redraws its row. While a filter narrows the list, the rows are
+// updated in place: rebuilding the list would drop the filter.
+func (m *Inbox) setRead(uid uint32, accountID string, read bool) {
+	for _, emails := range [][]fetcher.Email{m.allEmails, m.emailsByAccount[accountID], m.searchResults} {
 		for i := range emails {
-			if emails[i].UID == uid {
-				emails[i].IsRead = false
+			if emails[i].UID == uid && emails[i].AccountID == accountID {
+				emails[i].IsRead = read
 				break
 			}
 		}
 	}
-	m.updateList()
+	if m.list.FilterState() == list.Unfiltered {
+		m.updateList()
+		return
+	}
+	m.unreadCount = countUnread(m.displayEmails())
+	m.countTabUnread()
+	for i, li := range m.list.Items() {
+		if it, ok := li.(item); ok && it.uid == uid && it.accountID == accountID {
+			it.isRead = read
+			if cmd := m.list.SetItem(i, it); cmd != nil {
+				// Filter again now so the filtered rows show the change.
+				m.list, _ = m.list.Update(cmd())
+			}
+		}
+	}
 }
 
 // updateVisualSelection updates the selected UIDs based on anchor and current index
@@ -1664,18 +1333,6 @@ func (m *Inbox) updateVisualSelection() {
 				m.selectionOrder = append(m.selectionOrder, itm.uid)
 			}
 		}
-	}
-
-	m.updateListTitle()
-}
-
-// updateListTitle updates the title to show selection count when in visual mode
-func (m *Inbox) updateListTitle() {
-	if m.visualMode && len(m.selectedUIDs) > 0 {
-		baseTitle := m.getBaseTitle()
-		m.list.Title = m.fitTitle(fmt.Sprintf("%s - VISUAL (%d selected)", baseTitle, len(m.selectedUIDs)))
-	} else {
-		m.list.Title = m.getTitle()
 	}
 }
 
@@ -1736,9 +1393,14 @@ func (m *Inbox) RemoveEmail(uid uint32, accountID string) {
 
 // SetSize sets the width and height of the inbox, then updates the list.
 func (m *Inbox) SetSize(width, height int) {
+	if width != m.width || height != m.height {
+		// The layout moved under the pointer.
+		m.pointer.clear()
+	}
 	m.width = width
 	m.height = height
-	m.relayout()
+	m.sizeList()
+	m.followCursor(m.list.Index())
 	if m.searchOverlay != nil {
 		m.searchOverlay.Update(tea.WindowSizeMsg{Width: width, Height: height}, m.mailbox, m.currentAccountID)
 	}
@@ -1750,10 +1412,10 @@ func (m *Inbox) SetFolderName(name string) {
 	m.updateList()
 }
 
-// SetPluginStatus sets a persistent status string from plugins, shown in the title.
+// SetPluginStatus sets a persistent status string from plugins, shown at
+// the right end of the footer.
 func (m *Inbox) SetPluginStatus(status string) {
 	m.pluginStatus = status
-	m.list.Title = m.getTitle()
 }
 
 // SetPluginKeyBindings sets the plugin-registered key bindings for display in the help bar.

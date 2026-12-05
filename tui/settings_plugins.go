@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/plugin"
 )
@@ -142,64 +143,83 @@ func (m *Settings) persistPluginSettings() tea.Cmd {
 // pluginsPage shows the plugins with configurable settings, or the settings
 // of the selected plugin.
 func (m *Settings) pluginsPage() settingsPage {
-	title := titleStyle.Render(t("settings.category_plugins"))
-	page := settingsPage{key: "plugins", header: title + "\n", focusTop: -1, focusBot: -1}
+	page := settingsPage{key: "plugins", focusTop: -1, focusBot: -1, selected: -1}
 
 	if m.plugins == nil {
-		page.body = []string{accountEmailStyle.Render("  Plugin manager unavailable.")}
+		page.header = lsStyles.muted.Render("Plugin manager unavailable.")
 		return page
 	}
 
 	if m.pluginSelected == "" {
 		schemas := m.plugins.Schemas()
 		if len(schemas) == 0 {
-			page.body = []string{accountEmailStyle.Render("  No plugins declare configurable settings.")}
-			page.footer = "\n" + helpStyle.Render("Plugins use matcha.settings(...) to expose options.")
+			page.header = lsStyles.muted.Render("No plugins declare configurable settings.")
+			page.note = lsStyles.faint.Render("Plugins use matcha.settings(...) to expose options.")
 			return page
 		}
 
-		page.body = make([]string, len(schemas))
+		body := make([]string, len(schemas))
 		for i, s := range schemas {
-			selected := m.pluginListCursor == i
-			line := fmt.Sprintf("%s (%d %s)", s.Plugin, len(s.Defs), pluralSettings(len(s.Defs)))
-			page.body[i] = m.contentItemStyle(selected).Render(m.contentCursor(selected) + line)
+			rest := " " + lsStyles.muted.Render(fmt.Sprintf("(%d %s)", len(s.Defs), pluralSettings(len(s.Defs))))
+			body[i] = settingsRow(s.Plugin, rest, m.rowSelected(m.pluginListCursor, i))
 		}
+		page.setBody(body)
 		page.focusTop, page.focusBot = m.pluginListCursor, m.pluginListCursor
-		page.footer = "\n" + helpStyle.Render(navArrowsLabel()+" navigate • enter open • esc back")
+		page.help = navArrowsLabel() + ": navigate • enter: open • esc: back"
 		page.rows = true
+		page.selected = m.pageSelection(m.pluginListCursor)
 		return page
 	}
 
 	defs := m.plugins.Schema(m.pluginSelected)
 	page.key = "plugin:" + m.pluginSelected
-	page.header = title + "\n\n" + accountEmailStyle.Render(m.pluginSelected) + "\n"
-	page.body = make([]string, len(defs))
+	page.title = settingsCategoryLabel(CategoryPlugins) + " › " + m.pluginSelected
+	body := make([]string, len(defs))
+	controls := make(map[int][]settingsControl)
 	for i, def := range defs {
-		selected := m.pluginSettingCursor == i
 		label := def.Label
 		if label == "" {
 			label = def.Key
 		}
 		val, _ := m.plugins.GetSettingValue(m.pluginSelected, def.Key)
-		line := fmt.Sprintf("%s: %s", label, formatDisplayValue(def.Type, val))
-		page.body[i] = m.contentItemStyle(selected).Render(m.contentCursor(selected) + line)
+		value := pluginValue(def.Type, val)
+		body[i] = settingsRow(label, ": "+value, m.rowSelected(m.pluginSettingCursor, i))
+		if def.Type == plugin.SettingBool {
+			controls[i] = switchControl(settingsRowLead+ansi.StringWidth(label+": "), value)
+		}
 	}
+	page.setBody(body)
 	page.focusTop, page.focusBot = m.pluginSettingCursor, m.pluginSettingCursor
 
 	if m.pluginEditing {
-		page.footer = "\n" + m.contentFocusStyle().Render("Edit "+m.pluginEditingKey) + "\n" +
-			m.pluginInput.View() + "\n\n" + helpStyle.Render("enter save • esc cancel")
+		page.note = lsStyles.accentBold.Render("Edit "+m.pluginEditingKey) + "\n" + m.pluginInput.View()
+		page.help = "enter: save • esc: cancel"
 		return page
 	}
 
+	// A bool's switch is a control: a click on it flips it.
+	page.controls = controls
 	page.rows = true
+	page.selected = m.pageSelection(m.pluginSettingCursor)
 	if m.pluginSettingCursor >= 0 && m.pluginSettingCursor < len(defs) {
-		if tip := defs[m.pluginSettingCursor].Description; tip != "" && !m.cfg.HideTips {
-			page.extra = "\n" + TipStyle.Render("Tip: "+tip)
-		}
+		page.extra = settingsTip(defs[m.pluginSettingCursor].Description, m.cfg.HideTips)
 	}
-	page.footer = "\n" + helpStyle.Render(navArrowsLabel()+" navigate • enter toggle/edit • "+cancelKey()+" back")
+	page.help = navArrowsLabel() + ": navigate • enter: toggle/edit • " + cancelKey() + ": back"
 	return page
+}
+
+// pluginValue draws a plugin setting's value: a switch for a boolean, else
+// its text in muted.
+func pluginValue(typ plugin.SettingType, v interface{}) string {
+	if typ == plugin.SettingBool {
+		on, _ := v.(bool)
+		return lsSwitch(on)
+	}
+	text := formatSettingValue(v)
+	if text == "" && typ == plugin.SettingString {
+		text = "(empty)"
+	}
+	return lsStyles.muted.Render(text)
 }
 
 func formatSettingValue(v interface{}) string {
@@ -221,21 +241,6 @@ func formatSettingValue(v interface{}) string {
 	default:
 		return fmt.Sprintf("%v", v)
 	}
-}
-
-func formatDisplayValue(typ plugin.SettingType, v interface{}) string {
-	if typ == plugin.SettingBool {
-		b, _ := v.(bool)
-		if b {
-			return "[x] on"
-		}
-		return "[ ] off"
-	}
-	s := formatSettingValue(v)
-	if s == "" && typ == plugin.SettingString {
-		return "(empty)"
-	}
-	return s
 }
 
 func pluralSettings(n int) string {

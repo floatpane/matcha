@@ -43,12 +43,19 @@ func SetUIProvider(p UIProvider) {
 // If no provider is set, or no override exists for the key, the standard i18n
 // translation is returned, preserving existing behaviour exactly.
 func overriddenT(key string) string {
-	if uiProvider != nil {
-		if val, ok := uiProvider.TextOverride(key); ok {
-			return val
-		}
+	if val, ok := textOverride(key); ok {
+		return val
 	}
 	return i18nT(key)
+}
+
+// textOverride returns the text a plugin set for key with
+// matcha.ui.set_text, if any.
+func textOverride(key string) (string, bool) {
+	if uiProvider == nil {
+		return "", false
+	}
+	return uiProvider.TextOverride(key)
 }
 
 // --- Banner override integration -----------------------------------------
@@ -187,8 +194,14 @@ func joinComponentBlocks(components []plugin.CustomComponent) string {
 // componentOverlayStyle gives floating custom components a subtle border so
 // they are visually distinct from the underlying content. Plugins that want a
 // different look can pre-style their content with matcha.style before passing
-// it to add_component.
-var componentOverlayStyle = lipgloss.NewStyle().
-	Border(lipgloss.RoundedBorder()).
-	BorderForeground(theme.ActiveTheme.AccentDark).
-	Padding(0, 1)
+// it to add_component. rebuildFormStyles rebuilds it when the theme changes.
+var componentOverlayStyle = newComponentOverlayStyle()
+
+// newComponentOverlayStyle builds componentOverlayStyle from the active
+// theme.
+func newComponentOverlayStyle() lipgloss.Style {
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(theme.ActiveTheme.AccentDark).
+		Padding(0, 1)
+}

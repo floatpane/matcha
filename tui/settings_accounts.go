@@ -1,10 +1,11 @@
 package tui
 
 import (
-	"fmt"
+	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 )
 
@@ -101,7 +102,7 @@ func (m *Settings) enterCryptoConfig() {
 	m.pgpPublicKeyInput.SetValue(acc.PGPPublicKey)
 	m.pgpPrivateKeyInput.SetValue(acc.PGPPrivateKey)
 	if acc.PGPKeySource == "" {
-		m.pgpKeySource = "file"
+		m.pgpKeySource = pgpKeySourceFile
 	} else {
 		m.pgpKeySource = acc.PGPKeySource
 	}
@@ -115,59 +116,139 @@ func (m *Settings) enterCryptoConfig() {
 	m.pgpPINInput.Blur()
 }
 
-// accountsPage lists the configured accounts followed by "Add New Account".
-func (m *Settings) accountsPage() settingsPage {
+// accountsPage lists the configured accounts followed by "Add New Account",
+// for a panel width cells wide inside. The rows are drawn when shown.
+func (m *Settings) accountsPage(width int) settingsPage {
 	if m.isCryptoConfig {
 		return m.cryptoPage()
 	}
 
-	header := titleStyle.Render(t("settings_accounts.title")) + "\n"
-	if len(m.cfg.Accounts) == 0 {
-		header += "\n" + accountEmailStyle.Render("  "+t("settings_accounts.no_accounts")) + "\n"
+	accounts, signatures, selected := m.cfg.Accounts, m.accountSignatures, m.pageSelection(m.accountsCursor)
+	header := ""
+	if len(accounts) == 0 {
+		header = lsStyles.muted.Render(t("settings_accounts.no_accounts")) + "\n"
 	}
-
-	body := make([]string, 0, len(m.cfg.Accounts)+1)
-	for i, account := range m.cfg.Accounts {
-		displayName := account.Email
-		if account.Name != "" {
-			displayName = fmt.Sprintf("%s (%s)", account.Name, account.FetchEmail)
-		}
-
-		providerInfo := account.ServiceProvider
-		if account.ServiceProvider == "custom" {
-			providerInfo = fmt.Sprintf("custom: %s", account.IMAPServer)
-		}
-
-		if account.SMIMECert != "" && account.SMIMEKey != "" {
-			providerInfo += " [S/MIME Configured]"
-		}
-		if account.PGPPublicKey != "" && account.PGPPrivateKey != "" {
-			providerInfo += " [PGP Configured]"
-		}
-		if config.HasAccountSignature(&account) {
-			providerInfo += " [Signature]"
-		}
-		if account.CatchAll {
-			providerInfo += " [Catch-All]"
-		}
-
-		line := fmt.Sprintf("%s - %s", displayName, accountEmailStyle.Render(providerInfo))
-
-		selected := m.accountsCursor == i
-		body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+line))
+	var inert []string
+	if m.accountsCursor == len(accounts) {
+		// The add row has no account to edit or delete: enter adds one.
+		inert = []string{keyEnter, "e", "s", "d"}
 	}
-
-	// Add Account option
-	selected := m.accountsCursor == len(m.cfg.Accounts)
-	body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+t("settings_accounts.add_account")))
-
 	return settingsPage{
 		key:      "accounts",
 		header:   header,
-		body:     body,
+		bodyLen:  len(accounts) + 1,
 		focusTop: m.accountsCursor,
 		focusBot: m.accountsCursor,
-		footer:   "\n" + helpStyle.Render(t("settings_accounts.help")),
+		help:     t("settings_accounts.help"),
+		inert:    inert,
 		rows:     true,
+		selected: selected,
+		line: func(i int) string {
+			if i == len(accounts) {
+				return settingsAddRow(t("settings_accounts.add_account"), i == selected)
+			}
+			return accountRow(accounts[i], signatures[accounts[i].ID], i == selected, settingsTextWidth(width))
+		},
 	}
+}
+
+// accountDetailSeparator joins the parts of an account's row.
+const accountDetailSeparator = " · "
+
+// accountRow draws an account's row with room cells for its text: its
+// name, then, muted, its address, where its mail comes from and what is
+// set up for it, all joined with accountDetailSeparator. An account without
+// a name is labelled with its address. A row too wide is cut with an
+// ellipsis (see fitAccountRow), so the name, then the address, are what
+// stay on screen.
+func accountRow(account config.Account, hasSignature, selected bool, room int) string {
+	label, details := account.Name, accountDetails(account, hasSignature)
+	if address := account.GetFetchEmail(); address != "" {
+		if label == "" {
+			label = address
+		} else {
+			details = append([]string{address}, details...)
+		}
+	}
+	rest := strings.Join(details, accountDetailSeparator)
+	if label != "" {
+		rest = accountDetailSeparator + rest
+	}
+	// Names and servers are typed by the user: a tab or a line break in
+	// one would break the row.
+	label, rest = fitAccountRow(labelSpaces.Replace(label), labelSpaces.Replace(rest), room)
+	if rest != "" {
+		rest = lsStyles.muted.Render(rest)
+	}
+	return settingsRow(label, rest, selected)
+}
+
+// fitAccountRow cuts the plain text of an account's row, its label and the
+// details after it, to room cells: what does not fit is replaced by an
+// ellipsis, which never follows a separator left dangling at the cut.
+func fitAccountRow(label, rest string, room int) (string, string) {
+	text := label + rest
+	if ansi.StringWidth(text) <= room {
+		return label, rest
+	}
+	// The text is plain, so what is kept is a prefix of it: the label cut
+	// short, or the label whole and the start of the details.
+	kept := strings.TrimRight(ansi.Truncate(text, max(0, room-1), ""), " ·")
+	if len(kept) <= len(label) {
+		return kept + hintEllipsis, ""
+	}
+	return label, kept[len(label):] + hintEllipsis
+}
+
+// accountDetails lists where an account's mail comes from (see
+// accountSource) and then, in the user's language, what is set up for it:
+// S/MIME, PGP, a signature of its own and catch-all.
+func accountDetails(account config.Account, hasSignature bool) []string {
+	details := []string{accountSource(account)}
+	if account.SMIMECert != "" && account.SMIMEKey != "" {
+		details = append(details, t("settings_accounts.smime"))
+	}
+	if account.PGPPublicKey != "" && account.PGPPrivateKey != "" {
+		details = append(details, t("settings_accounts.pgp"))
+	}
+	if hasSignature {
+		details = append(details, t("settings_accounts.signature"))
+	}
+	if account.CatchAll {
+		details = append(details, t("settings_accounts.catch_all"))
+	}
+	return details
+}
+
+// accountSource names where an account's mail comes from: the provider of
+// an IMAP account (gmail, outlook, icloud), "custom · <server>" for an
+// IMAP server of the user's own, or else the protocol (imap, jmap, pop3,
+// maildir), which is all a custom account without a server, or an account
+// on another protocol, has to show.
+func accountSource(account config.Account) string {
+	protocol := account.Protocol
+	if protocol == "" {
+		protocol = protocolIMAP
+	}
+	if protocol != protocolIMAP {
+		return protocol
+	}
+	switch account.ServiceProvider {
+	case "", config.ProviderCustom:
+		if server := strings.TrimSpace(account.IMAPServer); server != "" {
+			return config.ProviderCustom + accountDetailSeparator + server
+		}
+		return protocolIMAP
+	default:
+		return account.ServiceProvider
+	}
+}
+
+// settingsAddRow builds the row that adds an entry to a list: a plus in the
+// accent before the label.
+func settingsAddRow(label string, selected bool) string {
+	if selected {
+		label = lsStyles.bold.Render(label)
+	}
+	return selectionMarker(selected) + " " + lsStyles.mark.Render("+") + " " + label
 }

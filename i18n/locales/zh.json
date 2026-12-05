@@ -42,7 +42,26 @@
       "draft_saved": "草稿已保存",
       "invalid_email": "✗ 无效的电子邮件地址",
       "invalid_email_fields": "一个或多个电子邮件字段无效",
-      "recipient_required": "请至少添加一个收件人"
+      "recipient_required": "请至少添加一个收件人",
+      "from_placeholder": "发件人电子邮件地址。",
+      "new_message": "新邮件",
+      "switch_account": "切换",
+      "attach": "添加附件",
+      "sign_with": "{method} 签名",
+      "encrypt_with": "{method} 加密",
+      "select_account": "选择账户",
+      "wkd_missing": "以下收件人缺少 PGP 密钥：",
+      "wkd_download": "从 WKD 下载？",
+      "tip_from": "选择用于发送的账户。",
+      "tip_subject": "邮件的主题行。",
+      "tip_body": "邮件的正文内容。支持 Markdown 和 HTML。",
+      "tip_spelling": "拼写：{accept} 接受 • {next}/{prev} 切换 • {dismiss} 忽略",
+      "tip_signature": "您的电子邮件签名，将附加在邮件末尾。",
+      "tip_attachments": "Enter：添加文件 • ↑/↓：选择附件 • {remove}：移除所选",
+      "tip_encrypt_smime": "按空格键或Enter开启或关闭S/MIME加密。",
+      "tip_sign_smime": "按空格键或Enter开启或关闭S/MIME签名。",
+      "tip_sign_pgp": "按空格键或Enter开启或关闭PGP签名。",
+      "tip_encrypt_pgp": "按空格键或Enter开启或关闭PGP加密。"
     },
     "inbox": {
       "title": "收件箱",
@@ -65,7 +84,30 @@
       "mark_read": "标记为已读",
       "mark_unread": "标记为未读",
       "help_visual": "v: 视觉模式 • d: 删除 • a: 存档",
-      "help_navigation": "j/k: 导航 • enter: 打开 • r: 刷新"
+      "help_navigation": "j/k: 导航 • enter: 打开 • r: 刷新",
+      "threaded": "会话视图",
+      "search_title": "搜索邮件",
+      "searching": "正在搜索...",
+      "search_summary": {
+        "other": "{count} 个结果。按 Enter 应用，按 {Cancel} 关闭。"
+      },
+      "close_thread": "收起会话 ({count})",
+      "no_matches": "没有匹配的邮件"
+    },
+    "key_hints": {
+      "navigate": "导航",
+      "select": "选择",
+      "jump": "跳转",
+      "commands": "命令",
+      "quit": "退出",
+      "run": "执行",
+      "close": "关闭",
+      "open": "打开",
+      "folders": "文件夹",
+      "back": "返回",
+      "switch_pane": "切换窗格",
+      "close_preview": "关闭预览",
+      "accounts": "账户"
     },
     "choice": {
       "what_to_do": "您想做什么?",
@@ -77,6 +119,9 @@
       "drafts": "草稿",
       "help": "使用 {NavArrows} 导航,按 enter 选择,按 {Quit} 退出。",
       "unknown": "未知",
+      "account_count": {
+        "other": "{count} 个账户"
+      },
       "update_available": "可用更新: {latest} (已安装: {current}) — 运行 `matcha update` 进行升级"
     },
     "folder_inbox": {
@@ -87,8 +132,14 @@
       "move_multiple": {
         "other": "将 {count} 封邮件移动到文件夹:"
       },
-      "help": "{NavVim}: 导航  enter: 移动  {Cancel}: 取消",
-      "help_folders": "tab: 下一个文件夹 • shift+tab: 上一个文件夹 • m: 移动"
+      "help": "{NavArrows}: 导航  enter: 移动  {Cancel}: 取消",
+      "help_folders": "tab: 下一个文件夹 • shift+tab: 上一个文件夹 • m: 移动",
+      "filter_placeholder": "筛选文件夹...",
+      "no_matching_folders": "没有匹配的文件夹",
+      "hint_apply_filter": "应用筛选",
+      "hint_filter_folders": "筛选文件夹",
+      "hint_clear_filter": "清除筛选",
+      "hint_cancel": "取消"
     },
     "login": {
       "title": "电子邮件账户",
@@ -110,7 +161,79 @@
       "delete": "删除账户",
       "delete_confirm": "删除此账户?",
       "tip_protocol": "选择协议: imap (默认), jmap 或 pop3。",
-      "tip_app_password": "对于Gmail,请使用应用专用密码而不是常规密码。"
+      "tip_app_password": "对于Gmail,请使用应用专用密码而不是常规密码。",
+      "provider_label": "服务商",
+      "username_label": "用户名",
+      "send_as_label": "发件身份",
+      "auth_method_label": "认证方式",
+      "insecure_label": "不安全",
+      "catch_all_label": "全部接收",
+      "jmap_endpoint_label": "JMAP 地址",
+      "pop3_server_label": "POP3 服务器",
+      "maildir_path_label": "Maildir 路径",
+      "oauth2_note": "已选择 OAuth2 — 提交后将在浏览器中打开授权。",
+      "change_protocol": "协议",
+      "show_password": "显示密码",
+      "hide_password": "隐藏密码"
+    },
+    "setup": {
+      "next": "下一步",
+      "back": "返回",
+      "open": "打开",
+      "skip": "跳过",
+      "done": "完成",
+      "welcome_title": "欢迎使用 Matcha",
+      "features_title": "Matcha 能做什么",
+      "helper_title": "菜单栏助手",
+      "mailto_title": "mailto: 重定向",
+      "mouse_title": "鼠标支持",
+      "done_title": "一切就绪！",
+      "install_helper": "安装助手",
+      "skip_for_now": "暂时跳过",
+      "setup_mailto": "设置 mailto 重定向",
+      "enable_mouse": "启用鼠标支持 (y)",
+      "keyboard_only": "仅键盘 (n)",
+      "installing_helper": "正在安装…（将编译一个小型 Swift 应用）",
+      "setting_up": "正在设置…",
+      "helper_installed": "助手已安装！",
+      "mailto_configured": "mailto 重定向已配置！",
+      "install_failed": "安装失败：{error}",
+      "setup_failed": "设置失败：{error}",
+      "helper_skipped": "已跳过。稍后可运行 'matcha helper install'。",
+      "mailto_skipped": "已跳过。稍后可运行 'matcha setup-mailto'。",
+      "tour_welcome_title": "欢迎使用 Matcha！",
+      "tour_navigate_title": "浏览收件箱",
+      "tour_open_title": "打开邮件",
+      "tour_read_title": "阅读与回复",
+      "tour_power_title": "高级功能",
+      "tour_step": "第 {step} 步，共 {total} 步",
+      "move_down": "向下移动",
+      "move_up": "向上移动",
+      "open_email": "打开邮件",
+      "back_to_inbox": "返回收件箱",
+      "welcome_text": "一款快速、以键盘操作为主的邮件客户端，直接运行在您的终端里。",
+      "welcome_steps": "只需几步即可完成设置。",
+      "feature_accounts": "多账户 — IMAP、JMAP、POP3 和本地 Maildir",
+      "feature_threads": "会话串显示与分栏阅读",
+      "feature_plugins": "Lua 插件系统 — 自动化、扩展与自定义",
+      "feature_themes": "主题，支持自动跟随 macOS 外观",
+      "feature_encryption": "PGP 加密与使用主密码的安全模式",
+      "feature_spellcheck": "撰写时的拼写检查与建议",
+      "feature_search": "对所有邮件进行全文搜索",
+      "feature_contacts": "从 macOS 通讯录同步联系人",
+      "helper_text": "macOS 助手会在菜单栏添加一个 🍵 图标，显示未读邮件数并发送原生通知 — 无需打开终端。",
+      "mailto_text": "将 Matcha 注册为默认的 mailto: 处理程序，点击邮件链接时会自动在终端中打开撰写窗口。",
+      "mailto_mail_app": "打开 Mail.app → 设置 → 通用，将“默认电子邮件阅读器”设为 MatchaMail。",
+      "mouse_text": "要启用鼠标支持吗？单击选择，滚动浏览，双击打开邮件。",
+      "mouse_later": "之后可在 {path} 中更改。",
+      "done_text": "Matcha 已准备就绪。收件箱正等着您 — 享受这份宁静吧。",
+      "tour_welcome_text": "这是您的收件箱 — 所有邮件都会按日期排序显示在这里。",
+      "tour_unread_text": "未读邮件以粗体显示并带有圆点标记，已读邮件则显示为暗色。",
+      "tour_navigate_text": "使用以下按键在邮件之间移动：",
+      "tour_try_text": "试试看 — 选中的行已在上方高亮显示。",
+      "tour_open_text": "按 enter 打开并阅读选中的邮件。",
+      "tour_read_text": "在邮件视图中：",
+      "tour_power_text": "一切就绪。距离您真正的收件箱只差一步。"
     },
     "settings": {
       "title": "设置",
@@ -135,7 +258,12 @@
       "title": "账户设置",
       "no_accounts": "未配置账户。",
       "add_account": "添加新账户",
-      "help": "↑/↓: 导航 • enter: 编辑加密配置 • e: 编辑服务器 • s: 编辑签名 • d: 删除"
+      "help": "↑/↓: 导航 • enter: 编辑加密配置 • e: 编辑服务器 • s: 编辑签名 • d: 删除",
+      "delete_confirm": "删除账户？",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "签名",
+      "catch_all": "全部接收"
     },
     "settings_theme": {
       "title": "主题",
@@ -174,7 +302,8 @@
       "show_cc_bcc_by_default": "默认显示CC/BCC",
       "on": "开",
       "off": "关",
-      "restart_required": "需要重新启动以应用语言更改"
+      "restart_required": "需要重新启动以应用语言更改",
+      "help": "↑/↓: 导航 • enter/空格: 切换/编辑"
     },
     "settings_encryption": {
       "title": "应用加密",
@@ -195,14 +324,34 @@
       "strength_strong": "强",
       "error_empty": "密码不能为空",
       "error_mismatch": "密码不匹配",
-      "help": "tab: 下一项 • enter: 保存"
+      "help": "tab: 下一项 • enter: 保存",
+      "help_enabled": "enter: 禁用"
     },
     "password_prompt": {
       "title": "Matcha已锁定",
       "enter_password": "输入您的密码",
       "error_empty": "密码不能为空",
       "error_incorrect": "密码错误",
-      "help": "enter: 解锁 • ctrl+c: 退出"
+      "help": "enter: 解锁 • ctrl+c: 退出",
+      "verifying": "正在验证…"
+    },
+    "editor": {
+      "save": "保存",
+      "next_field": "下一项",
+      "back": "返回",
+      "accept": "接受",
+      "save_back": "保存并返回",
+      "name_label": "名称",
+      "email_label": "电子邮件",
+      "addresses_label": "地址",
+      "addresses_note": "用逗号分隔地址。",
+      "add_contact": "添加联系人",
+      "edit_contact": "编辑联系人",
+      "add_mailing_list": "添加邮件列表",
+      "edit_mailing_list": "编辑邮件列表",
+      "signature_title": "邮件签名",
+      "signature_note": "此签名将附加到您的邮件中。",
+      "close_list": "关闭列表"
     },
     "email_view": {
       "from": "发件人",
@@ -219,7 +368,14 @@
       "forward": "转发",
       "delete": "删除",
       "archive": "存档",
-      "help": "r: 回复 • f: 转发 • d: 删除 • a: 存档 • esc: 返回"
+      "help": "r: 回复 • f: 转发 • d: 删除 • a: 存档 • esc: 返回",
+      "no_subject": "(无主题)",
+      "encrypted": "已加密",
+      "verified": "已验证",
+      "untrusted": "不受信任",
+      "unverified": "未验证",
+      "patch": "补丁",
+      "original_message": "原始邮件"
     },
     "calendar": {
       "title": "日历",
@@ -240,7 +396,41 @@
       "install_confirm": "安装 {title}？",
       "install_author": "作者：{author}",
       "unverified_warning": "未验证的作者。安装风险自负。",
-      "help": "{NavVim}: 导航 • enter: 安装 • d: 删除 • {Cancel}: 返回"
+      "help": "{NavArrows}: 导航 • enter: 安装 • d: 删除 • {Cancel}: 返回"
+    },
+    "drafts": {
+      "title": "草稿",
+      "no_subject": "(无主题)",
+      "no_recipient": "(无收件人)",
+      "to": "收件人：{to}",
+      "empty": "没有已保存的草稿。",
+      "no_matches": "没有符合筛选条件的草稿。",
+      "filter_placeholder": "筛选草稿",
+      "delete_confirm": "删除此草稿？",
+      "open": "打开",
+      "delete": "删除",
+      "apply_filter": "应用筛选",
+      "cancel_filter": "取消",
+      "clear_filter": "清除筛选",
+      "back": "返回"
+    },
+    "filepicker": {
+      "title": "选择文件",
+      "save_title": "导出邮件 — 选择保存位置",
+      "go_to": "转到：",
+      "go_to_placeholder": "输入路径并按 Enter...",
+      "go_to_hint": "转到路径",
+      "go_to_help": "enter: 转到路径 • esc: 取消",
+      "export_as": "导出为：",
+      "filename_placeholder": "文件名...",
+      "no_filename": "(空)",
+      "empty_dir": "(空目录)",
+      "no_subdirs": "(没有子目录 — 按 's' 保存在此处)",
+      "help": "↑/↓: 导航 • enter: 选择 • backspace: 上一级 • /: 转到路径 • ~: 主目录 • h: {hidden} • esc: 取消",
+      "save_help": "↑/↓: 导航 • enter: 打开目录 • s: 输入文件名 • backspace: 上一级 • ~: 主目录 • h: {hidden} • esc: 取消",
+      "save_editing_help": "enter: 保存 • esc: 取消编辑",
+      "show_hidden": "显示隐藏文件",
+      "hide_hidden": "不显示隐藏文件"
     },
     "time": {
       "just_now": "刚刚",
@@ -271,7 +461,16 @@
       },
       "in_day": {
         "other": "{count} 天后"
-      }
+      },
+      "short_now": "刚刚",
+      "short_minute": "{count}分钟",
+      "short_hour": "{count}小时",
+      "short_day": "{count}天"
+    },
+    "toast": {
+      "warning": "警告",
+      "info": "提示",
+      "undo": "撤销"
     }
   }
 }

@@ -7,7 +7,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/internal/logging"
-	"github.com/floatpane/matcha/theme"
 )
 
 type LogPanel struct {
@@ -40,18 +39,20 @@ func (p *LogPanel) View() string {
 	}
 
 	header := lipgloss.NewStyle().
-		Foreground(theme.ActiveTheme.Accent).
+		Foreground(ui.AccentStrong).
 		Bold(true).
 		Render("[" + t("common.logs") + "]")
+	// The rule is drawn as text, so it takes a foreground color: a border
+	// color on a style without a border colors nothing.
 	separator := lipgloss.NewStyle().
-		BorderForeground(theme.ActiveTheme.Secondary).
+		Foreground(ui.Border).
 		Render(strings.Repeat("─", p.width))
 	body := header + "\n" + strings.Join(lines, "\n")
 	content := lipgloss.NewStyle().
 		Width(p.width).
 		Height(innerHeight).
 		MaxHeight(innerHeight).
-		Foreground(theme.ActiveTheme.SubtleText).
+		Foreground(ui.FgMuted).
 		Render(body)
 
 	return lipgloss.JoinVertical(lipgloss.Left, separator, content)

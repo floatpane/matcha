@@ -812,8 +812,9 @@ type GoToSetupGuideMsg struct{}
 // SetupGuideDoneMsg signals that the user completed (or dismissed) the setup guide.
 type SetupGuideDoneMsg struct{}
 
-// MouseSupportChosenMsg is dispatched from the Choice screen when the user
-// answers the "enable mouse support?" startup question.
+// MouseSupportChosenMsg is dispatched when the user turns mouse support on
+// or off: by answering the setup guide's mouse step, or with the Mouse
+// Support option of Settings → General. The root saves the choice.
 type MouseSupportChosenMsg struct {
 	Enabled bool
 }

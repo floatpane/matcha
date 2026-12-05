@@ -26,6 +26,14 @@ type Theme struct {
 	Link       color.Color `json:"-"`
 	Directory  color.Color `json:"-"`
 	Contrast   color.Color `json:"-"`
+
+	// Border, SelectionBg and HoverBg are optional overrides for the idle
+	// panel border, the selected row background and the hovered row
+	// background. Nil means the UI derives them from the other colors and
+	// the terminal background, which suits most themes.
+	Border      color.Color `json:"-"`
+	SelectionBg color.Color `json:"-"`
+	HoverBg     color.Color `json:"-"`
 }
 
 // themeJSON is the JSON-serializable form of Theme using string color values.
@@ -44,6 +52,26 @@ type themeJSON struct {
 	Link       string `json:"link"`
 	Directory  string `json:"directory"`
 	Contrast   string `json:"contrast"`
+
+	// Optional keys; empty (or missing) means derived by the UI.
+	Border      string `json:"border,omitempty"`
+	SelectionBg string `json:"selection_bg,omitempty"`
+	HoverBg     string `json:"hover_bg,omitempty"`
+}
+
+// optionalColor parses an optional theme color. Unlike the required keys,
+// an empty or unparsable value yields nil, so the UI derives the color
+// instead of drawing with no color at all (an invisible selection).
+func optionalColor(s string) color.Color {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	c := lipgloss.Color(s)
+	if _, invalid := c.(lipgloss.NoColor); invalid {
+		return nil
+	}
+	return c
 }
 
 func themeFromJSON(j themeJSON) Theme {
@@ -62,6 +90,10 @@ func themeFromJSON(j themeJSON) Theme {
 		Link:       lipgloss.Color(j.Link),
 		Directory:  lipgloss.Color(j.Directory),
 		Contrast:   lipgloss.Color(j.Contrast),
+
+		Border:      optionalColor(j.Border),
+		SelectionBg: optionalColor(j.SelectionBg),
+		HoverBg:     optionalColor(j.HoverBg),
 	}
 }
 

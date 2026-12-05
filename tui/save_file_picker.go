@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,14 +9,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-)
-
-var (
-	savePickerItemStyle         = lipgloss.NewStyle().PaddingLeft(2)
-	savePickerSelectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("42"))
-	savePickerDirectoryStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("34"))
-	savePickerInputStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
 )
 
 // SaveFileSelectedMsg is emitted when the user confirms a save path.
@@ -38,17 +29,15 @@ type SaveFilePicker struct {
 	showHidden      bool
 	filenameInput   textinput.Model
 	editingFilename bool
-
-	lastClickTime time.Time
-	lastClickIdx  int
+	mouse           pickerMouse
 }
 
 // NewSaveFilePicker creates a save file picker starting at the given directory
 // with an optional suggested filename.
 func NewSaveFilePicker(startDir string, suggestedFilename string) *SaveFilePicker {
 	pi := textinput.New()
-	pi.Placeholder = "filename..."
-	pi.Prompt = "Export as: "
+	pi.Placeholder = t("filepicker.filename_placeholder")
+	pi.Prompt = t("filepicker.export_as") + " "
 	pi.CharLimit = 255
 	pi.SetValue(suggestedFilename)
 	pi.SetStyles(ThemedTextInputStyles())
@@ -56,16 +45,16 @@ func NewSaveFilePicker(startDir string, suggestedFilename string) *SaveFilePicke
 	fp := &SaveFilePicker{
 		currentPath:   startDir,
 		filenameInput: pi,
-		lastClickIdx:  -1,
 	}
 	fp.readDir()
+	fp.resize()
 	return fp
 }
 
 func (m *SaveFilePicker) readDir() {
 	m.cursor = 0
 	m.offset = 0
-	m.lastClickIdx = -1
+	m.mouse.clicks = clickTracker{}
 	files, err := os.ReadDir(m.currentPath)
 	if err != nil {
 		m.items = []fs.DirEntry{}
@@ -90,82 +79,94 @@ func (m *SaveFilePicker) readDir() {
 	m.items = dirs
 }
 
+// Init starts nothing.
 func (m *SaveFilePicker) Init() tea.Cmd {
 	return nil
 }
 
+// resize fits the filename input to the input row.
+func (m *SaveFilePicker) resize() {
+	w, h := lsScreenSize(m.width, m.height)
+	m.filenameInput.SetWidth(pickerInputWidth(pickerGeometry(w, h, "", nil), m.filenameInput.Prompt))
+}
+
+// Update handles the message, then scrolls the list as far as needed to
+// keep the cursor in view.
 func (m *SaveFilePicker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	cmd := m.update(msg)
+	m.offset, _ = pickerWindowOf(m.offset, m.cursor, len(m.items), m.frame().listRows)
+	return m, cmd
+}
+
+// update handles the size, the mouse and the keys.
+func (m *SaveFilePicker) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		if w := pickerInnerWidth(m.width); w > 0 {
-			m.filenameInput.SetWidth(max(1, w-lipgloss.Width(m.filenameInput.Prompt)-1))
-		}
+		m.resize()
 
 	case tea.MouseWheelMsg:
 		if !m.editingFilename {
 			m.cursor = pickerWheel(msg, m.cursor, len(m.items))
 		}
-		return m, nil
 
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || m.editingFilename {
-			return m, nil
+		return m.handleClick(msg)
+
+	case tea.MouseMotionMsg:
+		f := m.frame()
+		if offset, ok := m.mouse.drag(f, msg.Y); ok {
+			m.offset, m.cursor = pickerScroll(offset, m.cursor, len(m.items), f.listRows)
 		}
-		top, start, end := m.listLayout()
-		idx := start + msg.Y - top
-		if msg.Y < top || idx >= end {
-			return m, nil
-		}
-		m.cursor = idx
-		if pickerDoubleClicked(&m.lastClickTime, &m.lastClickIdx, idx) {
-			m.openSelected()
-		}
-		return m, nil
+
+	case tea.MouseReleaseMsg:
+		m.mouse.bar.Release()
 
 	case tea.KeyPressMsg:
-		// Filename input mode
 		if m.editingFilename {
-			return m, m.updateFilenameInput(msg)
+			return m.updateFilenameInput(msg)
 		}
-
-		// Normal browsing mode
-		switch msg.String() {
-		case "up", "k":
-			if len(m.items) > 0 {
-				m.cursor = (m.cursor - 1 + len(m.items)) % len(m.items)
-			}
-		case keyDown, "j":
-			if len(m.items) > 0 {
-				m.cursor = (m.cursor + 1) % len(m.items)
-			}
-		case "enter":
-			m.openSelected()
-		case "s":
-			// Start editing the filename
-			m.editingFilename = true
-			m.filenameInput.Focus()
-			return m, nil
-		case "h":
-			m.showHidden = !m.showHidden
-			m.readDir()
-		case "backspace":
-			parentDir := filepath.Dir(m.currentPath)
-			if parentDir != m.currentPath {
-				m.currentPath = parentDir
-				m.readDir()
-			}
-		case "~":
-			if home, err := os.UserHomeDir(); err == nil {
-				m.currentPath = home
-				m.readDir()
-			}
-		case "esc", "q":
-			return m, func() tea.Msg { return CancelFilePickerMsg{} }
-		}
+		return m.handleKey(msg)
 	}
-	return m, nil
+	return nil
+}
+
+// handleKey handles a key while browsing.
+func (m *SaveFilePicker) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "up", "k":
+		if len(m.items) > 0 {
+			m.cursor = (m.cursor - 1 + len(m.items)) % len(m.items)
+		}
+	case keyDown, "j":
+		if len(m.items) > 0 {
+			m.cursor = (m.cursor + 1) % len(m.items)
+		}
+	case keyEnter:
+		m.openSelected()
+	case "s":
+		// Start editing the filename
+		m.editingFilename = true
+		m.filenameInput.Focus()
+	case "h":
+		m.showHidden = !m.showHidden
+		m.readDir()
+	case "backspace":
+		parentDir := filepath.Dir(m.currentPath)
+		if parentDir != m.currentPath {
+			m.currentPath = parentDir
+			m.readDir()
+		}
+	case "~":
+		if home, err := os.UserHomeDir(); err == nil {
+			m.currentPath = home
+			m.readDir()
+		}
+	case "esc", "q":
+		return func() tea.Msg { return CancelFilePickerMsg{} }
+	}
+	return nil
 }
 
 // updateFilenameInput handles keys while the filename is being edited: enter
@@ -203,77 +204,85 @@ func (m *SaveFilePicker) openSelected() {
 	}
 }
 
-// headerLines renders the rows above the directory list (title, path,
-// filename, and a blank line).
-func (m *SaveFilePicker) headerLines() []string {
-	width := pickerInnerWidth(m.width)
-	lines := []string{
-		fitPickerLine(titleStyle.Render("Export Email — Choose Save Location"), width),
-		pickerPathLine(m.currentPath, width),
-	}
+// help is the key help: how to finish the filename being typed, or how to
+// browse.
+func (m *SaveFilePicker) help() string {
 	if m.editingFilename {
-		lines = append(lines, fitPickerLine(m.filenameInput.View(), width))
-	} else {
+		return t("filepicker.save_editing_help")
+	}
+	return tpl("filepicker.save_help", map[string]interface{}{"hidden": hiddenToggleLabel(m.showHidden)})
+}
+
+// frame lays the picker out at its current size.
+func (m *SaveFilePicker) frame() pickerFrame {
+	w, h := lsScreenSize(m.width, m.height)
+	f := pickerGeometry(w, h, t("filepicker.save_title"), hintsFromHelp(m.help()))
+	f.setWindow(m.offset, m.cursor, len(m.items))
+	return f
+}
+
+// handleClick acts on a left click: it presses the key of a hint, starts
+// editing the filename, scrolls with the scrollbar, or selects a directory
+// (and enters it on a double click).
+func (m *SaveFilePicker) handleClick(msg tea.MouseClickMsg) tea.Cmd {
+	if msg.Button != tea.MouseLeft {
+		return nil
+	}
+	f := m.frame()
+	target := f.targetAt(msg.X, msg.Y, m.editingFilename)
+	switch target.kind {
+	case pickerTargetHint:
+		return hintPressCmd(f.hints[target.index].Press)
+	case pickerTargetInput:
+		return hintPressCmd("s")
+	case pickerTargetScrollbar:
+		m.offset, m.cursor = pickerScroll(m.mouse.press(f, msg.Y), m.cursor, len(m.items), f.listRows)
+	case pickerTargetEntry:
+		m.cursor = target.index
+		if m.mouse.clicks.Double(target.index, time.Now()) {
+			m.openSelected()
+		}
+	case pickerTargetNone:
+	}
+	return nil
+}
+
+// Hover highlights what lies under the pointer (see Hoverer).
+func (m *SaveFilePicker) Hover(x, y int) bool {
+	return m.mouse.hover(m.frame(), m.editingFilename, x, y)
+}
+
+// PointerShape asks for the pointer hand over what a click acts on.
+func (m *SaveFilePicker) PointerShape() string {
+	return m.mouse.shape(m.frame(), m.editingFilename)
+}
+
+// View draws the picker at exactly its size: the directory, the filename
+// and the subdirectories in a panel, and the key help. It only reads the
+// model.
+func (m *SaveFilePicker) View() tea.View {
+	f := m.frame()
+	hover := m.mouse.target(f, m.editingFilename)
+	input := "  " + m.filenameInput.View()
+	if !m.editingFilename {
 		filename := m.filenameInput.Value()
 		if filename == "" {
-			filename = "(empty)"
+			filename = lsStyles.faint.Render(t("filepicker.no_filename"))
 		}
-		lines = append(lines, fitPickerLine(fmt.Sprintf("  %s%s", savePickerInputStyle.Render("Export as: "), filename), width))
+		input = paintRow("  "+lsStyles.muted.Render(m.filenameInput.Prompt)+filename, f.listW, false, hover.kind == pickerTargetInput)
 	}
-	return append(lines, "")
-}
+	head := []string{pickerPathLine(m.currentPath, f.listW), input}
 
-// helpView renders the help text wrapped to the screen.
-func (m *SaveFilePicker) helpView() string {
-	text := "enter: save • esc: cancel editing"
-	if !m.editingFilename {
-		hiddenLabel := "show"
-		if m.showHidden {
-			hiddenLabel = "hide"
-		}
-		text = fmt.Sprintf("↑/↓: navigate • enter: open dir • s: type filename • backspace: up • ~: home • h: %s hidden • esc: cancel", hiddenLabel)
-	}
-	return helpStyle.Render(wrapBlock(text, pickerInnerWidth(m.width)))
-}
-
-// listLayout returns the screen row of the first visible directory and the
-// range of directories on screen. The view and mouse handling share it.
-func (m *SaveFilePicker) listLayout() (top, start, end int) {
-	header := len(m.headerLines())
-	visible := len(m.items)
-	if m.height > 0 {
-		// One blank line separates the list from the help text.
-		visible = m.height - docStyle.GetVerticalMargins() - header - 1 - blockHeight(m.helpView())
-	}
-	start, end = pickerWindow(&m.offset, m.cursor, len(m.items), visible)
-	return docStyle.GetMarginTop() + header, start, end
-}
-
-func (m *SaveFilePicker) View() tea.View {
-	width := pickerInnerWidth(m.width)
-	lines := m.headerLines()
-
-	_, start, end := m.listLayout()
-	for i := start; i < end; i++ {
-		item := m.items[i]
-		cursor := "  "
-		if m.cursor == i {
-			cursor = "▌ "
-		}
-
-		line := fmt.Sprintf("%s%s", cursor, savePickerDirectoryStyle.Render(item.Name()+"/"))
-		if m.cursor == i {
-			line = savePickerSelectedItemStyle.Render(line)
-		} else {
-			line = savePickerItemStyle.Render(line)
-		}
-		lines = append(lines, fitPickerLine(line, width))
-	}
-
+	var entries []string
 	if len(m.items) == 0 {
-		lines = append(lines, fitPickerLine(savePickerInputStyle.Render("  (no subdirectories — press 's' to save here)"), width))
+		entries = pickerNote(t("filepicker.no_subdirs"), f.listW)
 	}
-
-	lines = append(lines, "", m.helpView())
-	return tea.NewView(docStyle.Render(strings.Join(lines, "\n")))
+	room := max(0, f.listW-pickerRowLead)
+	for i := f.start; i < f.end; i++ {
+		selected := i == m.cursor
+		name := lsStyles.directory.Bold(selected).Render(fitLabel(m.items[i].Name()+"/", room))
+		hovered := hover == pickerTarget{kind: pickerTargetEntry, index: i}
+		entries = append(entries, paintRow(selectionMarker(selected)+" "+name, f.listW, selected, hovered))
+	}
+	return tea.NewView(f.render(head, entries, m.mouse.bar, hover))
 }

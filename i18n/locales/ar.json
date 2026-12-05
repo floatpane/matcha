@@ -42,7 +42,26 @@
       "draft_saved": "تم حفظ المسودة",
       "invalid_email": "✗ عنوان بريد إلكتروني غير صالح",
       "invalid_email_fields": "حقل بريد إلكتروني واحد أو أكثر غير صالح",
-      "recipient_required": "أضف مستلمًا واحدًا على الأقل"
+      "recipient_required": "أضف مستلمًا واحدًا على الأقل",
+      "from_placeholder": "عنوان البريد الإلكتروني للمرسل.",
+      "new_message": "رسالة جديدة",
+      "switch_account": "تبديل",
+      "attach": "إرفاق",
+      "sign_with": "توقيع {method}",
+      "encrypt_with": "تشفير {method}",
+      "select_account": "اختر الحساب",
+      "wkd_missing": "مفاتيح PGP مفقودة لـ:",
+      "wkd_download": "هل تريد التنزيل من WKD؟",
+      "tip_from": "اختر الحساب الذي سترسل منه.",
+      "tip_subject": "سطر موضوع رسالتك.",
+      "tip_body": "المحتوى الرئيسي لرسالتك. يدعم Markdown وHTML.",
+      "tip_spelling": "الإملاء: {accept} قبول • {next}/{prev} تنقل • {dismiss} تجاهل",
+      "tip_signature": "توقيع بريدك الإلكتروني. سيُضاف إلى نهاية الرسالة.",
+      "tip_attachments": "Enter: إضافة ملف • ↑/↓: اختيار مرفق • {remove}: إزالة المحدد",
+      "tip_encrypt_smime": "اضغط Space أو Enter لتشغيل تشفير S/MIME أو إيقافه.",
+      "tip_sign_smime": "اضغط Space أو Enter لتشغيل توقيع S/MIME أو إيقافه.",
+      "tip_sign_pgp": "اضغط Space أو Enter لتشغيل توقيع PGP أو إيقافه.",
+      "tip_encrypt_pgp": "اضغط Space أو Enter لتشغيل تشفير PGP أو إيقافه."
     },
     "inbox": {
       "title": "صندوق الوارد",
@@ -65,7 +84,35 @@
       "mark_read": "وضع علامة كمقروء",
       "mark_unread": "وضع علامة كغير مقروء",
       "help_visual": "v: الوضع المرئي • d: حذف • a: أرشفة",
-      "help_navigation": "j/k: التنقل • enter: فتح • r: تحديث"
+      "help_navigation": "j/k: التنقل • enter: فتح • r: تحديث",
+      "threaded": "محادثات",
+      "search_title": "البحث في البريد",
+      "searching": "جاري البحث...",
+      "search_summary": {
+        "zero": "لا توجد نتائج. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "one": "نتيجة واحدة. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "two": "نتيجتان. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "few": "{count} نتائج. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "many": "{count} نتيجة. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "other": "{count} نتيجة. اضغط Enter للتطبيق و{Cancel} للإغلاق."
+      },
+      "close_thread": "إغلاق المحادثة ({count})",
+      "no_matches": "لا توجد رسائل مطابقة"
+    },
+    "key_hints": {
+      "navigate": "التنقل",
+      "select": "اختيار",
+      "jump": "القفز",
+      "commands": "الأوامر",
+      "quit": "خروج",
+      "run": "تشغيل",
+      "close": "إغلاق",
+      "open": "فتح",
+      "folders": "المجلدات",
+      "back": "رجوع",
+      "switch_pane": "تبديل اللوحة",
+      "close_preview": "إغلاق المعاينة",
+      "accounts": "الحسابات"
     },
     "choice": {
       "what_to_do": "ماذا تريد أن تفعل؟",
@@ -77,6 +124,13 @@
       "drafts": "المسودات",
       "help": "استخدم {NavArrows} للتنقل، enter للاختيار، و{Quit} للخروج.",
       "unknown": "غير معروف",
+      "account_count": {
+        "one": "حساب واحد",
+        "two": "حسابان",
+        "few": "{count} حسابات",
+        "many": "{count} حساباً",
+        "other": "{count} حساب"
+      },
       "update_available": "تحديث متاح: {latest} (المثبت: {current}) — قم بتشغيل `matcha update` للترقية"
     },
     "folder_inbox": {
@@ -90,8 +144,14 @@
         "many": "نقل {count} رسالة بريد إلكتروني إلى المجلد:",
         "other": "نقل {count} رسالة بريد إلكتروني إلى المجلد:"
       },
-      "help": "{NavVim}: التنقل  enter: نقل  {Cancel}: إلغاء",
-      "help_folders": "tab: المجلد التالي • shift+tab: المجلد السابق • m: نقل"
+      "help": "{NavArrows}: التنقل  enter: نقل  {Cancel}: إلغاء",
+      "help_folders": "tab: المجلد التالي • shift+tab: المجلد السابق • m: نقل",
+      "filter_placeholder": "تصفية المجلدات...",
+      "no_matching_folders": "لا توجد مجلدات مطابقة",
+      "hint_apply_filter": "تطبيق التصفية",
+      "hint_filter_folders": "تصفية المجلدات",
+      "hint_clear_filter": "مسح التصفية",
+      "hint_cancel": "إلغاء"
     },
     "login": {
       "title": "حسابات البريد الإلكتروني",
@@ -113,7 +173,79 @@
       "delete": "حذف الحساب",
       "delete_confirm": "حذف هذا الحساب؟",
       "tip_protocol": "اختر البروتوكول: imap (افتراضي)، jmap، أو pop3.",
-      "tip_app_password": "بالنسبة لـ Gmail، استخدم كلمة مرور التطبيق بدلاً من كلمة المرور العادية."
+      "tip_app_password": "بالنسبة لـ Gmail، استخدم كلمة مرور التطبيق بدلاً من كلمة المرور العادية.",
+      "provider_label": "المزوّد",
+      "username_label": "اسم المستخدم",
+      "send_as_label": "الإرسال باسم",
+      "auth_method_label": "طريقة المصادقة",
+      "insecure_label": "غير آمن",
+      "catch_all_label": "استقبال الكل",
+      "jmap_endpoint_label": "عنوان JMAP",
+      "pop3_server_label": "خادم POP3",
+      "maildir_path_label": "مسار Maildir",
+      "oauth2_note": "تم اختيار OAuth2 — سيُفتح التفويض في المتصفح بعد الإرسال.",
+      "change_protocol": "البروتوكول",
+      "show_password": "إظهار كلمة المرور",
+      "hide_password": "إخفاء كلمة المرور"
+    },
+    "setup": {
+      "next": "التالي",
+      "back": "رجوع",
+      "open": "فتح",
+      "skip": "تخطٍّ",
+      "done": "إنهاء",
+      "welcome_title": "مرحبًا بك في Matcha",
+      "features_title": "ما يمكن أن يفعله Matcha",
+      "helper_title": "مساعد شريط القوائم",
+      "mailto_title": "إعادة توجيه mailto:",
+      "mouse_title": "دعم الفأرة",
+      "done_title": "كل شيء جاهز!",
+      "install_helper": "تثبيت المساعد",
+      "skip_for_now": "تخطٍّ حاليًا",
+      "setup_mailto": "إعداد إعادة توجيه mailto",
+      "enable_mouse": "تفعيل دعم الفأرة (y)",
+      "keyboard_only": "لوحة المفاتيح فقط (n)",
+      "installing_helper": "جارٍ التثبيت… (يتم تجميع تطبيق Swift صغير)",
+      "setting_up": "جارٍ الإعداد…",
+      "helper_installed": "تم تثبيت المساعد!",
+      "mailto_configured": "تم إعداد إعادة توجيه mailto!",
+      "install_failed": "فشل التثبيت: {error}",
+      "setup_failed": "فشل الإعداد: {error}",
+      "helper_skipped": "تم التخطي. يمكنك تشغيل 'matcha helper install' لاحقًا.",
+      "mailto_skipped": "تم التخطي. يمكنك تشغيل 'matcha setup-mailto' لاحقًا.",
+      "tour_welcome_title": "مرحبًا بك في Matcha!",
+      "tour_navigate_title": "التنقل في صندوق الوارد",
+      "tour_open_title": "فتح رسالة",
+      "tour_read_title": "القراءة والرد",
+      "tour_power_title": "ميزات متقدمة",
+      "tour_step": "الخطوة {step} من {total}",
+      "move_down": "التحرك للأسفل",
+      "move_up": "التحرك للأعلى",
+      "open_email": "فتح الرسالة",
+      "back_to_inbox": "العودة إلى صندوق الوارد",
+      "welcome_text": "عميل بريد إلكتروني سريع يُدار من لوحة المفاتيح ويعمل مباشرة في الطرفية.",
+      "welcome_steps": "لنُعدّ كل شيء في بضع خطوات.",
+      "feature_accounts": "حسابات متعددة — IMAP وJMAP وPOP3 وMaildir المحلي",
+      "feature_threads": "محادثات مجمّعة في سلاسل وقراءة في جزء مقسوم",
+      "feature_plugins": "نظام إضافات بلغة Lua — للأتمتة والتوسيع والتخصيص",
+      "feature_themes": "سمات، مع مزامنة تلقائية مع مظهر macOS",
+      "feature_encryption": "تشفير PGP ووضع آمن بكلمة مرور رئيسية",
+      "feature_spellcheck": "تدقيق إملائي مع اقتراحات أثناء الكتابة",
+      "feature_search": "بحث في النص الكامل لكل بريدك",
+      "feature_contacts": "مزامنة جهات الاتصال من تطبيق جهات الاتصال في macOS",
+      "helper_text": "يضيف مساعد macOS أيقونة 🍵 إلى شريط القوائم تعرض عدد الرسائل غير المقروءة وترسل إشعارات أصلية — دون فتح الطرفية.",
+      "mailto_text": "سجّل Matcha معالجًا افتراضيًا لروابط mailto: حتى يفتح النقر على روابط البريد الإلكتروني نافذة إنشاء رسالة في الطرفية تلقائيًا.",
+      "mailto_mail_app": "افتح Mail.app → الإعدادات → عام واختر MatchaMail قارئًا افتراضيًا للبريد الإلكتروني.",
+      "mouse_text": "هل تريد تفعيل دعم الفأرة؟ انقر للتحديد، ومرّر للتنقل، وانقر نقرًا مزدوجًا لفتح الرسائل.",
+      "mouse_later": "يمكنك تغيير ذلك لاحقًا من {path}.",
+      "done_text": "Matcha جاهز. صندوق الوارد بانتظارك — استمتع بالهدوء.",
+      "tour_welcome_text": "هذا صندوق الوارد — تظهر هنا كل رسائلك مرتبة حسب التاريخ.",
+      "tour_unread_text": "الرسائل غير المقروءة بخط عريض وعليها نقطة، والرسائل المقروءة باهتة.",
+      "tour_navigate_text": "تنقّل بين الرسائل باستخدام:",
+      "tour_try_text": "جرّب ذلك — الصف المحدد مُبرز في الأعلى.",
+      "tour_open_text": "اضغط enter لفتح الرسالة المحددة وقراءتها.",
+      "tour_read_text": "من عرض الرسالة:",
+      "tour_power_text": "أنت جاهز. صندوق الوارد الحقيقي على بُعد خطوة واحدة."
     },
     "settings": {
       "title": "الإعدادات",
@@ -138,7 +270,12 @@
       "title": "إعدادات الحسابات",
       "no_accounts": "لم يتم تكوين حسابات.",
       "add_account": "إضافة حساب جديد",
-      "help": "↑/↓: التنقل • enter: تعديل إعدادات التشفير • e: تعديل الخادم • s: تعديل التوقيع • d: حذف"
+      "help": "↑/↓: التنقل • enter: تعديل إعدادات التشفير • e: تعديل الخادم • s: تعديل التوقيع • d: حذف",
+      "delete_confirm": "حذف الحساب؟",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "التوقيع",
+      "catch_all": "استقبال الكل"
     },
     "settings_theme": {
       "title": "المظهر",
@@ -180,7 +317,8 @@
       "show_cc_bcc_by_default": "إظهار CC/BCC افتراضياً",
       "on": "تشغيل",
       "off": "إيقاف",
-      "restart_required": "يتطلب إعادة التشغيل لتطبيق تغيير اللغة"
+      "restart_required": "يتطلب إعادة التشغيل لتطبيق تغيير اللغة",
+      "help": "↑/↓: التنقل • enter/مسافة: تبديل/تعديل"
     },
     "settings_encryption": {
       "title": "تشفير التطبيق",
@@ -201,14 +339,34 @@
       "strength_strong": "قوي",
       "error_empty": "لا يمكن أن تكون كلمة المرور فارغة",
       "error_mismatch": "كلمات المرور غير متطابقة",
-      "help": "tab: التالي • enter: حفظ"
+      "help": "tab: التالي • enter: حفظ",
+      "help_enabled": "enter: تعطيل"
     },
     "password_prompt": {
       "title": "Matcha مقفل",
       "enter_password": "أدخل كلمة المرور",
       "error_empty": "لا يمكن أن تكون كلمة المرور فارغة",
       "error_incorrect": "كلمة مرور غير صحيحة",
-      "help": "enter: فتح القفل • ctrl+c: خروج"
+      "help": "enter: فتح القفل • ctrl+c: خروج",
+      "verifying": "جارٍ التحقق…"
+    },
+    "editor": {
+      "save": "حفظ",
+      "next_field": "الحقل التالي",
+      "back": "رجوع",
+      "accept": "قبول",
+      "save_back": "حفظ ورجوع",
+      "name_label": "الاسم",
+      "email_label": "البريد الإلكتروني",
+      "addresses_label": "العناوين",
+      "addresses_note": "افصل بين العناوين بفواصل.",
+      "add_contact": "إضافة جهة اتصال",
+      "edit_contact": "تعديل جهة الاتصال",
+      "add_mailing_list": "إضافة قائمة بريدية",
+      "edit_mailing_list": "تعديل القائمة البريدية",
+      "signature_title": "توقيع البريد",
+      "signature_note": "سيُضاف هذا التوقيع إلى رسائلك.",
+      "close_list": "إغلاق القائمة"
     },
     "email_view": {
       "from": "من",
@@ -225,7 +383,14 @@
       "forward": "إعادة توجيه",
       "delete": "حذف",
       "archive": "أرشفة",
-      "help": "r: رد • f: إعادة توجيه • d: حذف • a: أرشفة • esc: رجوع"
+      "help": "r: رد • f: إعادة توجيه • d: حذف • a: أرشفة • esc: رجوع",
+      "no_subject": "(بلا موضوع)",
+      "encrypted": "مشفّر",
+      "verified": "تم التحقق",
+      "untrusted": "غير موثوق",
+      "unverified": "لم يتم التحقق",
+      "patch": "رقعة",
+      "original_message": "الرسالة الأصلية"
     },
     "calendar": {
       "title": "التقويم",
@@ -246,7 +411,41 @@
       "install_confirm": "تثبيت {title}؟",
       "install_author": "بواسطة {author}",
       "unverified_warning": "مؤلف غير موثق. التثبيت على مسؤوليتك الخاصة.",
-      "help": "{NavVim}: التنقل • enter: تثبيت • d: حذف • {Cancel}: رجوع"
+      "help": "{NavArrows}: التنقل • enter: تثبيت • d: حذف • {Cancel}: رجوع"
+    },
+    "drafts": {
+      "title": "المسودات",
+      "no_subject": "(بدون موضوع)",
+      "no_recipient": "(بدون مستلم)",
+      "to": "إلى: {to}",
+      "empty": "لا توجد مسودات محفوظة.",
+      "no_matches": "لا توجد مسودات تطابق عامل التصفية.",
+      "filter_placeholder": "تصفية المسودات",
+      "delete_confirm": "حذف هذه المسودة؟",
+      "open": "فتح",
+      "delete": "حذف",
+      "apply_filter": "تطبيق التصفية",
+      "cancel_filter": "إلغاء",
+      "clear_filter": "مسح التصفية",
+      "back": "رجوع"
+    },
+    "filepicker": {
+      "title": "اختيار ملف",
+      "save_title": "تصدير البريد — اختيار مكان الحفظ",
+      "go_to": "انتقال إلى:",
+      "go_to_placeholder": "اكتب مسارًا واضغط Enter...",
+      "go_to_hint": "الانتقال إلى مسار",
+      "go_to_help": "enter: الانتقال إلى المسار • esc: إلغاء",
+      "export_as": "تصدير باسم:",
+      "filename_placeholder": "اسم الملف...",
+      "no_filename": "(فارغ)",
+      "empty_dir": "(مجلد فارغ)",
+      "no_subdirs": "(لا توجد مجلدات فرعية — اضغط 's' للحفظ هنا)",
+      "help": "↑/↓: التنقل • enter: اختيار • backspace: للأعلى • /: الانتقال إلى مسار • ~: المجلد الرئيسي • h: {hidden} • esc: إلغاء",
+      "save_help": "↑/↓: التنقل • enter: فتح المجلد • s: كتابة اسم الملف • backspace: للأعلى • ~: المجلد الرئيسي • h: {hidden} • esc: إلغاء",
+      "save_editing_help": "enter: حفظ • esc: إلغاء التحرير",
+      "show_hidden": "إظهار المخفية",
+      "hide_hidden": "عدم إظهار المخفية"
     },
     "time": {
       "just_now": "الآن",
@@ -313,7 +512,16 @@
         "few": "بعد {count} أيام",
         "many": "بعد {count} يوماً",
         "other": "بعد {count} يوم"
-      }
+      },
+      "short_now": "الآن",
+      "short_minute": "{count} د",
+      "short_hour": "{count} س",
+      "short_day": "{count} ي"
+    },
+    "toast": {
+      "warning": "تحذير",
+      "info": "معلومات",
+      "undo": "تراجع"
     }
   }
 }

@@ -14,7 +14,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	overlay "github.com/floatpane/bubble-overlay"
 	shortcode "github.com/floatpane/go-emoji-shortcode"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/pgp"
@@ -32,22 +31,8 @@ type spellcheckReadyMsg struct {
 // ToggleCcBccMsg is sent when the user toggles CC/BCC field visibility.
 type ToggleCcBccMsg struct{}
 
-var (
-	suggestionStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	selectedSuggestionStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
-	suggestionBoxStyle      = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("245")).Padding(0, 1)
-)
-
-// Styles for the UI
-var (
-	focusedStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	blurredStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	helpStyle           = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	emailRecipientStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
-	attachmentStyle     = lipgloss.NewStyle().PaddingLeft(4).Foreground(lipgloss.Color("245"))
-	smimeToggleStyle    = lipgloss.NewStyle().PaddingLeft(4).Foreground(lipgloss.Color("245"))
-	composerErrorStyle  = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("196"))
-)
+// helpStyle draws help and hint text (rebuilt by RebuildStyles).
+var helpStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 
 const (
 	focusFrom = iota
@@ -67,101 +52,6 @@ const (
 
 // keySpaceBar is how Bubble Tea v2 reports the space bar in KeyPressMsg.String().
 const keySpaceBar = "space"
-
-// composerHit describes what a mouse click on part of one rendered row
-// targets. Hits are recorded while rendering, so hit-testing always matches
-// the frame that is actually on screen.
-type composerHit struct {
-	minX, maxX int // clickable column span [minX, maxX)
-	focus      int // focus target, or -1 when the span is inert
-	attachment int // attachment index, or -1
-	suggestion int // contact suggestion index, or -1
-	account    int // account picker index, or -1
-}
-
-// composerBlock is one rendered piece of the composer form together with the
-// focus target its rows map to.
-type composerBlock struct {
-	text       string
-	focus      int // -1 when the rows are inert
-	attachment int // attachment index for attachment rows, -1 otherwise
-}
-
-func composerInert(text string) composerBlock {
-	return composerBlock{text: text, focus: -1, attachment: -1}
-}
-
-func composerField(text string, focus int) composerBlock {
-	return composerBlock{text: text, focus: focus, attachment: -1}
-}
-
-// composerFrame accumulates rendered rows together with their mouse targets.
-type composerFrame struct {
-	lines []string
-	hits  [][]composerHit
-}
-
-func (f *composerFrame) add(b composerBlock) {
-	for _, line := range strings.Split(b.text, "\n") {
-		f.lines = append(f.lines, line)
-		f.hits = append(f.hits, []composerHit{{
-			maxX: lipgloss.Width(line), focus: b.focus, attachment: b.attachment,
-			suggestion: -1, account: -1,
-		}})
-	}
-}
-
-// composerFit tracks which optional rows of the form are shown and how tall
-// the body and signature editors are while the layout is squeezed to fit.
-type composerFit struct {
-	bodyH, sigH                            int
-	showSig, showTip, attachGap, buttonGap bool
-	keepSig                                bool // the signature is focused, so it must stay visible
-}
-
-// rows returns the total rendered height for the given number of rows that
-// are always shown.
-func (f composerFit) rows(fixed int) int {
-	n := fixed + f.bodyH
-	for _, on := range []bool{f.showTip, f.attachGap, f.buttonGap} {
-		if on {
-			n++
-		}
-	}
-	if f.showSig {
-		n += 1 + f.sigH // label + editor
-	}
-	return n
-}
-
-// shrink frees one row, returning false when nothing is left to give up.
-func (f *composerFit) shrink() bool {
-	switch {
-	case f.bodyH > 3:
-		f.bodyH--
-	case f.showSig && f.sigH > 1:
-		f.sigH--
-	case f.showTip:
-		f.showTip = false
-	case f.buttonGap:
-		f.buttonGap = false
-	case f.attachGap:
-		f.attachGap = false
-	case f.showSig && !f.keepSig:
-		f.showSig = false
-	case f.bodyH > 1:
-		f.bodyH--
-	default:
-		return false
-	}
-	return true
-}
-
-// splitComposerHeights returns the preferred body and signature heights for
-// the rows left over by the default layout.
-func splitComposerHeights(avail int) (bodyH, sigH int) {
-	return max(avail*55/100, 3), max(avail*15/100, 2)
-}
 
 // truncateLines clips every line of s to at most w cells (no-op when w <= 0).
 func truncateLines(s string, w int) string {
@@ -194,33 +84,6 @@ func clampRendered(s string, w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
-// centerInArea centers block in a w×h area without ever growing the result
-// beyond it, and returns the block's top-left offset within the area.
-func centerInArea(block string, w, h int) (view string, top, left int) {
-	if w <= 0 || h <= 0 {
-		return block, 0, 0
-	}
-	lines := strings.Split(block, "\n")
-	bw := 0
-	for _, l := range lines {
-		bw = max(bw, lipgloss.Width(l))
-	}
-	top = max(0, (h-len(lines))/2)
-	left = max(0, (w-bw)/2)
-	pad := strings.Repeat(" ", left)
-	out := make([]string, 0, h)
-	for range top {
-		out = append(out, "")
-	}
-	for _, l := range lines {
-		out = append(out, pad+l)
-	}
-	for len(out) < h {
-		out = append(out, "")
-	}
-	return clampRendered(strings.Join(out, "\n"), w, h), top, left
-}
-
 // Composer model holds the state of the email composition UI.
 type Composer struct {
 	focusIndex       int
@@ -246,6 +109,12 @@ type Composer struct {
 	confirmingExit   bool
 	hideTips         bool
 
+	// inPane is set while the composer is a pane of a split, beside another
+	// panel (see ReplySplitView): its card then fills the area, neither
+	// capped nor centred, and keeps its border down to
+	// composerPaneCardMinWidth columns, so that the two panels line up.
+	inPane bool
+
 	// Multi-account support
 	accounts            []config.Account
 	selectedAccountIdx  int
@@ -254,9 +123,41 @@ type Composer struct {
 	fromInput           textinput.Model // editable From when account is catch-all
 
 	// Mouse hit map of the last rendered frame (one entry per row, relative to
-	// the composer's top-left corner) and the row the body editor starts on.
-	rowHits [][]composerHit
-	bodyRow int
+	// the composer's top-left corner), the cell the body editor starts at and
+	// the footer hints drawn (hint hits index them).
+	rowHits     [][]composerHit
+	bodyRow     int
+	bodyX       int
+	footerHints []keyHint
+	// dialogDrawn is the dialog the last frame showed over the form, so a
+	// click only answers a dialog that was on screen.
+	dialogDrawn composerDialog
+
+	// pointer is where the mouse pointer is, in composer cells, and hover
+	// the element drawn hovered in the frame being rendered (see Hover).
+	pointer pointerPos
+	hover   hoverTarget
+
+	// The body window (composer_body.go): bodyH rows of the body editor
+	// from row bodyScroll on, its scrollbar, and where the caret was when
+	// the window last followed it.
+	bodyH       int
+	bodyScroll  int
+	bodyBar     Scrollbar
+	bodyCaretAt bodyCaret
+	// bodyView is the body editor's last rendering, split into rows, and
+	// bodyViewAt the editor state it shows (see bodyViewLines).
+	bodyView   []string
+	bodyViewAt bodyViewKey
+
+	// styleGen is the composerStyleGen the inputs were last styled with.
+	styleGen int
+
+	// mode is what the composer writes, as set with SetMode. forwarding is
+	// set when its first body holds a forwarded message: a composer whose
+	// mode was never set (a reopened draft) goes by it (see composeMode).
+	mode       ComposeMode
+	forwarding bool
 
 	// Contact suggestions
 	suggestions        []config.Contact
@@ -316,6 +217,9 @@ type Composer struct {
 	// PGP keys discovered for recipients (local or WKD). Used to decide when to
 	// show the PGP encryption toggle.
 	pgpKeysAvailable map[string]bool
+
+	// smimeCerts caches whether a recipient has an S/MIME certificate.
+	smimeCerts smimeCertLookup
 }
 
 // NewComposer initializes a new composer model.
@@ -328,60 +232,100 @@ func NewComposer(from, to, subject, body string, hideTips bool) *Composer {
 		showCcBcc:        true, // Default to showing CC/BCC for backward compatibility
 	}
 
-	tiStyles := ThemedTextInputStyles()
-	taStyles := ThemedTextAreaStyles()
-
-	m.toInput = textinput.New()
-	m.toInput.Placeholder = t("composer.to_placeholder")
+	// The envelope inputs have no prompt: the label gutter names them.
+	m.toInput = newComposerInput(t("composer.to_placeholder"))
 	m.toInput.SetValue(to)
-	m.toInput.Prompt = "> "
-	m.toInput.CharLimit = 256
-	m.toInput.SetStyles(tiStyles)
-
-	m.ccInput = textinput.New()
-	m.ccInput.Placeholder = t("composer.cc_placeholder")
-	m.ccInput.Prompt = "> "
-	m.ccInput.CharLimit = 256
-	m.ccInput.SetStyles(tiStyles)
-
-	m.bccInput = textinput.New()
-	m.bccInput.Placeholder = t("composer.bcc_placeholder")
-	m.bccInput.Prompt = "> "
-	m.bccInput.CharLimit = 256
-	m.bccInput.SetStyles(tiStyles)
-
-	m.subjectInput = textinput.New()
-	m.subjectInput.Placeholder = t("composer.subject_placeholder")
+	m.ccInput = newComposerInput(t("composer.cc_placeholder"))
+	m.bccInput = newComposerInput(t("composer.bcc_placeholder"))
+	m.subjectInput = newComposerInput(t("composer.subject_placeholder"))
 	m.subjectInput.SetValue(subject)
-	m.subjectInput.Prompt = "> "
-	m.subjectInput.CharLimit = 256
-	m.subjectInput.SetStyles(tiStyles)
+	m.fromInput = newComposerInput(t("composer.from_placeholder"))
 
-	m.bodyInput = textarea.New()
-	m.bodyInput.Placeholder = t("composer.body_placeholder")
-	m.bodyInput.SetValue(body)
-	m.bodyInput.Prompt = "> "
-	m.bodyInput.SetHeight(10)
-	m.bodyInput.SetStyles(taStyles)
+	m.bodyInput = newComposerBody(t("composer.body_placeholder"), body)
+	m.bodyH = composerUnsizedBodyRows
+	m.hover = noHover
+	m.forwarding = strings.Contains(body, forwardedMessageMarker)
 
-	m.signatureInput = textarea.New()
-	m.signatureInput.Placeholder = t("composer.signature_placeholder")
-	m.signatureInput.Prompt = "> "
+	m.signatureInput = newComposerEditor(t("composer.signature_placeholder"))
 	m.signatureInput.SetHeight(3)
-	m.signatureInput.SetStyles(taStyles)
 	m.updateSignature()
-
-	m.fromInput = textinput.New()
-	m.fromInput.Placeholder = t("composer.from_placeholder")
-	m.fromInput.Prompt = "> "
-	m.fromInput.CharLimit = 256
-	m.fromInput.SetStyles(tiStyles)
+	m.styleInputs()
 
 	// Start focus on To field (From is selectable but not a text input)
 	m.focusIndex = focusTo
 	m.toInput.Focus()
 
 	return m
+}
+
+// forwardedMessageMarker opens the original message the app puts in the
+// body of a forward (app.go, ForwardEmailMsg). It tells a forward apart
+// when the composer was not told its mode (see composeMode).
+const forwardedMessageMarker = "---------- Forwarded message ----------"
+
+// ComposeMode is what a composer writes: a new message, a reply or a
+// forward. The composer's card names it in its title.
+type ComposeMode int
+
+const (
+	// composeModeUnset is the mode of a composer nobody told: it goes by
+	// its content (see composeMode).
+	composeModeUnset ComposeMode = iota
+	// ComposeNew writes a new message.
+	ComposeNew
+	// ComposeReply writes a reply, to the sender or to everyone.
+	ComposeReply
+	// ComposeForward forwards a message.
+	ComposeForward
+)
+
+// SetMode says what the composer writes. The app sets it when it opens the
+// composer to reply or to forward, so the title does not depend on the
+// body's text.
+func (m *Composer) SetMode(mode ComposeMode) {
+	m.mode = mode
+}
+
+// composeMode is the mode set with SetMode. A composer opened without one,
+// such as a reopened draft, goes by its content: a body holding a forwarded
+// message is a forward, and a composer that knows the message it answers is
+// a reply.
+func (m *Composer) composeMode() ComposeMode {
+	switch {
+	case m.mode != composeModeUnset:
+		return m.mode
+	case m.forwarding:
+		return ComposeForward
+	case m.inReplyTo != "" || m.quotedText != "":
+		return ComposeReply
+	}
+	return ComposeNew
+}
+
+// newComposerInput builds an envelope text input.
+func newComposerInput(placeholder string) textinput.Model {
+	in := textinput.New()
+	in.Placeholder = placeholder
+	in.Prompt = ""
+	in.CharLimit = 256
+	return in
+}
+
+// newComposerEditor builds the body or signature editor: no prompt or line
+// numbers, and no line limit (the default MaxHeight of 99 stops Enter at
+// the 99th line, which a long forwarded message reaches).
+func newComposerEditor(placeholder string) textarea.Model {
+	ta := textarea.New()
+	ta.Placeholder = placeholder
+	ta.Prompt = ""
+	ta.ShowLineNumbers = false
+	ta.MaxHeight = 0
+	// The textarea measures its gutter (prompt and line numbers) in
+	// SetWidth, and maps clicks past the gutter it measured: without this
+	// call an editor the layout never resizes would still count the default
+	// prompt and put a clicked caret two columns left of the click.
+	ta.SetWidth(ta.Width())
+	return ta
 }
 
 func normalizeEmailList(value string) (string, bool) {
@@ -540,17 +484,32 @@ func (m *Composer) missingRecipientKeys() []string {
 	return missing
 }
 
+// hasSMIMECertForAnyRecipient reports whether some recipient has an S/MIME
+// certificate. Looking one up reads the disk, and the answer decides which
+// crypto chips the form draws on every frame (pointer moves included), so it
+// is kept per account and recipient list.
 func (m *Composer) hasSMIMECertForAnyRecipient() bool {
 	acc := m.getSelectedAccount()
 	if !pgp.HasSMIMESetup(acc) {
 		return false
 	}
-	for _, email := range m.pgpRecipients() {
-		if email != "" && pgp.HasSMIMECertForRecipient(email, acc) {
-			return true
-		}
+	recipients := m.pgpRecipients()
+	key := strings.Join(append([]string{acc.ID, acc.Email}, recipients...), "\n")
+	if m.smimeCerts.known && m.smimeCerts.key == key {
+		return m.smimeCerts.found
 	}
-	return false
+	found := slices.ContainsFunc(recipients, func(email string) bool {
+		return pgp.HasSMIMECertForRecipient(email, acc)
+	})
+	m.smimeCerts = smimeCertLookup{key: key, found: found, known: true}
+	return found
+}
+
+// smimeCertLookup is the last answer of hasSMIMECertForAnyRecipient, for
+// the account and recipients in key.
+type smimeCertLookup struct {
+	key          string
+	found, known bool
 }
 
 func (m *Composer) refreshPGPKeyAvailability() tea.Cmd {
@@ -977,6 +936,7 @@ func (m *Composer) acceptEmojiSuggestion() {
 		m.bodyInput, _ = m.bodyInput.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
 	m.bodyInput.InsertString(emoji)
+	m.invalidateBodyView()
 
 	m.emojiShow = false
 	m.emojiSuggestions = nil
@@ -1020,6 +980,7 @@ func (m *Composer) acceptSpellSuggestion() {
 		m.bodyInput, _ = m.bodyInput.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
 	m.bodyInput.InsertString(suggestion)
+	m.invalidateBodyView()
 
 	m.spellShow = false
 	m.spellSuggestions = nil
@@ -1058,13 +1019,15 @@ func (m *Composer) getSelectedAccount() *config.Account {
 	return nil
 }
 
+// formatAttachmentName is how an attachment chip names a file: its name and
+// size ("report.pdf · 1.2 MB"), or just the name when it can't be read.
 func formatAttachmentName(path string) string {
 	name := filepath.Base(path)
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return name
 	}
-	return fmt.Sprintf("%s (%s)", name, tfs(info.Size()))
+	return name + " · " + tfs(info.Size())
 }
 
 func (m *Composer) attachmentDisplayName(path string) string {
@@ -1088,15 +1051,8 @@ func (m *Composer) clampAttachmentCursor() {
 }
 
 func (m *Composer) removeSelectedAttachment() {
-	if len(m.attachmentPaths) == 0 {
-		return
-	}
-
 	m.clampAttachmentCursor()
-	idx := m.attachmentCursor
-	delete(m.attachmentNames, m.attachmentPaths[idx])
-	m.attachmentPaths = append(m.attachmentPaths[:idx], m.attachmentPaths[idx+1:]...)
-	m.clampAttachmentCursor()
+	m.removeAttachment(m.attachmentCursor)
 }
 
 func suggestionDisplay(s config.Contact, suggestionWidth int) string {
@@ -1143,6 +1099,7 @@ func (m *Composer) setFocusTo(focus int) tea.Cmd {
 	m.subjectInput.Blur()
 	m.bodyInput.Blur()
 	m.signatureInput.Blur()
+	m.invalidateBodyView() // focusing it again restarts its cursor's blink
 	m.spellShow = false
 	m.spellSuggestions = nil
 	if focus != focusTo {
@@ -1181,28 +1138,15 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case ToggleCcBccMsg:
 		return m, m.toggleCcBcc()
 
-	case tea.MouseClickMsg:
-		return m, m.handleMouseClick(msg)
-
-	case tea.MouseWheelMsg:
-		m.handleMouseWheel(msg)
-		return m, nil
+	case tea.MouseMsg:
+		return m, m.handleMouse(msg)
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Never hand the inputs a negative width: bubbles' textinput panics
-		// rendering its placeholder on tiny terminals otherwise.
-		inputWidth := max(msg.Width-6, 1)
-		m.toInput.SetWidth(inputWidth)
-		m.ccInput.SetWidth(inputWidth)
-		m.bccInput.SetWidth(inputWidth)
-		m.subjectInput.SetWidth(inputWidth)
-		m.bodyInput.SetWidth(inputWidth)
-		m.signatureInput.SetWidth(inputWidth)
-		// Size the body and signature editors to the rows the rest of the
-		// form leaves free.
-		_ = m.renderForm()
+		// Size the inputs and editors to the card, and the hit map to the
+		// frame the new size shows.
+		_ = m.render()
 		return m, nil
 
 	case spellcheckReadyMsg:
@@ -1310,6 +1254,7 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		prevRow := m.bodyInput.Line()
 		prevCol := m.bodyInput.Column()
 		m.bodyInput, cmd = m.bodyInput.Update(msg)
+		m.invalidateBodyView() // an edit, a cursor blink
 		cmds = append(cmds, cmd)
 		// Only recompute suggestions when the body state actually changes.
 		// Cursor-blink ticks otherwise reset spellSelected to 0 every blink.
@@ -1367,71 +1312,47 @@ func (m *Composer) handleKeyPress(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 	if m.handlePopupKey(msg) {
 		return true, nil
 	}
-	return m.handleFormKey(msg)
+	if handled, cmd := m.handleFormKey(msg); handled {
+		return true, cmd
+	}
+	return m.pageBodyKey(msg), nil
 }
 
-// handleDialogKey routes keys to whichever modal dialog is open.
+// handleDialogKey routes keys to whichever modal dialog is open. The
+// questions answer y or n, esc meaning no; the plugin prompt and the
+// account picker take enter and esc, and the prompt's input every other key.
 func (m *Composer) handleDialogKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
-	switch {
-	case m.showPluginPrompt:
-		switch msg.String() {
-		case keyEnter:
-			value := m.pluginPromptInput.Value()
-			m.showPluginPrompt = false
-			return true, func() tea.Msg { return PluginPromptSubmitMsg{Value: value} }
-		case "esc":
-			m.showPluginPrompt = false
-			return true, func() tea.Msg { return PluginPromptCancelMsg{} }
+	d := m.openDialog()
+	key := msg.String()
+	switch d {
+	case noDialog:
+		return false, nil
+	case dialogPluginPrompt:
+		if key == keyEnter || key == "esc" {
+			return true, m.answerDialog(d, key == keyEnter)
 		}
 		var cmd tea.Cmd
 		m.pluginPromptInput, cmd = m.pluginPromptInput.Update(msg)
 		return true, cmd
-
-	case m.showAccountPicker:
-		switch msg.String() {
+	case dialogAccountPicker:
+		switch key {
 		case "up", "k":
-			if m.accountPickerCursor > 0 {
-				m.accountPickerCursor--
-			}
+			m.moveAccountCursor(-1)
 		case keyDown, "j":
-			if m.accountPickerCursor < len(m.accounts)-1 {
-				m.accountPickerCursor++
-			}
-		case keyEnter:
-			m.selectAccount(m.accountPickerCursor)
-			m.showAccountPicker = false
-		case "esc":
-			// Cancel: the selection is only applied on enter.
-			m.showAccountPicker = false
+			m.moveAccountCursor(1)
+		case keyEnter, "esc":
+			return true, m.answerDialog(d, key == keyEnter)
 		}
 		return true, nil
-
-	case m.confirmingExit:
-		switch msg.String() {
+	default:
+		switch key {
 		case "y", "Y":
-			return true, func() tea.Msg { return DiscardDraftMsg{ComposerState: m} }
+			return true, m.answerDialog(d, true)
 		case "n", "N", "esc":
-			m.confirmingExit = false
-		}
-		return true, nil
-
-	case len(m.wkdConfirmRecipients) > 0:
-		switch msg.String() {
-		case "y", "Y":
-			recipients := m.wkdConfirmRecipients
-			m.wkdConfirmRecipients = nil
-			m.enablePGPAfterInstall = true
-			cmds := make([]tea.Cmd, 0, len(recipients))
-			for _, r := range recipients {
-				cmds = append(cmds, m.installPGPKeyCmd(r))
-			}
-			return true, tea.Batch(cmds...)
-		case "n", "N", "esc":
-			m.wkdConfirmRecipients = nil
+			return true, m.answerDialog(d, false)
 		}
 		return true, nil
 	}
-	return false, nil
 }
 
 // handlePopupKey handles the contact, spelling and emoji suggestion popups.
@@ -1581,8 +1502,7 @@ func (m *Composer) activateFocused(isEnter bool) (bool, tea.Cmd) {
 	switch m.focusIndex {
 	case focusFrom:
 		if isEnter && len(m.accounts) > 1 {
-			m.accountPickerCursor = m.selectedAccountIdx
-			m.showAccountPicker = true
+			m.openAccountPicker()
 			return true, nil
 		}
 		// A space belongs to the editable From field of catch-all accounts.
@@ -1600,6 +1520,16 @@ func (m *Composer) activateFocused(isEnter bool) (bool, tea.Cmd) {
 		}
 	}
 	return false, nil
+}
+
+// openAccountPicker opens the account picker on the selected account. It
+// does nothing with a single account.
+func (m *Composer) openAccountPicker() {
+	if len(m.accounts) <= 1 {
+		return
+	}
+	m.accountPickerCursor = m.selectedAccountIdx
+	m.showAccountPicker = true
 }
 
 // toggleCrypto flips one of the S/MIME / PGP toggles. Turning PGP encryption
@@ -1716,706 +1646,66 @@ func (m *Composer) selectAccount(i int) {
 	m.updateSMIMEDefaults()
 }
 
-// dialogOpen reports whether a modal dialog currently replaces the form.
-func (m *Composer) dialogOpen() bool {
-	return m.showPluginPrompt || m.showAccountPicker || m.confirmingExit || len(m.wkdConfirmRecipients) > 0
-}
-
-// hitAt returns the mouse target rendered at (x, y) in the last frame.
-func (m *Composer) hitAt(x, y int) (composerHit, bool) {
-	if y < 0 || y >= len(m.rowHits) {
-		return composerHit{}, false
-	}
-	for _, h := range m.rowHits[y] {
-		if x >= h.minX && x < h.maxX {
-			return h, true
-		}
-	}
-	return composerHit{}, false
-}
-
-// handleMouseClick maps a left click (relative to the composer's top-left
-// corner) onto the element rendered there in the last frame.
-func (m *Composer) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
-	if msg.Button != tea.MouseLeft {
-		return nil
-	}
-	hit, ok := m.hitAt(msg.X, msg.Y)
-	switch {
-	case m.showAccountPicker:
-		if ok && hit.account >= 0 {
-			m.selectAccount(hit.account)
-			m.showAccountPicker = false
-		}
-		return nil
-	case m.dialogOpen(), !ok:
-		// Other dialogs only take keyboard input.
-		return nil
-	case hit.suggestion >= 0:
-		m.acceptContactSuggestion(hit.suggestion)
-		return nil
-	case hit.focus < 0 || !slices.Contains(m.orderedFocusIndices(), hit.focus):
-		// Inert row, or a field that can't take focus (e.g. From with a
-		// single account).
-		return nil
-	}
-
-	prev := m.focusIndex
-	if prev == focusFrom && hit.focus != focusFrom {
-		m.validateFromField()
-	} else if prev != hit.focus {
-		m.validateEmailField(prev)
-	}
-	cmd := m.setFocusTo(hit.focus)
-	switch hit.focus {
-	case focusAttachment:
-		if hit.attachment >= 0 {
-			m.attachmentCursor = hit.attachment
-		}
-	case focusEncryptSMIME, focusSignSMIME, focusSignPGP, focusEncryptPGP:
-		m.toggleCrypto(hit.focus)
-	case focusBody:
-		m.updateSpellSuggestions()
-		m.updateEmojiSuggestions()
-	}
-	return cmd
-}
-
-// handleMouseWheel scrolls the body or signature editor under the pointer
-// (falling back to the focused one) by moving its cursor, which keeps the
-// editor's viewport in sync.
-func (m *Composer) handleMouseWheel(msg tea.MouseWheelMsg) {
-	if m.dialogOpen() {
-		return
-	}
-	target := m.focusIndex
-	if hit, ok := m.hitAt(msg.X, msg.Y); ok && (hit.focus == focusBody || hit.focus == focusSignature) {
-		target = hit.focus
-	}
-	var ta *textarea.Model
-	switch target {
-	case focusBody:
-		ta = &m.bodyInput
-	case focusSignature:
-		ta = &m.signatureInput
-	default:
-		return
-	}
-	var move func()
-	switch msg.Button {
-	case tea.MouseWheelUp:
-		move = ta.CursorUp
-	case tea.MouseWheelDown:
-		move = ta.CursorDown
-	default:
-		return
-	}
-	const wheelLines = 3
-	for range wheelLines {
-		move()
-	}
-	if target == focusBody && m.focusIndex == focusBody {
-		m.updateSpellSuggestions()
-		m.updateEmojiSuggestions()
-	}
-}
-
 // View renders the composer. Whenever the size is known it fits exactly
 // inside the last tea.WindowSizeMsg, so it can also be embedded as a pane.
 func (m *Composer) View() tea.View {
-	var out string
-	switch {
-	case m.showPluginPrompt:
-		out = m.renderPluginPrompt()
-	case m.showAccountPicker:
-		out = m.renderAccountPicker()
-	case m.confirmingExit:
-		out = m.renderConfirmExit()
-	case len(m.wkdConfirmRecipients) > 0:
-		out = m.renderWKDConfirm()
-	default:
-		out = m.renderForm()
-	}
-	v := tea.NewView(out)
+	v := tea.NewView(m.render())
 	if config.MouseEnabled != nil && *config.MouseEnabled {
 		v.MouseMode = tea.MouseModeCellMotion
 	}
 	return v
 }
 
-// baseFixedRows is the number of non-editor rows in the default layout (no
-// errors, attachments or crypto toggles). The editors are sized from what
-// remains, so transient rows eat into the spare gap before the editors shrink.
-func (m *Composer) baseFixedRows() int {
-	n := 9 // title, from, to, subject, signature label, attachments, send, blank, help
-	if m.ccBccVisible() {
-		n += 2
+// render draws the composer and records its hit map: the form, with the
+// open dialog over it.
+func (m *Composer) render() string {
+	d := m.openDialog()
+	m.dialogDrawn = d
+	if d == noDialog {
+		return m.renderForm()
 	}
-	if !m.hideTips {
-		n++
-	}
-	return n
+	return m.renderDialog(d)
 }
 
-func blocksHeight(blocks []composerBlock) int {
-	n := 0
-	for _, b := range blocks {
-		n += lipgloss.Height(b.text)
-	}
-	return n
-}
-
-// renderForm renders the compose form and records the mouse hit map. When
-// the window size is known, the result is exactly m.height rows of at most
-// m.width cells: optional rows are dropped and the editors shrink as needed.
-func (m *Composer) renderForm() string {
-	w, h := m.width, m.height
-	header, toEnd := m.headerBlocks()
-	attachments := m.attachmentBlocks()
-	toggles := make([]composerBlock, 0, 4)
-	for _, f := range m.visibleCryptoToggles() {
-		toggles = append(toggles, composerField(truncateLines(m.toggleView(f), w), f))
-	}
-	tip := m.tipView()
-	help := m.helpView()
-
-	fit := composerFit{
-		bodyH:     m.bodyInput.Height(),
-		sigH:      m.signatureInput.Height(),
-		showSig:   true,
-		showTip:   tip != "",
-		attachGap: len(m.attachmentPaths) > 0,
-		buttonGap: true,
-		keepSig:   m.focusIndex == focusSignature,
-	}
-	if h > 0 {
-		fixed := blocksHeight(header) + blocksHeight(attachments) + len(toggles) + 1 + lipgloss.Height(help)
-		fit.bodyH, fit.sigH = splitComposerHeights(h - m.baseFixedRows())
-		for fit.rows(fixed) > h {
-			if !fit.shrink() {
-				break
-			}
-		}
-		m.bodyInput.SetHeight(fit.bodyH)
-		if fit.showSig {
-			m.signatureInput.SetHeight(fit.sigH)
-		}
-	}
-
-	var fr composerFrame
-	anchorRow := 0
-	for i, b := range header {
-		fr.add(b)
-		if i == toEnd-1 {
-			anchorRow = len(fr.lines)
-		}
-	}
-
-	bodyView := m.bodyInput.View()
-	if !m.disableSpellcheck && m.spellChecker != nil && m.spellChecker.Loaded() {
-		bodyView = spellcheck.Highlight(bodyView, m.spellChecker, -1)
-	}
-	m.bodyRow = len(fr.lines)
-	fr.add(composerField(truncateLines(bodyView, w), focusBody))
-	if fit.showSig {
-		fr.add(composerField(truncateLines(m.signatureLabelView(), w), focusSignature))
-		fr.add(composerField(truncateLines(m.signatureInput.View(), w), focusSignature))
-	}
-	for _, b := range attachments {
-		fr.add(b)
-	}
-	if fit.attachGap {
-		fr.add(composerInert(""))
-	}
-	for _, b := range toggles {
-		fr.add(b)
-	}
-	fr.add(composerField(m.sendButtonView(), focusSend))
-	if fit.buttonGap {
-		fr.add(composerInert(""))
-	}
-	if fit.showTip {
-		fr.add(composerInert(tip))
-	}
-	if h > 0 {
-		for len(fr.lines) < h-lipgloss.Height(help) {
-			fr.add(composerInert(""))
-		}
-	} else {
-		fr.add(composerInert(""))
-	}
-	fr.add(composerInert(help))
-
-	m.rowHits = fr.hits
-	out := strings.Join(fr.lines, "\n")
-	if m.focusIndex == focusTo && m.showSuggestions && len(m.suggestions) > 0 {
-		out = m.overlaySuggestions(out, anchorRow)
-	}
-	if m.focusIndex == focusBody && m.spellShow && len(m.spellSuggestions) > 0 {
-		out = m.overlayBodyPopup(out, m.renderSpellPopupLines())
-	}
-	if m.focusIndex == focusBody && m.emojiShow && len(m.emojiSuggestions) > 0 {
-		out = m.overlayBodyPopup(out, m.renderEmojiPopupLines())
-	}
-	return clampRendered(out, w, h)
-}
-
-// headerBlocks renders the address and subject rows. toEnd is the number of
-// blocks up to and including the To field (and its error), i.e. where the
-// contact suggestion dropdown attaches.
-func (m *Composer) headerBlocks() (blocks []composerBlock, toEnd int) {
-	w := m.width
-	blocks = append(blocks,
-		composerInert(truncateLines(t("composer.title"), w)),
-		composerField(m.fromFieldView(), focusFrom),
-	)
-	if m.isCatchAllAccount() && m.fromError != "" {
-		blocks = append(blocks, composerField(truncateLines(composerErrorStyle.Render(m.fromError), w), focusFrom))
-	}
-	blocks = append(blocks, m.inputBlocks(m.toInput.View(), m.toError, focusTo)...)
-	toEnd = len(blocks)
-	if m.ccBccVisible() {
-		blocks = append(blocks, m.inputBlocks(m.ccInput.View(), m.ccError, focusCc)...)
-		blocks = append(blocks, m.inputBlocks(m.bccInput.View(), m.bccError, focusBcc)...)
-	}
-	blocks = append(blocks, composerField(truncateLines(m.subjectInput.View(), w), focusSubject))
-	return blocks, toEnd
-}
-
-// inputBlocks renders an address input plus its validation error, if any.
-func (m *Composer) inputBlocks(view, errText string, focus int) []composerBlock {
-	blocks := []composerBlock{composerField(truncateLines(view, m.width), focus)}
-	if errText != "" {
-		blocks = append(blocks, composerField(truncateLines(composerErrorStyle.Render(errText), m.width), focus))
-	}
-	return blocks
-}
-
-// fromFieldView renders the From row, shortening the address (not the hint)
-// so the row fits the width.
-func (m *Composer) fromFieldView() string {
-	w := m.width
-	from := t("composer.from")
-	if m.isCatchAllAccount() {
-		prefix := "  " + from + " "
-		suffix := ""
-		if len(m.accounts) > 1 {
-			if m.focusIndex == focusFrom {
-				prefix = focusedStyle.Render(fmt.Sprintf("> %s ", from))
-				suffix = " " + blurredStyle.Render("["+t("composer.enter_to_switch")+"]")
-			} else {
-				prefix = blurredStyle.Render(fmt.Sprintf("  %s ", from))
-				suffix = " " + blurredStyle.Render("["+t("composer.switchable")+"]")
-			}
-		}
-		if w > 0 {
-			// Let the editable address scroll inside the row.
-			avail := w - lipgloss.Width(prefix) - lipgloss.Width(suffix) - lipgloss.Width(m.fromInput.Prompt) - 1
-			m.fromInput.SetWidth(max(avail, 1))
-		}
-		return truncateLines(prefix+m.fromInput.View()+suffix, w)
-	}
-
-	addr := m.getFromAddress()
-	shorten := func(reserved int) string {
-		if w <= 0 {
-			return addr
-		}
-		return ansi.Truncate(addr, max(w-reserved, 1), "…")
-	}
-	switch {
-	case len(m.accounts) > 1:
-		marker, style, hint := "  ", blurredStyle, t("composer.switchable")
-		if m.focusIndex == focusFrom {
-			marker, style, hint = "> ", focusedStyle, t("composer.enter_to_switch")
-		}
-		prefix := marker + from + " "
-		suffix := " [" + hint + "]"
-		return truncateLines(style.Render(prefix+shorten(lipgloss.Width(prefix)+lipgloss.Width(suffix))+suffix), w)
-	case addr != "":
-		prefix := "  " + from + " "
-		return truncateLines(prefix+emailRecipientStyle.Render(shorten(lipgloss.Width(prefix))), w)
-	default:
-		return truncateLines(blurredStyle.Render(fmt.Sprintf("  %s (%s)", from, t("composer.no_account"))), w)
-	}
-}
-
-// attachmentBlocks renders the attachment header and one row per attachment.
-func (m *Composer) attachmentBlocks() []composerBlock {
-	w := m.width
-	focused := m.focusIndex == focusAttachment
-	if len(m.attachmentPaths) == 0 {
-		text := fmt.Sprintf("%s %s (%s)", t("composer.attachments"), t("composer.attachments_none"), t("composer.enter_to_add"))
-		line := blurredStyle.Render("  " + text)
-		if focused {
-			line = focusedStyle.Render("> " + text)
-		}
-		return []composerBlock{composerField(truncateLines(attachmentStyle.Render(line), w), focusAttachment)}
-	}
-
-	headerPrefix, headerStyle := "  ", blurredStyle
-	if focused {
-		headerPrefix, headerStyle = "> ", focusedStyle
-	}
-	header := headerStyle.Render(fmt.Sprintf("%s%s (%d):", headerPrefix, t("composer.attachments"), len(m.attachmentPaths)))
-	blocks := []composerBlock{composerField(truncateLines(attachmentStyle.Render(header), w), focusAttachment)}
-	for i, p := range m.attachmentPaths {
-		cursor, style := "    ", blurredStyle
-		if focused && i == m.attachmentCursor {
-			cursor, style = "  > ", focusedStyle
-		}
-		line := attachmentStyle.Render(style.Render(cursor + m.attachmentDisplayName(p)))
-		blocks = append(blocks, composerBlock{text: truncateLines(line, w), focus: focusAttachment, attachment: i})
-	}
-	return blocks
-}
-
-// toggleView renders one crypto toggle row.
-func (m *Composer) toggleView(focus int) string {
-	var label string
-	var on bool
-	switch focus {
-	case focusEncryptSMIME:
-		label, on = t("composer.encrypt_smime"), m.encryptSMIME
-	case focusSignSMIME:
-		label, on = t("composer.sign_smime"), m.signSMIME
-	case focusSignPGP:
-		label, on = t("composer.sign_pgp"), m.signPGP
-	case focusEncryptPGP:
-		label, on = t("composer.encrypt_pgp"), m.encryptPGP
-	}
-	box := "[ ]"
-	if on {
-		box = "[x]"
-	}
-	if m.focusIndex == focus {
-		return smimeToggleStyle.Render(focusedStyle.Render(fmt.Sprintf("> %s %s", label, box)))
-	}
-	return smimeToggleStyle.Render(blurredStyle.Render(fmt.Sprintf("  %s %s", label, box)))
-}
-
-func (m *Composer) sendButtonView() string {
-	label := "[ " + t("composer.send") + " ]"
-	if m.focusIndex == focusSend {
-		return focusedStyle.Render(label)
-	}
-	return blurredStyle.Render(label)
-}
-
-func (m *Composer) signatureLabelView() string {
-	if m.focusIndex == focusSignature {
-		return focusedStyle.Render(t("composer.signature") + ":")
-	}
-	return blurredStyle.Render(t("composer.signature") + ":")
-}
-
-// tipText is the contextual tip for the focused element.
+// tipText is the contextual tip for the focused element, in the user's
+// language. The recipient fields and Send share their wording with the
+// placeholders and the send prompt.
 func (m *Composer) tipText() string {
 	switch m.focusIndex {
 	case focusFrom:
-		return "Select the account to send from."
+		return t("composer.tip_from")
 	case focusTo:
-		return "Enter recipient email addresses."
+		return t("composer.to_placeholder")
 	case focusCc:
-		return "Carbon copy recipients."
+		return t("composer.cc_placeholder")
 	case focusBcc:
-		return "Blind carbon copy recipients."
+		return t("composer.bcc_placeholder")
 	case focusSubject:
-		return "The subject line of your email."
+		return t("composer.tip_subject")
 	case focusBody:
 		if m.spellShow && len(m.spellSuggestions) > 0 {
 			sk := config.Keybinds.Composer
-			return fmt.Sprintf("Spelling: %s accept • %s/%s navigate • %s dismiss",
-				sk.SpellAccept, sk.SpellNext, sk.SpellPrev, sk.SpellDismiss)
+			return tpl("composer.tip_spelling", map[string]interface{}{
+				"accept": sk.SpellAccept, "next": sk.SpellNext, "prev": sk.SpellPrev, "dismiss": sk.SpellDismiss,
+			})
 		}
-		return "The main content of your email. Markdown and HTML are supported."
+		return t("composer.tip_body")
 	case focusSignature:
-		return "Your email signature. This will be appended to the end of the email."
+		return t("composer.tip_signature")
 	case focusAttachment:
-		return fmt.Sprintf("Enter: add file • up/down: select attachment • %s: remove selected", config.Keybinds.Composer.Delete)
+		return tpl("composer.tip_attachments", map[string]interface{}{"remove": config.Keybinds.Composer.Delete})
 	case focusEncryptSMIME:
-		return "Press Space or Enter to toggle S/MIME encryption on or off."
+		return t("composer.tip_encrypt_smime")
 	case focusSignSMIME:
-		return "Press Space or Enter to toggle S/MIME signing on or off."
+		return t("composer.tip_sign_smime")
 	case focusSignPGP:
-		return "Press Space or Enter to toggle PGP signing on or off."
+		return t("composer.tip_sign_pgp")
 	case focusEncryptPGP:
-		return "Press Space or Enter to toggle PGP encryption on or off."
+		return t("composer.tip_encrypt_pgp")
 	case focusSend:
-		return "Press Enter to send the email."
+		return t("composer.send_confirm")
 	}
 	return ""
-}
-
-// tipView renders the tip as a single row, or "" when tips are hidden.
-func (m *Composer) tipView() string {
-	tip := m.tipText()
-	if m.hideTips || tip == "" {
-		return ""
-	}
-	return truncateLines(TipStyle.Render("Tip: "+tip), m.width)
-}
-
-// helpView renders the help bar, wrapped to the width and capped at two rows.
-func (m *Composer) helpView() string {
-	helpText := keybindHelp("composer.help")
-	for _, pk := range m.pluginKeyBindings {
-		helpText += " • " + pk.Key + ": " + pk.Description
-	}
-	if m.pluginStatus != "" {
-		helpText += " • " + m.pluginStatus
-	}
-	if m.width <= 0 {
-		return helpStyle.Render(helpText)
-	}
-	const maxHelpRows = 2
-	lines := strings.Split(lipgloss.Wrap(helpText, m.width, ""), "\n")
-	if len(lines) > maxHelpRows {
-		lines = lines[:maxHelpRows]
-		last := lines[maxHelpRows-1]
-		lines[maxHelpRows-1] = ansi.Truncate(last, max(m.width-1, 0), "") + "…"
-	}
-	return helpStyle.Render(strings.Join(lines, "\n"))
-}
-
-// suggestionBoxLines renders the contact suggestion dropdown, fitted to the
-// width.
-func (m *Composer) suggestionBoxLines() []string {
-	sw := suggestionDisplayWidth(m.width)
-	rows := make([]string, 0, len(m.suggestions))
-	for i, s := range m.suggestions {
-		display := suggestionDisplay(s, sw)
-		if m.width > 0 {
-			display = ansi.Truncate(display, sw, "…")
-		}
-		if i == m.selectedSuggestion {
-			rows = append(rows, selectedSuggestionStyle.Render("> "+display))
-		} else {
-			rows = append(rows, suggestionStyle.Render("  "+display))
-		}
-	}
-	return strings.Split(suggestionBoxStyle.Render(strings.Join(rows, "\n")), "\n")
-}
-
-// overlaySuggestions draws the contact suggestion dropdown over the rows
-// below the To field and makes its entries clickable.
-func (m *Composer) overlaySuggestions(view string, row int) string {
-	box := m.suggestionBoxLines()
-	boxW := 0
-	for _, l := range box {
-		boxW = max(boxW, lipgloss.Width(l))
-	}
-	for i := range box {
-		r := row + i
-		if r >= len(m.rowHits) {
-			break
-		}
-		hit := composerHit{maxX: boxW, focus: -1, attachment: -1, suggestion: -1, account: -1}
-		if i > 0 && i < len(box)-1 {
-			hit.suggestion = i - 1 // first and last rows are the box border
-		}
-		m.rowHits[r] = append([]composerHit{hit}, m.rowHits[r]...)
-	}
-	return overlay.Block(view, box, row, 0)
-}
-
-// overlayBodyPopup floats popup at the body cursor: below it when there is
-// room above the help row, otherwise above it.
-func (m *Composer) overlayBodyPopup(view string, popup []string) string {
-	if len(popup) == 0 || m.bodyRow < 0 {
-		return view
-	}
-	// The textarea knows where its cursor really is (wrapped lines, scroll
-	// offset, prompt and line-number gutter); it only reports it for a real
-	// terminal cursor, so ask a copy configured for one.
-	ta := m.bodyInput
-	ta.SetVirtualCursor(false)
-	c := ta.Cursor()
-	if c == nil {
-		return view
-	}
-	cursorRow := m.bodyRow + c.Y
-
-	anchorRow := cursorRow + 1
-	if m.height > 0 && anchorRow+len(popup) > m.height-1 {
-		if cursorRow-len(popup) >= 0 {
-			anchorRow = cursorRow - len(popup)
-		} else {
-			anchorRow = max(m.height-1-len(popup), 0)
-		}
-	}
-	anchorCol := c.X
-	if popupW := lipgloss.Width(popup[0]); m.width > 0 && anchorCol+popupW > m.width {
-		anchorCol = max(m.width-popupW, 0)
-	}
-	return overlay.Block(view, popup, anchorRow, anchorCol)
-}
-
-// renderSpellPopupLines builds the styled, bordered suggestion box and
-// returns its rendered lines. Each row carries an "abc" badge to mirror
-// the language-server look familiar from VSCode.
-func (m *Composer) renderSpellPopupLines() []string {
-	if !m.spellShow || len(m.spellSuggestions) == 0 {
-		return nil
-	}
-	maxWidth := 0
-	for _, s := range m.spellSuggestions {
-		maxWidth = max(maxWidth, lipgloss.Width(s))
-	}
-	rowWidth := maxWidth + 6 // " abc " badge + word + trailing space
-
-	iconStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	rowStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-	selStyle := lipgloss.NewStyle().Background(lipgloss.Color("24")).Foreground(lipgloss.Color("231"))
-
-	rows := make([]string, 0, len(m.spellSuggestions))
-	for i, s := range m.spellSuggestions {
-		text := " " + iconStyle.Render("abc") + " " + s
-		text += strings.Repeat(" ", max(rowWidth-lipgloss.Width(text), 0))
-		if i == m.spellSelected {
-			rows = append(rows, selStyle.Render(text))
-		} else {
-			rows = append(rows, rowStyle.Render(text))
-		}
-	}
-	box := suggestionBoxStyle.Render(strings.Join(rows, "\n"))
-	return strings.Split(box, "\n")
-}
-
-// renderEmojiPopupLines builds the styled, bordered emoji suggestion box and
-// returns its rendered lines. Each row shows the shortcode and its preview.
-func (m *Composer) renderEmojiPopupLines() []string {
-	if !m.emojiShow || len(m.emojiSuggestions) == 0 {
-		return nil
-	}
-	maxWidth := 0
-	for _, s := range m.emojiSuggestions {
-		maxWidth = max(maxWidth, lipgloss.Width(s))
-	}
-	rowWidth := maxWidth + 2
-
-	rowStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-	selStyle := lipgloss.NewStyle().Background(lipgloss.Color("24")).Foreground(lipgloss.Color("231"))
-
-	rows := make([]string, 0, len(m.emojiSuggestions))
-	for i, s := range m.emojiSuggestions {
-		text := " " + s
-		text += strings.Repeat(" ", max(rowWidth-lipgloss.Width(text), 0))
-		if i == m.emojiSelected {
-			rows = append(rows, selStyle.Render(text))
-		} else {
-			rows = append(rows, rowStyle.Render(text))
-		}
-	}
-	box := suggestionBoxStyle.Render(strings.Join(rows, "\n"))
-	return strings.Split(box, "\n")
-}
-
-// dialogContentWidth is the widest content a dialog can hold inside the
-// composer, or 0 while the size is unknown.
-func (m *Composer) dialogContentWidth() int {
-	if m.width <= 0 {
-		return 0
-	}
-	return max(m.width-DialogBoxStyle.GetHorizontalFrameSize(), 1)
-}
-
-// dialogView boxes content (wrapping it to the composer width when needed)
-// and centers it in the composer area.
-func (m *Composer) dialogView(content string) string {
-	box := DialogBoxStyle
-	if m.width > 0 && lipgloss.Width(content)+box.GetHorizontalFrameSize() > m.width {
-		box = box.Width(m.width)
-	}
-	view, _, _ := centerInArea(box.Render(content), m.width, m.height)
-	return view
-}
-
-func (m *Composer) renderPluginPrompt() string {
-	m.rowHits = nil
-	if maxW := m.dialogContentWidth(); maxW > 0 {
-		inputW := min(max(lipgloss.Width(m.pluginPromptPlaceholder), 20), maxW)
-		m.pluginPromptInput.SetWidth(max(inputW-lipgloss.Width(m.pluginPromptInput.Prompt)-1, 1))
-	}
-	return m.dialogView(lipgloss.JoinVertical(lipgloss.Left,
-		m.pluginPromptPlaceholder,
-		"",
-		m.pluginPromptInput.View(),
-		"",
-		HelpStyle.Render("enter: submit • esc: cancel"),
-	))
-}
-
-// renderAccountPicker renders the account picker dialog and makes its rows
-// clickable.
-func (m *Composer) renderAccountPicker() string {
-	maxW := m.dialogContentWidth()
-	fitText := func(s string, reserved int) string {
-		if maxW <= 0 {
-			return s
-		}
-		return ansi.Truncate(s, max(maxW-reserved, 1), "…")
-	}
-	const marker = 4 // item padding + "> "
-	lines := []string{fitText("Select Account:", 0), ""}
-	for i := range m.accounts {
-		acc := &m.accounts[i]
-		display := acc.GetSendAsEmail()
-		if acc.Name != "" {
-			display = fmt.Sprintf("%s (%s)", acc.Name, display)
-		}
-		if i == m.accountPickerCursor {
-			lines = append(lines, selectedItemStyle.Render("> "+fitText(display, marker)))
-		} else {
-			lines = append(lines, itemStyle.Render("  "+fitText(display, marker)))
-		}
-	}
-	lines = append(lines, "", HelpStyle.Render(fitText("↑/↓: navigate • enter: select • esc: cancel", 0)))
-
-	dialog := DialogBoxStyle.Render(strings.Join(lines, "\n"))
-	view, top, left := centerInArea(dialog, m.width, m.height)
-	dialogW := lipgloss.Width(dialog)
-	firstRow := top + DialogBoxStyle.GetBorderTopSize() + DialogBoxStyle.GetPaddingTop() + 2
-	m.rowHits = nil
-	for i := range m.accounts {
-		row := firstRow + i
-		for len(m.rowHits) <= row {
-			m.rowHits = append(m.rowHits, nil)
-		}
-		m.rowHits[row] = []composerHit{{minX: left, maxX: left + dialogW, focus: -1, attachment: -1, suggestion: -1, account: i}}
-	}
-	return view
-}
-
-func (m *Composer) renderConfirmExit() string {
-	m.rowHits = nil
-	text := t("composer.exit_confirm")
-	if maxW := m.dialogContentWidth(); maxW > 0 && lipgloss.Width(text) > maxW {
-		text = lipgloss.Wrap(text, maxW, "")
-	}
-	return m.dialogView(lipgloss.JoinVertical(lipgloss.Center,
-		text,
-		HelpStyle.Render("\n(y/n)"),
-	))
-}
-
-func (m *Composer) renderWKDConfirm() string {
-	m.rowHits = nil
-	maxW := m.dialogContentWidth()
-	var msg strings.Builder
-	msg.WriteString("Missing PGP keys for:\n\n")
-	for _, r := range m.wkdConfirmRecipients {
-		line := "  • " + r
-		if maxW > 0 {
-			line = ansi.Truncate(line, maxW, "…")
-		}
-		msg.WriteString(line + "\n")
-	}
-	msg.WriteString("\nDownload from WKD?")
-	return m.dialogView(lipgloss.JoinVertical(lipgloss.Center,
-		msg.String(),
-		HelpStyle.Render("\n(y/n)"),
-	))
 }
 
 // SetAccounts sets the available accounts for sending.
@@ -2534,13 +1824,9 @@ func (m *Composer) GetBody() string {
 // SetBody updates the Body field with new content.
 func (m *Composer) SetBody(body string) {
 	m.bodyInput.SetValue(body)
+	m.invalidateBodyView()
 	// Open spelling/emoji popups hold offsets into the previous text.
-	m.spellShow = false
-	m.spellSuggestions = nil
-	m.spellWord = ""
-	m.emojiShow = false
-	m.emojiSuggestions = nil
-	m.emojiShortcode = ""
+	m.closeBodyPopups()
 }
 
 // GetAttachmentPaths returns the current attachment paths.
@@ -2589,11 +1875,12 @@ func (m *Composer) SetPluginKeyBindings(bindings []PluginKeyBinding) {
 	m.pluginKeyBindings = bindings
 }
 
-// ShowPluginPrompt activates the plugin prompt overlay with the given placeholder text.
+// ShowPluginPrompt opens the plugin prompt dialog, asking placeholder. The
+// question is shown above the input, which starts empty.
 func (m *Composer) ShowPluginPrompt(placeholder string) {
 	m.pluginPromptPlaceholder = placeholder
 	m.pluginPromptInput = textinput.New()
-	m.pluginPromptInput.Placeholder = placeholder
+	m.pluginPromptInput.SetStyles(composerInputStyles())
 	m.pluginPromptInput.Prompt = "> "
 	m.pluginPromptInput.CharLimit = 256
 	m.pluginPromptInput.SetWidth(40) // refitted to the window when rendered

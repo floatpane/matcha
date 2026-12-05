@@ -207,8 +207,10 @@ func runSubcommand(args []string) {
 			}
 		}
 		tui.RebuildStyles()
-		p := tea.NewProgram(fullscreenModel{tui.NewMarketplace(true)})
-		if _, err := p.Run(); err != nil {
+		screen := newFullscreenModel(tui.NewMarketplace(true))
+		_, err := tea.NewProgram(screen).Run()
+		screen.restorePointer(os.Stdout)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "marketplace failed: %v\n", err)
 			cliutil.Exit(1)
 		}
@@ -524,21 +526,155 @@ func printVersion() {
 }
 
 // fullscreenModel runs a standalone TUI screen in the alternate screen with
-// the configured mouse mode, like the main application does.
+// the configured mouse mode, like the main application does. It also follows
+// the main application's pointer rules (hover, pointer shapes and reusing
+// the last frame for pointer moves that change nothing) and terminal color
+// detection, so the screen looks and behaves the same in both.
 type fullscreenModel struct {
 	tea.Model
+	// pointerKnown is false until the pointer is seen and again after a key
+	// press, which hides it the way terminals do while typing. pointerX and
+	// pointerY are where it was last seen.
+	pointerKnown       bool
+	pointerX, pointerY int
+	// shapes keeps the terminal's pointer shape (OSC 22) in step with the
+	// screen's PointerShape.
+	shapes tui.PointerShapes
+	// frame is the last rendered screen. reuseView tells View to return it
+	// as is, because the update since it was rendered changed nothing on
+	// screen: a pointer move over nothing new, or a pointer shape write
+	// handed back by Bubble Tea. All-motion mouse reporting sends a move for
+	// every cell the pointer crosses, far too many to render each.
+	frame     tea.View
+	hasFrame  bool
+	reuseView bool
 }
 
-func (m fullscreenModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.Model.Update(msg)
-	return fullscreenModel{next}, cmd
+// newFullscreenModel wraps screen for running on its own. The wrapper is a
+// pointer so the pointer shape state it keeps outlives the program, for
+// restorePointer.
+func newFullscreenModel(screen tea.Model) *fullscreenModel {
+	return &fullscreenModel{Model: screen}
 }
 
-func (m fullscreenModel) View() tea.View {
+// Init also asks for the terminal's background color, which the selection,
+// hover and border colors are derived from.
+func (m *fullscreenModel) Init() tea.Cmd {
+	return tea.Batch(m.Model.Init(), tea.RequestBackgroundColor)
+}
+
+// Update handles the pointer and terminal color messages the way the main
+// application does and passes everything else to the screen.
+func (m *fullscreenModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.reuseView = false
+	if cmd, ok := m.shapes.Written(msg); ok {
+		// The terminal received a pointer shape: nothing else changed.
+		m.reuseView = true
+		return m, cmd
+	}
+	switch msg := msg.(type) {
+	case tea.MouseMotionMsg:
+		// A pointer move without a button is hover: as in the main
+		// application, screens get it through Hover, never in Update.
+		if msg.Button == tea.MouseNone {
+			m.seePointer(msg.X, msg.Y)
+			if !m.hover(msg.X, msg.Y) {
+				m.reuseView = true
+			}
+			return m, m.pointerShapeCmd()
+		}
+	case tui.HintPressMsg:
+		return m, m.pressHint(msg.Key)
+	case tea.KeyPressMsg:
+		m.pointerKnown = false
+		m.hover(-1, -1)
+	case tea.BackgroundColorMsg:
+		tui.SetTerminalBackground(msg.Color, msg.IsDark())
+		tui.RebuildStyles()
+		return m, nil
+	case tea.ColorProfileMsg:
+		tui.SetColorProfile(msg.Profile)
+		tui.RebuildStyles()
+		return m, nil
+	}
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		m.seePointer(mouse.Mouse().X, mouse.Mouse().Y)
+	}
+	var cmd tea.Cmd
+	m.Model, cmd = m.Model.Update(msg)
+	return m, tea.Batch(cmd, m.pointerShapeCmd())
+}
+
+// seePointer records where a mouse event saw the pointer.
+func (m *fullscreenModel) seePointer(x, y int) {
+	m.pointerKnown, m.pointerX, m.pointerY = true, x, y
+}
+
+// pressHint handles a key pressed by clicking a key hint as the main
+// application does: the screen gets the key as typed, but the pointer is
+// still over the hint, so instead of hiding it the screen is hovered where
+// it rests, lighting up what now lies under it.
+func (m *fullscreenModel) pressHint(key tea.KeyPressMsg) tea.Cmd {
+	var cmd tea.Cmd
+	m.Model, cmd = m.Model.Update(key)
+	if m.pointerKnown {
+		m.hover(m.pointerX, m.pointerY)
+	}
+	return tea.Batch(cmd, m.pointerShapeCmd())
+}
+
+// hover tells the screen where the pointer is, (-1, -1) when it is hidden,
+// and reports whether that changed what the screen draws. A screen that
+// shows no hover never changes.
+func (m *fullscreenModel) hover(x, y int) bool {
+	if h, ok := m.Model.(tui.Hoverer); ok {
+		return h.Hover(x, y)
+	}
+	return false
+}
+
+// pointerShapeCmd switches the terminal's pointer to the shape the screen
+// asks for, the default one while the pointer is hidden, writing it only
+// when it changed.
+func (m *fullscreenModel) pointerShapeCmd() tea.Cmd {
+	shape := ""
+	if s, ok := m.Model.(tui.PointerShaper); ok && m.pointerKnown {
+		shape = s.PointerShape()
+	}
+	return m.shapes.Show(shape)
+}
+
+// View renders the screen in the alternate screen with the configured mouse
+// mode. Right after an update that changed nothing on screen it returns the
+// previous frame instead.
+func (m *fullscreenModel) View() tea.View {
+	if m.reuseView && m.hasFrame {
+		m.reuseView = false
+		return m.frame
+	}
+	m.reuseView = false
 	v := m.Model.View()
 	v.AltScreen = true
 	if config.MouseEnabled != nil && *config.MouseEnabled {
-		v.MouseMode = tea.MouseModeCellMotion
+		// All motion reports pointer moves without a button, for hover.
+		v.MouseMode = tea.MouseModeAllMotion
 	}
+	m.frame, m.hasFrame = v, true
 	return v
+}
+
+// restorePointer writes the default pointer shape to w when the screen left
+// the terminal on another one. Screens quit with tea.Quit, which ends the
+// program before any further output, so this runs once the program has
+// returned; without it the shell would keep the screen's last shape.
+func (m *fullscreenModel) restorePointer(w io.Writer) {
+	reset := m.shapes.Reset()
+	if reset == nil {
+		return
+	}
+	if raw, ok := reset().(tea.RawMsg); ok {
+		// A failed write leaves the shape as it is; there is nothing else
+		// to restore it with.
+		_, _ = fmt.Fprint(w, raw.Msg)
+	}
 }

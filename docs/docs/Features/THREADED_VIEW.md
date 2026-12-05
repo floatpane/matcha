@@ -44,15 +44,17 @@ to the default, toggle it back to match the default value.
 
 ## Using threaded view
 
-When threading is enabled the email list shows the root message of each
-conversation with a count of replies. The default state is collapsed.
+When threading is enabled, a conversation with more than one email takes one
+row, marked `▸` and ending with its number of emails, such as
+`▸ Lunch plans (3)`. Single emails look as usual. The default state is
+collapsed. An expanded thread shows a `▴ Close thread (3)` row with its emails
+under it, each marked `↳`.
 
-| Key      | Action                                  |
-| -------- | --------------------------------------- |
-| `T`      | Toggle threaded view for the folder     |
-| `enter`  | Open the focused message                |
-| `space`  | Expand or collapse the focused thread   |
-| `j`/`k`  | Navigate threads or messages within     |
+| Key      | Action                                                      |
+| -------- | ----------------------------------------------------------- |
+| `T`      | Toggle threaded view for the folder                         |
+| `enter`  | Open the focused email. On a collapsed thread, show its emails; on its `▴ Close thread` row, hide them again. |
+| `j`/`k`  | Navigate threads or messages within                         |
 
 Visual mode (`v`), delete (`d`), archive (`a`), and the other inbox keybinds
 behave the same as in flat view — operations applied to a collapsed thread

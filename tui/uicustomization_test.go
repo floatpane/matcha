@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/plugin"
+	"github.com/floatpane/matcha/theme"
 )
 
 // stubUIProvider is a test double for the UIProvider interface.
@@ -233,5 +234,24 @@ func TestRenderCustomComponents_FullHeightKeepsHeight(t *testing.T) {
 		if w := ansi.StringWidth(line); w != width {
 			t.Fatalf("row %d is %d cells wide, want %d", i, w, width)
 		}
+	}
+}
+
+// A theme switch reaches the plugins' floating components: RebuildStyles
+// rebuilds their border from the theme switched to.
+func TestComponentOverlayFollowsTheme(t *testing.T) {
+	prev := theme.ActiveTheme
+	t.Cleanup(func() {
+		theme.ActiveTheme = prev
+		RebuildStyles()
+	})
+	theme.ActiveTheme = theme.Matcha
+	RebuildStyles()
+	before := componentOverlayStyle.GetBorderTopForeground()
+	theme.ActiveTheme = theme.Rose
+	RebuildStyles()
+	after := componentOverlayStyle.GetBorderTopForeground()
+	if after == before || after != theme.Rose.AccentDark {
+		t.Fatalf("border after the switch = %v (was %v), want the new theme's %v", after, before, theme.Rose.AccentDark)
 	}
 }

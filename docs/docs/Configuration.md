@@ -52,6 +52,7 @@ Configuration is stored in `~/.config/matcha/config.json`.
   "disable_spellcheck": false,
   "disable_spell_suggestions": false,
   "show_cc_bcc_by_default": true,
+  "mouse_enabled": true,
   "body_cache_threshold_mb": 100,
   "undo_delay_seconds": 5
 }
@@ -69,11 +70,13 @@ Configuration is stored in `~/.config/matcha/config.json`.
 
 `disable_spell_suggestions` (default `false`) keeps the misspelled-word underline but suppresses the inline suggestion popup. Useful if you want a quiet check without an autocomplete-style overlay. Toggle via Settings → General → Spell Suggestions.
 
-`show_cc_bcc_by_default` (default `true`) controls whether CC and BCC fields are visible when composing new emails. When set to `false`, the fields are hidden by default but can be toggled on/off via the command palette (Ctrl+P → "Toggle CC/BCC fields"). Toggle via Settings → General → Show CC/BCC by Default.
+`show_cc_bcc_by_default` (default `false`) controls whether CC and BCC fields are visible when composing new emails. When set to `false`, the fields are hidden by default but can be toggled on/off via the command palette (`ctrl+k` → "Toggle CC/BCC fields"; not offered while the original email is shown beside a reply) or, with mouse support on, shown by clicking the `Cc · Bcc` link at the end of the To row. Toggle via Settings → General → Show CC/BCC by Default.
+
+`mouse_enabled` (default `false`) turns on [mouse support](/Features/UI#mouse-support): clicks, hover highlights, wheel scrolling and draggable scrollbars. The first-run setup guide asks about it and saves your answer here. Toggle via Settings → General → Mouse Support. That change takes effect at once. A change in this file takes effect the next time you start Matcha. With [app encryption](/Features/Encryption) on, Matcha skips the setup guide, so turn it on in Settings.
 
 `body_cache_threshold_mb` sets the maximum size (in megabytes) for the local email body cache. When this limit is reached, least recently accessed cached emails are evicted across all folders to make room for new ones. Defaults to `100` MB if not specified.
 
-`undo_delay_seconds` sets the delay (in seconds) before a sent email is actually delivered, giving you a chance to cancel mistakes. During this window, a countdown shows "Sending in Xs... (u to undo)". Pressing the configured undo key cancels the send. After the delay expires, the email is transmitted and cannot be undone. Set to `0` to send immediately with no undo window. Defaults to `5` seconds if not specified.
+`undo_delay_seconds` sets the delay (in seconds) before a sent email is actually delivered, giving you a chance to cancel mistakes. During this window, a notification titled "Message sent" offers `u: undo`. Pressing the configured undo key (or clicking the hint) cancels the send. After the delay expires, the email is transmitted and cannot be undone. Deleting, archiving and moving emails wait the same time and can be undone the same way. Defaults to `5` seconds if not specified or set to `0` or less.
 
 ## Data Locations
 

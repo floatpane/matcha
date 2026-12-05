@@ -47,7 +47,26 @@
       "draft_saved": "Draft saved",
       "invalid_email": "✗ Invalid email address",
       "invalid_email_fields": "One or more email fields are invalid",
-      "recipient_required": "Add at least one recipient"
+      "recipient_required": "Add at least one recipient",
+      "from_placeholder": "Sender email address.",
+      "new_message": "New message",
+      "switch_account": "switch",
+      "attach": "Attach",
+      "sign_with": "Sign {method}",
+      "encrypt_with": "Encrypt {method}",
+      "select_account": "Select account",
+      "wkd_missing": "Missing PGP keys for:",
+      "wkd_download": "Download from WKD?",
+      "tip_from": "Select the account to send from.",
+      "tip_subject": "The subject line of your email.",
+      "tip_body": "The main content of your email. Markdown and HTML are supported.",
+      "tip_spelling": "Spelling: {accept} accept • {next}/{prev} navigate • {dismiss} dismiss",
+      "tip_signature": "Your email signature. This will be appended to the end of the email.",
+      "tip_attachments": "Enter: add file • ↑/↓: select attachment • {remove}: remove selected",
+      "tip_encrypt_smime": "Press Space or Enter to toggle S/MIME encryption on or off.",
+      "tip_sign_smime": "Press Space or Enter to toggle S/MIME signing on or off.",
+      "tip_sign_pgp": "Press Space or Enter to toggle PGP signing on or off.",
+      "tip_encrypt_pgp": "Press Space or Enter to toggle PGP encryption on or off."
     },
     "inbox": {
       "title": "Inbox",
@@ -70,7 +89,31 @@
       "mark_read": "mark as read",
       "mark_unread": "mark as unread",
       "help_visual": "v: visual mode • d: delete • a: archive",
-      "help_navigation": "j/k: navigate • enter: open • r: refresh"
+      "help_navigation": "j/k: navigate • enter: open • r: refresh",
+      "threaded": "threaded",
+      "search_title": "Search mail",
+      "searching": "Searching...",
+      "search_summary": {
+        "one": "{count} result. Press Enter to apply, {Cancel} to dismiss.",
+        "other": "{count} results. Press Enter to apply, {Cancel} to dismiss."
+      },
+      "close_thread": "Close thread ({count})",
+      "no_matches": "No matching emails"
+    },
+    "key_hints": {
+      "navigate": "navigate",
+      "select": "select",
+      "jump": "jump",
+      "commands": "commands",
+      "quit": "quit",
+      "run": "run",
+      "close": "close",
+      "open": "open",
+      "folders": "folders",
+      "back": "back",
+      "switch_pane": "switch pane",
+      "close_preview": "close preview",
+      "accounts": "accounts"
     },
     "choice": {
       "what_to_do": "What would you like to do?",
@@ -84,6 +127,10 @@
       "section_tools": "Tools",
       "help": "Use {NavArrows} to navigate, enter to select, and {Quit} to quit.",
       "unknown": "unknown",
+      "account_count": {
+        "one": "{count} account",
+        "other": "{count} accounts"
+      },
       "update_available": "Update available: {latest} (installed: {current}) — run `matcha update` to upgrade",
       "mouse_prompt": "Enable mouse support? (click, scroll, and select with your mouse) [y/n]",
       "mouse_help": "Press y to enable or n to disable. You can change this later in Settings."
@@ -97,8 +144,14 @@
         "one": "Move {count} email to folder:",
         "other": "Move {count} emails to folder:"
       },
-      "help": "{NavVim}: navigate  enter: move  {Cancel}: cancel",
-      "help_folders": "tab: next folder • shift+tab: prev folder • m: move"
+      "help": "{NavArrows}: navigate  enter: move  {Cancel}: cancel",
+      "help_folders": "tab: next folder • shift+tab: prev folder • m: move",
+      "filter_placeholder": "Filter folders...",
+      "no_matching_folders": "No matching folders",
+      "hint_apply_filter": "apply filter",
+      "hint_filter_folders": "filter folders",
+      "hint_clear_filter": "clear filter",
+      "hint_cancel": "cancel"
     },
     "login": {
       "title": "Email Accounts",
@@ -120,7 +173,79 @@
       "delete": "Delete Account",
       "delete_confirm": "Delete this account?",
       "tip_protocol": "Choose the protocol: imap (default), jmap, or pop3.",
-      "tip_app_password": "For Gmail, use an App Password instead of your regular password."
+      "tip_app_password": "For Gmail, use an App Password instead of your regular password.",
+      "provider_label": "Provider",
+      "username_label": "Username",
+      "send_as_label": "Send As",
+      "auth_method_label": "Auth Method",
+      "insecure_label": "Insecure",
+      "catch_all_label": "Catch-All",
+      "jmap_endpoint_label": "JMAP URL",
+      "pop3_server_label": "POP3 Server",
+      "maildir_path_label": "Maildir Path",
+      "oauth2_note": "OAuth2 selected — browser authorization will open after submit.",
+      "change_protocol": "protocol",
+      "show_password": "show password",
+      "hide_password": "hide password"
+    },
+    "setup": {
+      "next": "next",
+      "back": "back",
+      "open": "open",
+      "skip": "skip",
+      "done": "done",
+      "welcome_title": "Welcome to Matcha",
+      "features_title": "What Matcha can do",
+      "helper_title": "Menu Bar Helper",
+      "mailto_title": "mailto: Redirect",
+      "mouse_title": "Mouse Support",
+      "done_title": "You're all set!",
+      "install_helper": "Install helper",
+      "skip_for_now": "Skip for now",
+      "setup_mailto": "Set up mailto redirect",
+      "enable_mouse": "Enable mouse support (y)",
+      "keyboard_only": "Keyboard only (n)",
+      "installing_helper": "Installing… (this compiles a small Swift app)",
+      "setting_up": "Setting up…",
+      "helper_installed": "Helper installed!",
+      "mailto_configured": "mailto redirect configured!",
+      "install_failed": "Install failed: {error}",
+      "setup_failed": "Setup failed: {error}",
+      "helper_skipped": "Skipped. You can run 'matcha helper install' later.",
+      "mailto_skipped": "Skipped. You can run 'matcha setup-mailto' later.",
+      "tour_welcome_title": "Welcome to Matcha!",
+      "tour_navigate_title": "Navigating your inbox",
+      "tour_open_title": "Opening an email",
+      "tour_read_title": "Reading & replying",
+      "tour_power_title": "Power features",
+      "tour_step": "step {step} of {total}",
+      "move_down": "move down",
+      "move_up": "move up",
+      "open_email": "open email",
+      "back_to_inbox": "back to inbox",
+      "welcome_text": "A fast, keyboard-driven email client that lives right in your terminal.",
+      "welcome_steps": "Let's get you set up in a few steps.",
+      "feature_accounts": "Multiple accounts — IMAP, JMAP, POP3, and local Maildir",
+      "feature_threads": "Threaded conversations and split-pane reading",
+      "feature_plugins": "Lua plugin system — automate, extend, and customise",
+      "feature_themes": "Themes, including automatic sync with macOS appearance",
+      "feature_encryption": "PGP encryption and secure mode with master password",
+      "feature_spellcheck": "Spell-check with suggestions as you compose",
+      "feature_search": "Full-text search across all your mail",
+      "feature_contacts": "Contacts sync from macOS Contacts",
+      "helper_text": "The macOS helper adds a 🍵 icon to your menu bar that shows your unread count and posts native notifications — without opening a terminal.",
+      "mailto_text": "Register Matcha as your default mailto: handler so clicking email links opens a compose window in your terminal automatically.",
+      "mailto_mail_app": "Open Mail.app → Settings → General and set Default email reader to MatchaMail.",
+      "mouse_text": "Would you like to enable mouse support? Click to select, scroll to navigate, double-click to open emails.",
+      "mouse_later": "You can change this later in {path}.",
+      "done_text": "Matcha is ready. Your inbox awaits — enjoy the quiet.",
+      "tour_welcome_text": "This is your inbox — all your emails appear here, sorted by date.",
+      "tour_unread_text": "Unread emails are bold and marked with a dot. Read emails are dimmed.",
+      "tour_navigate_text": "Move between emails with:",
+      "tour_try_text": "Try it — the selected row is spotlit above.",
+      "tour_open_text": "Press enter to open the selected email and read it.",
+      "tour_read_text": "From the email view:",
+      "tour_power_text": "You're ready. Your real inbox is one step away."
     },
     "settings": {
       "title": "Settings",
@@ -145,7 +270,12 @@
       "title": "Account Settings",
       "no_accounts": "No accounts configured.",
       "add_account": "Add New Account",
-      "help": "↑/↓: navigate • enter: edit crypto config • e: edit server • s: edit signature • d: delete"
+      "help": "↑/↓: navigate • enter: edit crypto config • e: edit server • s: edit signature • d: delete",
+      "delete_confirm": "Delete account?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "signature",
+      "catch_all": "catch-all"
     },
     "settings_theme": {
       "title": "Theme",
@@ -187,7 +317,8 @@
       "show_cc_bcc_by_default": "Show CC/BCC by Default",
       "on": "ON",
       "off": "OFF",
-      "restart_required": "Restart required to apply language change"
+      "restart_required": "Restart required to apply language change",
+      "help": "↑/↓: navigate • enter/space: toggle/edit"
     },
     "settings_encryption": {
       "title": "App Encryption",
@@ -208,14 +339,34 @@
       "strength_strong": "strong",
       "error_empty": "Password cannot be empty",
       "error_mismatch": "Passwords do not match",
-      "help": "tab: next • enter: save"
+      "help": "tab: next • enter: save",
+      "help_enabled": "enter: disable"
     },
     "password_prompt": {
       "title": "Matcha is locked",
       "enter_password": "Enter your password",
       "error_empty": "Password cannot be empty",
       "error_incorrect": "Incorrect password",
-      "help": "enter: unlock • ctrl+c: quit"
+      "help": "enter: unlock • ctrl+c: quit",
+      "verifying": "Verifying…"
+    },
+    "editor": {
+      "save": "save",
+      "next_field": "next field",
+      "back": "back",
+      "accept": "accept",
+      "save_back": "save & back",
+      "name_label": "Name",
+      "email_label": "Email",
+      "addresses_label": "Addresses",
+      "addresses_note": "Separate addresses with commas.",
+      "add_contact": "Add Contact",
+      "edit_contact": "Edit Contact",
+      "add_mailing_list": "Add Mailing List",
+      "edit_mailing_list": "Edit Mailing List",
+      "signature_title": "Email Signature",
+      "signature_note": "This signature will be appended to your emails.",
+      "close_list": "close list"
     },
     "email_view": {
       "from": "From",
@@ -232,7 +383,14 @@
       "forward": "Forward",
       "delete": "Delete",
       "archive": "Archive",
-      "help": "r: reply • f: forward • d: delete • a: archive • esc: back"
+      "help": "r: reply • f: forward • d: delete • a: archive • esc: back",
+      "no_subject": "(no subject)",
+      "encrypted": "encrypted",
+      "verified": "verified",
+      "untrusted": "untrusted",
+      "unverified": "unverified",
+      "patch": "patch",
+      "original_message": "Original message"
     },
     "calendar": {
       "title": "Calendar",
@@ -253,7 +411,41 @@
       "install_confirm": "Install {title}?",
       "install_author": "by {author}",
       "unverified_warning": "Unverified author. Install at your own risk.",
-      "help": "{NavVim}: navigate • enter: install • d: delete • {Cancel}: back"
+      "help": "{NavArrows}: navigate • enter: install • d: delete • {Cancel}: back"
+    },
+    "drafts": {
+      "title": "Drafts",
+      "no_subject": "(no subject)",
+      "no_recipient": "(no recipient)",
+      "to": "To: {to}",
+      "empty": "No drafts saved.",
+      "no_matches": "No drafts match the filter.",
+      "filter_placeholder": "filter drafts",
+      "delete_confirm": "Delete this draft?",
+      "open": "open",
+      "delete": "delete",
+      "apply_filter": "apply filter",
+      "cancel_filter": "cancel",
+      "clear_filter": "clear filter",
+      "back": "back"
+    },
+    "filepicker": {
+      "title": "Select a File",
+      "save_title": "Export Email — Choose Save Location",
+      "go_to": "Go to:",
+      "go_to_placeholder": "Type a path and press Enter...",
+      "go_to_hint": "go to path",
+      "go_to_help": "enter: go to path • esc: cancel",
+      "export_as": "Export as:",
+      "filename_placeholder": "filename...",
+      "no_filename": "(empty)",
+      "empty_dir": "(empty directory)",
+      "no_subdirs": "(no subdirectories — press 's' to save here)",
+      "help": "↑/↓: navigate • enter: select • backspace: up • /: go to path • ~: home • h: {hidden} • esc: cancel",
+      "save_help": "↑/↓: navigate • enter: open dir • s: type filename • backspace: up • ~: home • h: {hidden} • esc: cancel",
+      "save_editing_help": "enter: save • esc: cancel editing",
+      "show_hidden": "show hidden",
+      "hide_hidden": "hide hidden"
     },
     "time": {
       "just_now": "just now",
@@ -293,7 +485,16 @@
       "in_day": {
         "one": "in 1 day",
         "other": "in {count} days"
-      }
+      },
+      "short_now": "now",
+      "short_minute": "{count}m",
+      "short_hour": "{count}h",
+      "short_day": "{count}d"
+    },
+    "toast": {
+      "warning": "Warning",
+      "info": "Info",
+      "undo": "undo"
     }
   }
 }

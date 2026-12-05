@@ -3,8 +3,10 @@ package tui
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/i18n"
 )
@@ -13,26 +15,33 @@ type generalOption struct {
 	labelKey string
 	value    string
 	tip      string
+	// toggle marks a boolean option, drawn as a switch that is on.
+	toggle, on bool
+}
+
+// boolOption is a boolean general option, drawn as a switch.
+func boolOption(labelKey string, on bool, tip string) generalOption {
+	return generalOption{labelKey: labelKey, value: onOff(on), tip: tip, toggle: true, on: on}
 }
 
 func (m *Settings) buildGeneralOptions() []generalOption {
 	opts := []generalOption{
-		{"settings_general.disable_images", onOff(m.cfg.DisableImages), "Start emails with images hidden. Remote images always require per-message permission."},
-		{"settings_general.hide_tips", onOff(m.cfg.HideTips), "Hide helpful hints displayed at the bottom of the screen."},
-		{"settings_general.disable_notifications", onOff(m.cfg.DisableNotifications), "Turn off desktop notifications for new mail."},
-		{"settings_general.disable_daemon", onOff(!m.cfg.DisableDaemon), "Run a background daemon for push notifications and sync. Takes effect on restart."},
-		{"settings_general.enable_split_pane", onOff(m.cfg.EnableSplitPane), "View inbox and email side-by-side."},
-		{"settings_general.split_pane_orientation", getSplitPaneOrientationLabel(m.cfg.GetSplitPaneOrientation()), "Lay the split pane out side-by-side or stacked."},
-		{"settings_general.enable_threaded", onOff(m.cfg.EnableThreaded), "Group emails into conversations by reply chain. Per-folder overrides are kept."},
-		{"settings_general.enable_detailed_dates", onOff(m.cfg.EnableDetailedDates), "Show detailed inbox dates."},
-		{"settings_general.spellcheck", onOff(!m.cfg.DisableSpellcheck), "Underline misspelled words while composing."},
-		{"settings_general.spell_suggestions", onOff(!m.cfg.DisableSpellSuggestions), "Show suggestion popup for misspelled words."},
-		{"settings_general.date_format", getDateFormatLabel(m.cfg.DateFormat), "Change how dates and times are displayed."},
-		{"settings_general.language", getLanguageLabel(m.cfg.GetLanguage()), "Change the interface language. Changes apply instantly."},
-		{"settings_general.signature", getSignatureStatus(), "Configure the global signature appended to your outgoing emails."},
-		{"settings_general.mouse_support", onOff(config.MouseEnabled != nil && *config.MouseEnabled), "Enable mouse clicks and scroll wheel in the TUI. Takes effect immediately."},
-		{"settings_general.show_original_on_reply", onOff(m.cfg.ShowOriginalOnReply), "Show the original email alongside the composer when replying."},
-		{"settings_general.show_cc_bcc_by_default", onOff(m.cfg.ShowCcBccByDefault), "Show CC/BCC fields by default when composing new emails."},
+		boolOption("settings_general.disable_images", m.cfg.DisableImages, "Start emails with images hidden. Remote images always require per-message permission."),
+		boolOption("settings_general.hide_tips", m.cfg.HideTips, "Hide helpful hints displayed at the bottom of the screen."),
+		boolOption("settings_general.disable_notifications", m.cfg.DisableNotifications, "Turn off desktop notifications for new mail."),
+		boolOption("settings_general.disable_daemon", !m.cfg.DisableDaemon, "Run a background daemon for push notifications and sync. Takes effect on restart."),
+		boolOption("settings_general.enable_split_pane", m.cfg.EnableSplitPane, "View inbox and email side-by-side."),
+		{labelKey: "settings_general.split_pane_orientation", value: getSplitPaneOrientationLabel(m.cfg.GetSplitPaneOrientation()), tip: "Lay the split pane out side-by-side or stacked."},
+		boolOption("settings_general.enable_threaded", m.cfg.EnableThreaded, "Group emails into conversations by reply chain. Per-folder overrides are kept."),
+		boolOption("settings_general.enable_detailed_dates", m.cfg.EnableDetailedDates, "Show detailed inbox dates."),
+		boolOption("settings_general.spellcheck", !m.cfg.DisableSpellcheck, "Underline misspelled words while composing."),
+		boolOption("settings_general.spell_suggestions", !m.cfg.DisableSpellSuggestions, "Show suggestion popup for misspelled words."),
+		{labelKey: "settings_general.date_format", value: getDateFormatLabel(m.cfg.DateFormat), tip: "Change how dates and times are displayed."},
+		{labelKey: "settings_general.language", value: getLanguageLabel(m.cfg.GetLanguage()), tip: "Change the interface language. Changes apply instantly."},
+		{labelKey: "settings_general.signature", value: signatureStatus(m.hasSignature), tip: "Configure the global signature appended to your outgoing emails."},
+		boolOption("settings_general.mouse_support", config.MouseEnabled != nil && *config.MouseEnabled, "Enable mouse clicks and scroll wheel in the TUI. Takes effect immediately."),
+		boolOption("settings_general.show_original_on_reply", m.cfg.ShowOriginalOnReply, "Show the original email alongside the composer when replying."),
+		boolOption("settings_general.show_cc_bcc_by_default", m.cfg.ShowCcBccByDefault, "Show CC/BCC fields by default when composing new emails."),
 	}
 
 	return opts
@@ -136,33 +145,67 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 	return m, tea.Batch(m.saveConfig(), func() tea.Msg { return ConfigSavedMsg{} })
 }
 
-// generalPage lists the general options; the selected option's tip is shown
-// below them when there is room.
-func (m *Settings) generalPage() settingsPage {
+// generalPage lists the general options for a panel width cells wide
+// inside; the selected option's tip is shown below them when there is
+// room, and the page's key help at the bottom, like every page's. The
+// values line up in a column when the panel is wide enough for it, else
+// each follows its label, which is shortened when the row would not fit.
+// A boolean option's switch is a control: a click on it flips it.
+func (m *Settings) generalPage(width int) settingsPage {
 	options := m.buildGeneralOptions()
-	body := make([]string, len(options))
+	labels := make([]string, len(options))
+	labelW, valueW := 0, 0
 	for i, opt := range options {
-		selected := m.generalCursor == i
-		label := t(opt.labelKey)
-		text := fmt.Sprintf("%s: %s", label, opt.value)
-		if opt.labelKey == "settings_general.signature" {
-			text = fmt.Sprintf("%s (%s)", label, opt.value)
+		labels[i] = t(opt.labelKey)
+		labelW = max(labelW, ansi.StringWidth(labels[i]))
+		valueW = max(valueW, ansi.StringWidth(generalValue(opt)))
+	}
+	columns := settingsRowLead+labelW+2+valueW <= width
+
+	body := make([]string, len(options))
+	controls := make(map[int][]settingsControl)
+	for i, opt := range options {
+		label, value := labels[i], generalValue(opt)
+		gap := ": "
+		switch room := width - settingsRowLead - ansi.StringWidth(gap+value); {
+		case columns:
+			gap = strings.Repeat(" ", labelW-ansi.StringWidth(label)+2)
+		case room >= settingsMinLabelWidth:
+			// Shorten the label rather than lose the value off the edge.
+			label = fitLabel(label, room)
 		}
-		body[i] = m.contentItemStyle(selected).Render(m.contentCursor(selected) + text)
+		body[i] = settingsRow(label, gap+value, m.rowSelected(m.generalCursor, i))
+		if opt.toggle {
+			controls[i] = switchControl(settingsRowLead+ansi.StringWidth(label+gap), value)
+		}
 	}
 
 	page := settingsPage{
 		key:      "general",
-		header:   titleStyle.Render("General Settings") + "\n",
-		body:     body,
 		focusTop: m.generalCursor,
 		focusBot: m.generalCursor,
+		// A click on the enter/space hint presses enter, which changes
+		// whatever option is selected; space does too, but for the
+		// signature, which only enter opens.
+		help:     t("settings_general.help"),
 		rows:     true,
+		selected: m.pageSelection(m.generalCursor),
+		controls: controls,
 	}
-	if !m.cfg.HideTips && m.generalCursor < len(options) {
-		page.extra = "\n" + TipStyle.Render("Tip: "+options[m.generalCursor].tip)
+	page.setBody(body)
+	if m.generalCursor < len(options) {
+		page.extra = settingsTip(options[m.generalCursor].tip, m.cfg.HideTips)
 	}
 	return page
+}
+
+// generalValue draws an option's value: a switch for a boolean, else its
+// text in muted.
+func generalValue(opt generalOption) string {
+	if opt.toggle {
+		return lsSwitch(opt.on)
+	}
+	return lsStyles.muted.Render(opt.value)
 }
 
 func onOff(b bool) string {
@@ -193,8 +236,9 @@ func getDateFormatLabel(f string) string {
 	}
 }
 
-func getSignatureStatus() string {
-	if config.HasSignature() {
+// signatureStatus names whether the global signature is set.
+func signatureStatus(configured bool) string {
+	if configured {
 		return t("settings_general.signature_configured")
 	}
 	return t("settings_general.signature_not_configured")

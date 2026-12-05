@@ -1,29 +1,15 @@
 package tui
 
 import (
-	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
-	overlay "github.com/floatpane/bubble-overlay"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/passwordstrength"
 	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/theme"
-)
-
-var (
-	accountItemStyle         = lipgloss.NewStyle().PaddingLeft(2)
-	selectedAccountItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("42")).Bold(true)
-	accountEmailStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	dangerStyle              = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	successStyle             = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-
-	settingsFocusedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
-	settingsBlurredStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 )
 
 // settingsDoubleClick is the longest gap between two clicks on the same row
@@ -110,8 +96,25 @@ type Settings struct {
 	pluginEditingType   plugin.SettingType
 	pluginInput         textinput.Model
 
-	// scroll holds the first visible body row of each scrollable page.
-	scroll map[string]int
+	// scroll holds the scroll state of each page, by page key. Update
+	// keeps it in step with what is shown; View only reads it.
+	scroll map[string]settingsScroll
+	// bar keeps the drag state of the content panel's scrollbar.
+	bar Scrollbar
+	// pointer is where the mouse pointer rests, for hover, and hover what
+	// lies under it, kept while the model stays as it is (see hoverState).
+	pointer pointerPos
+	hover   *settingsHover
+
+	// Values read from disk, cached so drawing (which hover repeats on
+	// every pointer move) does no disk I/O: the themes, whether the
+	// global signature is set and which accounts have their own, by
+	// account ID, and whether encryption is on. refreshCaches reloads them
+	// when a page is entered; the encryption results update secureMode.
+	themes            []theme.Theme
+	hasSignature      bool
+	accountSignatures map[string]bool
+	secureMode        bool
 
 	// Double-click detection for content rows.
 	lastClickTime time.Time
@@ -151,7 +154,7 @@ func NewSettings(cfg *config.Config) *Settings {
 		return t
 	}
 
-	return &Settings{
+	m := &Settings{
 		cfg:                cfg,
 		activePane:         PaneMenu,
 		activeCategory:     CategoryGeneral,
@@ -161,19 +164,35 @@ func NewSettings(cfg *config.Config) *Settings {
 		pgpPublicKeyInput:  newInput("/path/to/public_key.asc", "> ", false),
 		pgpPrivateKeyInput: newInput("/path/to/private_key.asc", "> ", false),
 		pgpPINInput:        newInput("YubiKey PIN (6-8 digits)", "> ", true),
-		pgpKeySource:       "file",
+		pgpKeySource:       pgpKeySourceFile,
 		encPasswordInput:   newInput("Password", "> ", true),
 		encConfirmInput:    newInput("Confirm Password", "> ", true),
 		passwordMeter:      passwordstrength.NewLibMeter(),
 		pluginInput:        newInput("", "> ", false),
-		scroll:             make(map[string]int),
+		scroll:             make(map[string]settingsScroll),
 	}
+	m.refreshCaches()
+	return m
+}
+
+// refreshCaches reloads the values the pages show from disk (see the
+// Settings fields). Pages call it when they are entered, never while
+// drawing.
+func (m *Settings) refreshCaches() {
+	m.themes = theme.AllThemes()
+	m.hasSignature = config.HasSignature()
+	m.accountSignatures = make(map[string]bool, len(m.cfg.Accounts))
+	for i := range m.cfg.Accounts {
+		m.accountSignatures[m.cfg.Accounts[i].ID] = config.HasAccountSignature(&m.cfg.Accounts[i])
+	}
+	m.secureMode = config.IsSecureModeEnabled()
 }
 
 // SetPlugins attaches the plugin manager so the settings view can list and
 // edit plugin-declared settings.
 func (m *Settings) SetPlugins(p *plugin.Manager) {
 	m.plugins = p
+	m.forgetHover()
 }
 
 func (m *Settings) GetState() SettingsState {
@@ -190,6 +209,9 @@ func (m *Settings) GetState() SettingsState {
 	}
 }
 
+// RestoreState puts back the pane, category and cursors saved by GetState.
+// It is called on a Settings fresh from NewSettings, which has just read the
+// disk caches and contacts, so it does not read them a second time.
 func (m *Settings) RestoreState(state SettingsState) {
 	m.activePane = state.ActivePane
 	m.activeCategory = state.ActiveCategory
@@ -205,10 +227,8 @@ func (m *Settings) RestoreState(state SettingsState) {
 	m.listsCursor = state.ListsCursor
 	m.pluginListCursor = state.PluginCursor
 	m.contactsCursor = state.ContactsCursor
-	if state.ActiveCategory == CategoryContacts {
-		m.contactsList = config.GetNamedContacts()
-	}
 	m.clearPrompts()
+	m.forgetHover()
 }
 
 func (m *Settings) Init() tea.Cmd {
@@ -216,26 +236,39 @@ func (m *Settings) Init() tea.Cmd {
 }
 
 // categoriesStartY returns the screen row where the first settings category
-// appears, derived from the rendered menu header.
+// appears: the first inner row of the menu panel.
 func (m *Settings) categoriesStartY() int {
-	return docStyle.GetMarginTop() + blockHeight(m.menuHeader())
+	_, y, _, _ := m.frame().menu.Inner()
+	return y
 }
 
+// Update handles msg and then stores the scroll window the page is shown
+// with (see storeScroll). The kept hover is dropped: the message may have
+// changed what is drawn where.
 func (m *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.storeScroll()
+	model, cmd := m.update(msg)
+	m.storeScroll()
+	m.forgetHover()
+	return model, cmd
+}
+
+// update handles the mouse, the screen size, the keys and the results of
+// the encryption commands, and passes other messages (cursor blinks) to
+// the text inputs of the page shown.
+func (m *Settings) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
 	switch msg := msg.(type) {
-	case tea.MouseWheelMsg:
-		m.handleWheel(msg)
-		return m, nil
-
-	case tea.MouseClickMsg:
-		return m, m.handleClick(msg)
+	case tea.MouseMsg:
+		return m, m.handleMouse(msg)
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		// A new size lays the pages out anew, each revealing its focus.
+		m.scroll = make(map[string]settingsScroll)
 		m.resizeInputs()
 		return m, nil
 
@@ -244,6 +277,7 @@ func (m *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case SecureModeEnabledMsg:
 		m.encEnabling = false
+		m.secureMode = config.IsSecureModeEnabled()
 		if msg.Err != nil {
 			m.encError = msg.Err.Error()
 			return m, nil
@@ -261,6 +295,7 @@ func (m *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case SecureModeDisabledMsg:
 		m.encDisabling = false
+		m.secureMode = config.IsSecureModeEnabled()
 		if msg.Err != nil {
 			m.encError = msg.Err.Error()
 			return m, nil
@@ -301,11 +336,14 @@ func (m *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// resizeInputs sizes every text input to the content pane. A textinput
-// renders its prompt plus one extra cell for the cursor next to the value,
-// so both are subtracted to keep a full field from wrapping.
+// resizeInputs sizes every text input to the content panel, indented under
+// its label. A textinput renders its prompt plus one extra cell for the
+// cursor next to the value, so both are subtracted to keep a full field
+// from wrapping.
 func (m *Settings) resizeInputs() {
-	width := m.contentWidth()
+	w, h := lsScreenSize(m.width, m.height)
+	_, _, inner, _ := Panel{Width: w - settingsMenuWidth(w), Height: h - 1}.Inner()
+	width := inner - settingsRowLead
 	if width <= 0 {
 		return
 	}
@@ -372,7 +410,7 @@ func (m *Settings) contentHandlesEsc() bool {
 	case CategoryEncryption:
 		// The password form clears its inputs on esc; the enabled page only
 		// keeps esc while its disable prompt is open.
-		return !config.IsSecureModeEnabled() || m.confirmingDisable
+		return !m.secureMode || m.confirmingDisable
 	case CategoryPlugins:
 		return m.pluginEditing || m.pluginSelected != ""
 	case CategoryGeneral, CategoryTheme:
@@ -382,6 +420,17 @@ func (m *Settings) contentHandlesEsc() bool {
 	}
 }
 
+// menuBackKey is the key that takes the open page back to the menu as the
+// page stands, or "" when none does: a sub-form or a prompt takes esc for
+// itself, and left then moves within it. Esc goes back wherever left does,
+// and also from the encryption form, which handles esc by going back.
+func (m *Settings) menuBackKey() string {
+	if !m.contentHandlesEsc() || (m.activeCategory == CategoryEncryption && !m.secureMode) {
+		return "esc"
+	}
+	return ""
+}
+
 func (m *Settings) canFocusSettingsMenuWithLeft() bool {
 	switch m.activeCategory {
 	case CategoryAccounts:
@@ -389,7 +438,7 @@ func (m *Settings) canFocusSettingsMenuWithLeft() bool {
 	case CategoryMailingLists:
 		return !m.listsConfirmingDelete
 	case CategoryEncryption:
-		return config.IsSecureModeEnabled() && !m.confirmingDisable
+		return m.secureMode && !m.confirmingDisable
 	case CategoryPlugins:
 		return !m.pluginEditing && m.pluginSelected == ""
 	case CategoryContacts:
@@ -414,6 +463,7 @@ func (m *Settings) clearPrompts() {
 func (m *Settings) leaveContent() {
 	m.clearPrompts()
 	m.activePane = PaneMenu
+	m.forgetHover()
 }
 
 // openCategory focuses the content pane of cat, resetting the transient state
@@ -423,6 +473,8 @@ func (m *Settings) openCategory(cat SettingsCategory) tea.Cmd {
 	m.activeCategory = cat
 	m.activePane = PaneContent
 	m.clearPrompts()
+	m.refreshCaches()
+	m.forgetHover()
 	m.isCryptoConfig = false
 	m.pluginSelected = ""
 	m.pluginEditing = false
@@ -436,8 +488,7 @@ func (m *Settings) openCategory(cat SettingsCategory) tea.Cmd {
 		m.contactsCursor = min(m.contactsCursor, len(m.contactsList))
 	case CategoryTheme:
 		// Find current theme index
-		themes := theme.AllThemes()
-		for i, t := range themes {
+		for i, t := range m.themes {
 			if t.Name == theme.ActiveTheme.Name {
 				m.themeCursor = i
 				break
@@ -453,7 +504,7 @@ func (m *Settings) openCategory(cat SettingsCategory) tea.Cmd {
 		// still running must keep blocking a second submit.
 		m.encPasswordInput.Blur()
 		m.encConfirmInput.Blur()
-		if !config.IsSecureModeEnabled() {
+		if !m.secureMode {
 			m.encPasswordInput.Focus()
 		}
 	}
@@ -461,25 +512,24 @@ func (m *Settings) openCategory(cat SettingsCategory) tea.Cmd {
 	return textinput.Blink
 }
 
-func (m *Settings) contentItemStyle(selected bool) lipgloss.Style {
-	if selected && m.activePane == PaneContent {
-		return selectedAccountItemStyle
-	}
-	return accountItemStyle
+// rowSelected reports whether list row i is drawn selected: the cursor's
+// row, once the page has the focus.
+func (m *Settings) rowSelected(cursor, i int) bool {
+	return m.activePane == PaneContent && cursor == i
 }
 
-func (m *Settings) contentCursor(selected bool) string {
-	if selected && m.activePane == PaneContent {
-		return "▌ "
+// pageSelection is the body row a list page draws selected (-1: none).
+func (m *Settings) pageSelection(cursor int) int {
+	if m.activePane != PaneContent {
+		return -1
 	}
-	return "  "
+	return cursor
 }
 
-func (m *Settings) contentFocusStyle() lipgloss.Style {
-	if m.activePane == PaneContent {
-		return settingsFocusedStyle
-	}
-	return settingsBlurredStyle
+// fieldFocused reports whether form field i has the keyboard focus, given
+// the form's focused field.
+func (m *Settings) fieldFocused(focus, i int) bool {
+	return m.activePane == PaneContent && focus == i
 }
 
 func (m *Settings) updateMenu(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -497,92 +547,6 @@ func (m *Settings) updateMenu(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// --- Mouse -------------------------------------------------------------------
-
-// handleWheel scrolls whichever pane has focus.
-func (m *Settings) handleWheel(msg tea.MouseWheelMsg) {
-	if m.dialogOpen() {
-		return
-	}
-	var delta int
-	switch msg.Button {
-	case tea.MouseWheelDown:
-		delta = 1
-	case tea.MouseWheelUp:
-		delta = -1
-	default:
-		return
-	}
-	if m.activePane == PaneMenu {
-		m.menuCursor = max(0, min(settingsCategoryCount-1, m.menuCursor+delta))
-		m.activeCategory = SettingsCategory(m.menuCursor)
-		return
-	}
-	if cur, n := m.listCursor(); cur != nil && n > 0 {
-		*cur = max(0, min(n-1, *cur+delta))
-	}
-}
-
-// handleClick opens a category clicked in the menu, and selects (click) or
-// activates (double click) a row clicked in the content pane.
-func (m *Settings) handleClick(msg tea.MouseClickMsg) tea.Cmd {
-	if msg.Button != tea.MouseLeft || m.dialogOpen() {
-		return nil
-	}
-	menuLeft := docStyle.GetMarginLeft()
-	contentLeft := menuLeft + settingsMenuWidth
-	if msg.X >= menuLeft && msg.X < contentLeft {
-		idx := msg.Y - m.categoriesStartY()
-		if idx >= 0 && idx < settingsCategoryCount {
-			return m.openCategory(SettingsCategory(idx))
-		}
-		return nil
-	}
-	if msg.X < contentLeft || (m.width > 0 && msg.X >= m.width-docStyle.GetMarginRight()) {
-		return nil
-	}
-	row := msg.Y - docStyle.GetMarginTop()
-	if maxH := m.contentMaxHeight(); row < 0 || (maxH > 0 && row >= maxH) {
-		return nil
-	}
-	if m.activePane == PaneMenu {
-		// A click on the previewed page focuses it, like enter.
-		return m.openCategory(m.activeCategory)
-	}
-	return m.clickContentRow(row)
-}
-
-// clickContentRow maps a content-relative row to a list entry of the active
-// page using the same layout the view renders.
-func (m *Settings) clickContentRow(row int) tea.Cmd {
-	page := m.currentPage()
-	if !page.rows {
-		return nil
-	}
-	_, layout := m.layoutPage(page, m.contentWidth(), m.contentMaxHeight())
-	rel := row - layout.bodyTop
-	if rel < 0 || rel >= layout.end-layout.start {
-		return nil
-	}
-	idx := layout.start + rel
-	cur, n := m.listCursor()
-	if cur == nil || idx >= n {
-		return nil
-	}
-
-	now := time.Now()
-	double := page.key == m.lastClickKey && idx == m.lastClickIdx &&
-		now.Sub(m.lastClickTime) < settingsDoubleClick
-	m.lastClickTime, m.lastClickKey, m.lastClickIdx = now, page.key, idx
-	*cur = idx
-	if !double {
-		return nil
-	}
-	m.lastClickTime = time.Time{} // a third click starts a new pair
-	_, cmd := m.updateKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
-	return cmd
-}
-
 // listCursor returns the cursor of the active list page and its entry count,
 // or nil for pages that are forms rather than lists.
 func (m *Settings) listCursor() (*int, int) {
@@ -595,7 +559,7 @@ func (m *Settings) listCursor() (*int, int) {
 		}
 		return &m.accountsCursor, len(m.cfg.Accounts) + 1
 	case CategoryTheme:
-		return &m.themeCursor, len(theme.AllThemes())
+		return &m.themeCursor, len(m.themes)
 	case CategoryMailingLists:
 		return &m.listsCursor, len(m.cfg.MailingLists) + 1
 	case CategoryContacts:
@@ -614,103 +578,32 @@ func (m *Settings) listCursor() (*int, int) {
 	return nil, 0
 }
 
-// --- Layout ------------------------------------------------------------------
-
-// contentWidth is the usable width of the content pane (0 before the first
-// WindowSizeMsg).
-func (m *Settings) contentWidth() int {
-	if m.width <= 0 {
-		return 0
-	}
-	return max(1, m.width-docStyle.GetHorizontalMargins()-settingsMenuWidth-settingsContentPad)
-}
-
-// contentMaxHeight is how many rows the menu and content panes may use, which
-// keeps the help bar (and a blank line above it) on screen (0 = unknown).
-func (m *Settings) contentMaxHeight() int {
-	if m.height <= 0 {
-		return 0
-	}
-	return max(1, m.height-docStyle.GetVerticalMargins()-blockHeight(m.helpBar())-1)
-}
-
-// helpBar renders the bottom help line, wrapped to the screen.
-func (m *Settings) helpBar() string {
-	text := t("settings.help_content")
-	if m.activePane == PaneMenu {
-		text = t("settings.help_menu")
-	}
-	return helpStyle.Render(wrapBlock(text, m.width-docStyle.GetHorizontalMargins()))
-}
-
-// menuHeader is the block drawn above the category list (title plus a blank
-// line).
-func (m *Settings) menuHeader() string {
-	return titleStyle.Render(ansi.Truncate(t("settings.title"), m.menuInnerWidth(), "…")) + "\n"
-}
-
-// menuInnerWidth is the menu's width minus its right padding and border.
-func (m *Settings) menuInnerWidth() int {
-	return settingsMenuWidth - settingsMenuPadRight - 1
-}
-
-func (m *Settings) renderMenu() string {
-	categories := []string{
-		t("settings.category_general"),
-		t("settings.category_accounts"),
-		t("settings.category_theme"),
-		t("settings.category_mailing_lists"),
-		t("settings.category_encryption"),
-		t("settings.category_plugins"),
-		t("settings.category_contacts"),
-	}
-
-	lines := make([]string, 0, len(categories)+1)
-	lines = append(lines, m.menuHeader())
-	for i, c := range categories {
-		cursor := "  "
-		style := accountItemStyle
-		if m.menuCursor == i {
-			if m.activePane == PaneMenu {
-				cursor = "▌ "
-				style = selectedAccountItemStyle
-			} else {
-				cursor = "• "
-				style = selectedAccountItemStyle.UnsetBold()
-			}
-		}
-		// One row per category keeps clicks mapped to the right entry.
-		label := ansi.Truncate(cursor+c, m.menuInnerWidth()-style.GetHorizontalPadding(), "…")
-		lines = append(lines, style.Render(label))
-	}
-
-	return lipgloss.NewStyle().
-		Width(settingsMenuWidth).
-		PaddingRight(settingsMenuPadRight).
-		Border(lipgloss.NormalBorder(), false, true, false, false).
-		BorderForeground(theme.ActiveTheme.Secondary).
-		Render(strings.Join(lines, "\n"))
-}
-
-// currentPage builds the content page of the active category.
-func (m *Settings) currentPage() settingsPage {
+// currentPage builds the content page of the active category for a panel
+// width cells wide inside.
+func (m *Settings) currentPage(width int) settingsPage {
+	var page settingsPage
 	switch m.activeCategory {
 	case CategoryGeneral:
-		return m.generalPage()
+		page = m.generalPage(width)
 	case CategoryAccounts:
-		return m.accountsPage()
+		page = m.accountsPage(width)
 	case CategoryTheme:
-		return m.themePage()
+		page = m.themePage(width)
 	case CategoryMailingLists:
-		return m.mailingListsPage()
+		page = m.mailingListsPage()
 	case CategoryEncryption:
-		return m.encryptionPage()
+		page = m.encryptionPage()
 	case CategoryPlugins:
-		return m.pluginsPage()
+		page = m.pluginsPage()
 	case CategoryContacts:
-		return m.contactsPage()
+		page = m.contactsPage()
+	default:
+		page = settingsPage{focusTop: -1, focusBot: -1, selected: -1}
 	}
-	return settingsPage{focusTop: -1, focusBot: -1}
+	if page.title == "" {
+		page.title = settingsCategoryLabel(m.activeCategory)
+	}
+	return page
 }
 
 // pendingConfirm describes the confirmation prompt of the active page, if any.
@@ -721,7 +614,7 @@ func (m *Settings) pendingConfirm() (title, detail string, ok bool) {
 	switch m.activeCategory {
 	case CategoryAccounts:
 		if m.accountsConfirmingDelete && m.accountsCursor < len(m.cfg.Accounts) {
-			return "Delete account?", m.cfg.Accounts[m.accountsCursor].Email, true
+			return t("settings_accounts.delete_confirm"), m.cfg.Accounts[m.accountsCursor].Email, true
 		}
 	case CategoryMailingLists:
 		if m.listsConfirmingDelete && m.listsCursor < len(m.cfg.MailingLists) {
@@ -747,56 +640,12 @@ func (m *Settings) dialogOpen() bool {
 	return ok
 }
 
-// renderDialog draws a centered y/n confirmation box that fits the screen.
-func (m *Settings) renderDialog(title, detail string) string {
-	lines := []string{
-		dangerStyle.Render(title),
-		accountEmailStyle.Render(detail),
-		HelpStyle.Render("\n(y/n)"),
-	}
-	if m.width > 0 {
-		inner := max(1, m.width-DialogBoxStyle.GetHorizontalFrameSize()-2)
-		for i, line := range lines {
-			if lipgloss.Width(line) > inner {
-				lines[i] = wrapBlock(line, inner)
-			}
-		}
-	}
-	return DialogBoxStyle.Render(lipgloss.JoinVertical(lipgloss.Center, lines...))
-}
-
+// View draws the screen at its size: the category and content panels and
+// the key-hint footer, with what lies under the pointer highlighted. It
+// only reads the model.
 func (m *Settings) View() tea.View {
-	maxH := m.contentMaxHeight()
-
-	right, _ := m.layoutPage(m.currentPage(), m.contentWidth(), maxH)
-	rightPanel := lipgloss.NewStyle().PaddingLeft(settingsContentPad).Render(right)
-	content := clipLines(lipgloss.JoinHorizontal(lipgloss.Top, m.renderMenu(), rightPanel), maxH)
-
-	help := m.helpBar()
-	gap := 2 // newlines between content and help: one blank line
-	if m.height > 0 {
-		gap = max(1, m.height-docStyle.GetVerticalMargins()-blockHeight(content)-blockHeight(help)+1)
-	}
-	screen := content + strings.Repeat("\n", gap) + help
-	if m.width > 0 {
-		screen = truncateLines(screen, m.width-docStyle.GetHorizontalMargins())
-	}
-	rendered := docStyle.Render(screen)
-
-	if title, detail, ok := m.pendingConfirm(); ok {
-		dialog := m.renderDialog(title, detail)
-		if m.width > 0 && m.height > 0 {
-			rendered = overlay.Center(rendered, dialog, m.width, m.height)
-		} else {
-			rendered += "\n\n" + dialog
-		}
-	}
-
-	v := tea.NewView(rendered)
-	if config.MouseEnabled != nil && *config.MouseEnabled {
-		v.MouseMode = tea.MouseModeCellMotion
-	}
-	return v
+	f := m.frame()
+	return tea.NewView(m.render(f, m.hoverTarget(f)))
 }
 
 // saveConfig persists the settings and, when that fails, returns a command
@@ -830,4 +679,6 @@ func (m *Settings) UpdateConfig(cfg *config.Config) {
 	if m.editingAccountIdx >= len(cfg.Accounts) {
 		m.isCryptoConfig = false
 	}
+	m.refreshCaches()
+	m.forgetHover()
 }

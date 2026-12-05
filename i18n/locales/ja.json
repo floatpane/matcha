@@ -42,7 +42,26 @@
       "draft_saved": "下書きを保存しました",
       "invalid_email": "✗ 無効なメールアドレス",
       "invalid_email_fields": "1つ以上のメールフィールドが無効です",
-      "recipient_required": "少なくとも1人の宛先を追加してください"
+      "recipient_required": "少なくとも1人の宛先を追加してください",
+      "from_placeholder": "差出人のメールアドレス。",
+      "new_message": "新規メッセージ",
+      "switch_account": "切り替え",
+      "attach": "添付",
+      "sign_with": "{method} で署名",
+      "encrypt_with": "{method} で暗号化",
+      "select_account": "アカウントを選択",
+      "wkd_missing": "PGP 鍵が見つからない宛先:",
+      "wkd_download": "WKD からダウンロードしますか？",
+      "tip_from": "送信に使うアカウントを選択します。",
+      "tip_subject": "メールの件名です。",
+      "tip_body": "メールの本文です。MarkdownとHTMLが使えます。",
+      "tip_spelling": "スペル: {accept} 適用 • {next}/{prev} 移動 • {dismiss} 閉じる",
+      "tip_signature": "メール署名です。メールの末尾に追加されます。",
+      "tip_attachments": "Enter: ファイルを追加 • ↑/↓: 添付ファイルを選択 • {remove}: 選択を削除",
+      "tip_encrypt_smime": "SpaceキーまたはEnterキーでS/MIME暗号化のオン/オフを切り替えます。",
+      "tip_sign_smime": "SpaceキーまたはEnterキーでS/MIME署名のオン/オフを切り替えます。",
+      "tip_sign_pgp": "SpaceキーまたはEnterキーでPGP署名のオン/オフを切り替えます。",
+      "tip_encrypt_pgp": "SpaceキーまたはEnterキーでPGP暗号化のオン/オフを切り替えます。"
     },
     "inbox": {
       "title": "受信トレイ",
@@ -65,7 +84,30 @@
       "mark_read": "既読にする",
       "mark_unread": "未読にする",
       "help_visual": "v: ビジュアルモード • d: 削除 • a: アーカイブ",
-      "help_navigation": "j/k: 移動 • enter: 開く • r: 更新"
+      "help_navigation": "j/k: 移動 • enter: 開く • r: 更新",
+      "threaded": "スレッド表示",
+      "search_title": "メールを検索",
+      "searching": "検索中...",
+      "search_summary": {
+        "other": "{count}件の結果。Enterで適用、{Cancel}で閉じる。"
+      },
+      "close_thread": "スレッドを閉じる ({count})",
+      "no_matches": "一致するメールがありません"
+    },
+    "key_hints": {
+      "navigate": "移動",
+      "select": "選択",
+      "jump": "ジャンプ",
+      "commands": "コマンド",
+      "quit": "終了",
+      "run": "実行",
+      "close": "閉じる",
+      "open": "開く",
+      "folders": "フォルダ",
+      "back": "戻る",
+      "switch_pane": "ペイン切替",
+      "close_preview": "プレビューを閉じる",
+      "accounts": "アカウント"
     },
     "choice": {
       "what_to_do": "何をしますか?",
@@ -77,6 +119,9 @@
       "drafts": "下書き",
       "help": "{NavArrows}で移動、Enterで選択、{Quit}で終了します。",
       "unknown": "不明",
+      "account_count": {
+        "other": "{count}個のアカウント"
+      },
       "update_available": "アップデート利用可能: {latest} (インストール済み: {current}) — `matcha update`を実行してアップグレード"
     },
     "folder_inbox": {
@@ -87,8 +132,14 @@
       "move_multiple": {
         "other": "{count}件のメールをフォルダに移動:"
       },
-      "help": "{NavVim}: 移動  enter: 移動  {Cancel}: キャンセル",
-      "help_folders": "tab: 次のフォルダ • shift+tab: 前のフォルダ • m: 移動"
+      "help": "{NavArrows}: 移動  enter: 移動  {Cancel}: キャンセル",
+      "help_folders": "tab: 次のフォルダ • shift+tab: 前のフォルダ • m: 移動",
+      "filter_placeholder": "フォルダを絞り込む...",
+      "no_matching_folders": "一致するフォルダがありません",
+      "hint_apply_filter": "フィルタを適用",
+      "hint_filter_folders": "フォルダを絞り込む",
+      "hint_clear_filter": "フィルタを解除",
+      "hint_cancel": "キャンセル"
     },
     "login": {
       "title": "メールアカウント",
@@ -110,7 +161,79 @@
       "delete": "アカウントを削除",
       "delete_confirm": "このアカウントを削除しますか?",
       "tip_protocol": "プロトコルを選択: imap (デフォルト)、jmap、または pop3。",
-      "tip_app_password": "Gmailの場合、通常のパスワードではなくアプリパスワードを使用してください。"
+      "tip_app_password": "Gmailの場合、通常のパスワードではなくアプリパスワードを使用してください。",
+      "provider_label": "プロバイダー",
+      "username_label": "ユーザー名",
+      "send_as_label": "送信元",
+      "auth_method_label": "認証方式",
+      "insecure_label": "非セキュア",
+      "catch_all_label": "キャッチオール",
+      "jmap_endpoint_label": "JMAP URL",
+      "pop3_server_label": "POP3サーバー",
+      "maildir_path_label": "Maildirパス",
+      "oauth2_note": "OAuth2 が選択されています。送信後にブラウザで認証が開きます。",
+      "change_protocol": "プロトコル",
+      "show_password": "パスワード表示",
+      "hide_password": "パスワード非表示"
+    },
+    "setup": {
+      "next": "次へ",
+      "back": "戻る",
+      "open": "開く",
+      "skip": "スキップ",
+      "done": "完了",
+      "welcome_title": "Matcha へようこそ",
+      "features_title": "Matcha でできること",
+      "helper_title": "メニューバーヘルパー",
+      "mailto_title": "mailto: のリダイレクト",
+      "mouse_title": "マウスサポート",
+      "done_title": "準備完了です！",
+      "install_helper": "ヘルパーをインストール",
+      "skip_for_now": "今はスキップ",
+      "setup_mailto": "mailto のリダイレクトを設定",
+      "enable_mouse": "マウスを有効にする (y)",
+      "keyboard_only": "キーボードのみ (n)",
+      "installing_helper": "インストール中…（小さな Swift アプリをコンパイルします）",
+      "setting_up": "設定中…",
+      "helper_installed": "ヘルパーをインストールしました！",
+      "mailto_configured": "mailto のリダイレクトを設定しました！",
+      "install_failed": "インストールに失敗しました: {error}",
+      "setup_failed": "設定に失敗しました: {error}",
+      "helper_skipped": "スキップしました。後で 'matcha helper install' を実行できます。",
+      "mailto_skipped": "スキップしました。後で 'matcha setup-mailto' を実行できます。",
+      "tour_welcome_title": "Matcha へようこそ！",
+      "tour_navigate_title": "受信トレイを移動する",
+      "tour_open_title": "メールを開く",
+      "tour_read_title": "閲覧と返信",
+      "tour_power_title": "便利な機能",
+      "tour_step": "ステップ {step}/{total}",
+      "move_down": "下へ移動",
+      "move_up": "上へ移動",
+      "open_email": "メールを開く",
+      "back_to_inbox": "受信トレイに戻る",
+      "welcome_text": "ターミナルの中で動く、高速でキーボード中心のメールクライアントです。",
+      "welcome_steps": "いくつかの手順でセットアップしましょう。",
+      "feature_accounts": "複数アカウント — IMAP、JMAP、POP3、ローカルの Maildir",
+      "feature_threads": "スレッド表示と分割ペインでの閲覧",
+      "feature_plugins": "Lua プラグインシステム — 自動化、拡張、カスタマイズ",
+      "feature_themes": "macOS の外観との自動同期を含むテーマ",
+      "feature_encryption": "マスターパスワード付きのセキュアモードと PGP 暗号化",
+      "feature_spellcheck": "作成中に候補を表示するスペルチェック",
+      "feature_search": "すべてのメールを対象にした全文検索",
+      "feature_contacts": "macOS の連絡先アプリからの連絡先同期",
+      "helper_text": "macOS ヘルパーはメニューバーに 🍵 アイコンを追加し、未読数を表示してネイティブ通知を送ります — ターミナルを開く必要はありません。",
+      "mailto_text": "Matcha を既定の mailto: ハンドラとして登録すると、メールのリンクをクリックしたときにターミナルで作成画面が自動的に開きます。",
+      "mailto_mail_app": "Mail.app → 設定 → 一般 を開き、「デフォルトメールソフト」を MatchaMail に設定してください。",
+      "mouse_text": "マウスサポートを有効にしますか？ クリックで選択、スクロールで移動、ダブルクリックでメールを開きます。",
+      "mouse_later": "あとで {path} から変更できます。",
+      "done_text": "Matcha の準備ができました。受信トレイが待っています — 静かなひとときをお楽しみください。",
+      "tour_welcome_text": "これが受信トレイです — すべてのメールが日付順にここに表示されます。",
+      "tour_unread_text": "未読メールは太字でドットが付きます。既読メールは薄く表示されます。",
+      "tour_navigate_text": "次のキーでメール間を移動します：",
+      "tour_try_text": "試してみましょう — 選択中の行は上で強調表示されています。",
+      "tour_open_text": "enter を押すと、選択中のメールを開いて読めます。",
+      "tour_read_text": "メール表示画面では：",
+      "tour_power_text": "準備完了です。本物の受信トレイまであと一歩です。"
     },
     "settings": {
       "title": "設定",
@@ -135,7 +258,12 @@
       "title": "アカウント設定",
       "no_accounts": "アカウントが設定されていません。",
       "add_account": "新しいアカウントを追加",
-      "help": "↑/↓: 移動 • enter: 暗号化設定を編集 • e: サーバーを編集 • s: 署名を編集 • d: 削除"
+      "help": "↑/↓: 移動 • enter: 暗号化設定を編集 • e: サーバーを編集 • s: 署名を編集 • d: 削除",
+      "delete_confirm": "アカウントを削除しますか？",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "署名",
+      "catch_all": "キャッチオール"
     },
     "settings_theme": {
       "title": "テーマ",
@@ -174,7 +302,8 @@
       "show_cc_bcc_by_default": "デフォルトでCC/BCCを表示",
       "on": "オン",
       "off": "オフ",
-      "restart_required": "言語変更を適用するには再起動が必要です"
+      "restart_required": "言語変更を適用するには再起動が必要です",
+      "help": "↑/↓: 移動 • enter/スペース: 切り替え/編集"
     },
     "settings_encryption": {
       "title": "アプリの暗号化",
@@ -195,14 +324,34 @@
       "strength_strong": "強い",
       "error_empty": "パスワードを空にすることはできません",
       "error_mismatch": "パスワードが一致しません",
-      "help": "tab: 次へ • enter: 保存"
+      "help": "tab: 次へ • enter: 保存",
+      "help_enabled": "enter: 無効にする"
     },
     "password_prompt": {
       "title": "Matchaはロックされています",
       "enter_password": "パスワードを入力してください",
       "error_empty": "パスワードを空にすることはできません",
       "error_incorrect": "パスワードが正しくありません",
-      "help": "enter: ロック解除 • ctrl+c: 終了"
+      "help": "enter: ロック解除 • ctrl+c: 終了",
+      "verifying": "確認中…"
+    },
+    "editor": {
+      "save": "保存",
+      "next_field": "次の項目",
+      "back": "戻る",
+      "accept": "決定",
+      "save_back": "保存して戻る",
+      "name_label": "名前",
+      "email_label": "メール",
+      "addresses_label": "アドレス",
+      "addresses_note": "アドレスはカンマで区切ってください。",
+      "add_contact": "連絡先を追加",
+      "edit_contact": "連絡先を編集",
+      "add_mailing_list": "メーリングリストを追加",
+      "edit_mailing_list": "メーリングリストを編集",
+      "signature_title": "メール署名",
+      "signature_note": "この署名はメールの末尾に追加されます。",
+      "close_list": "リストを閉じる"
     },
     "email_view": {
       "from": "差出人",
@@ -219,7 +368,14 @@
       "forward": "転送",
       "delete": "削除",
       "archive": "アーカイブ",
-      "help": "r: 返信 • f: 転送 • d: 削除 • a: アーカイブ • esc: 戻る"
+      "help": "r: 返信 • f: 転送 • d: 削除 • a: アーカイブ • esc: 戻る",
+      "no_subject": "(件名なし)",
+      "encrypted": "暗号化済み",
+      "verified": "検証済み",
+      "untrusted": "信頼できない",
+      "unverified": "未検証",
+      "patch": "パッチ",
+      "original_message": "元のメッセージ"
     },
     "calendar": {
       "title": "カレンダー",
@@ -240,7 +396,41 @@
       "install_confirm": "{title} をインストールしますか？",
       "install_author": "作者: {author}",
       "unverified_warning": "認証されていない作者です。自己責任でインストールしてください。",
-      "help": "{NavVim}: 移動 • enter: インストール • d: 削除 • {Cancel}: 戻る"
+      "help": "{NavArrows}: 移動 • enter: インストール • d: 削除 • {Cancel}: 戻る"
+    },
+    "drafts": {
+      "title": "下書き",
+      "no_subject": "(件名なし)",
+      "no_recipient": "(宛先なし)",
+      "to": "宛先: {to}",
+      "empty": "保存された下書きはありません。",
+      "no_matches": "フィルタに一致する下書きはありません。",
+      "filter_placeholder": "下書きをフィルタ",
+      "delete_confirm": "この下書きを削除しますか？",
+      "open": "開く",
+      "delete": "削除",
+      "apply_filter": "フィルタを適用",
+      "cancel_filter": "キャンセル",
+      "clear_filter": "フィルタを解除",
+      "back": "戻る"
+    },
+    "filepicker": {
+      "title": "ファイルを選択",
+      "save_title": "メールをエクスポート — 保存先を選択",
+      "go_to": "移動先:",
+      "go_to_placeholder": "パスを入力して Enter を押す...",
+      "go_to_hint": "パスへ移動",
+      "go_to_help": "enter: パスへ移動 • esc: キャンセル",
+      "export_as": "エクスポート名:",
+      "filename_placeholder": "ファイル名...",
+      "no_filename": "(空)",
+      "empty_dir": "(空のディレクトリ)",
+      "no_subdirs": "(サブディレクトリなし — 's' でここに保存)",
+      "help": "↑/↓: 移動 • enter: 選択 • backspace: 上へ • /: パスへ移動 • ~: ホーム • h: {hidden} • esc: キャンセル",
+      "save_help": "↑/↓: 移動 • enter: フォルダを開く • s: ファイル名を入力 • backspace: 上へ • ~: ホーム • h: {hidden} • esc: キャンセル",
+      "save_editing_help": "enter: 保存 • esc: 編集をやめる",
+      "show_hidden": "隠しファイルを表示",
+      "hide_hidden": "隠しファイルを隠す"
     },
     "time": {
       "just_now": "たった今",
@@ -271,7 +461,16 @@
       },
       "in_day": {
         "other": "{count}日後"
-      }
+      },
+      "short_now": "今",
+      "short_minute": "{count}分",
+      "short_hour": "{count}時間",
+      "short_day": "{count}日"
+    },
+    "toast": {
+      "warning": "警告",
+      "info": "お知らせ",
+      "undo": "元に戻す"
     }
   }
 }

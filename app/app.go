@@ -18,7 +18,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	overlay "github.com/floatpane/bubble-overlay"
 	"github.com/floatpane/matcha/backend"
 	_ "github.com/floatpane/matcha/backend/imap"    // register the IMAP backend
 	_ "github.com/floatpane/matcha/backend/jmap"    // register the JMAP backend
@@ -138,13 +137,38 @@ type Model struct {
 	actionManager *emailactions.Manager
 	pluginBridge  *pluginbridge.Manager
 
-	errorNotification overlay.Notification
-	showErrorNotif    bool
-	errorNotifGen     int
+	// The toasts (see toasts.go): the root's own error/info toast and a
+	// plugin's, each shown until its timer (by generation) or a dismissal
+	// hides it.
+	errorToast     tui.Toast
+	showErrorNotif bool
+	errorNotifGen  int
 
-	pluginNotification overlay.Notification
-	showPluginNotif    bool
-	pluginNotifGen     int
+	pluginToast     tui.Toast
+	showPluginNotif bool
+	pluginNotifGen  int
+
+	// toastHover is the toast hint the last frame drew under the pointer.
+	toastHover toastHint
+	// buttonHeld is set from a press the toasts do not take until the
+	// button is up: the view may be dragging, which hover would end, so a
+	// toast coming or going under the pointer leaves it alone meanwhile.
+	buttonHeld bool
+
+	// Pointer hover (see pointer.go): the pointer's last cell, (-1, -1)
+	// when it is off the views' area. pointerKnown is false until the
+	// pointer moves and again after a key press.
+	pointerX, pointerY int
+	pointerKnown       bool
+	// pointerShapes is the pointer shape (OSC 22) last sent to the terminal.
+	pointerShapes tui.PointerShapes
+	// frame is the last rendered screen. reuseView tells View to return it
+	// as is, because the update since it was rendered changed nothing on
+	// screen: a pointer move over nothing new, or a pointer shape write
+	// handed back by Bubble Tea.
+	frame     tea.View
+	hasFrame  bool
+	reuseView bool
 
 	// graphics keeps out-of-band (Kitty/Sixel) images in sync with the view.
 	graphics *tui.GraphicsPainter
@@ -201,7 +225,6 @@ func NewModel(cfg *config.Config, mailtoURL *url.URL, plugins *plugin.Manager, s
 	idleUpdates := make(chan fetcher.IdleUpdate, 16)
 	store := emailstore.NewStore()
 	m := &Model{
-		current:       tui.NewChoice(),
 		config:        cfg,
 		plugins:       plugins,
 		store:         store,
@@ -247,7 +270,7 @@ func (m *Model) updateCurrentFromConfig(cfg *config.Config, mailtoURL *url.URL) 
 	case !cfg.HasSeenSetupGuide:
 		m.current = newSetupGuide()
 	default:
-		m.current = tui.NewChoice()
+		m.current = m.newHomeMenu()
 	}
 }
 
@@ -408,7 +431,10 @@ func (m *Model) resolveProvider(acct *config.Account) backend.Provider {
 }
 
 func (m *Model) Init() tea.Cmd {
-	cmd := m.current.Init()
+	// Ask for the terminal's background color: the selection, hover and
+	// border colors are derived from it (see the tea.BackgroundColorMsg
+	// case in reconcile).
+	cmd := tea.Batch(m.current.Init(), tea.RequestBackgroundColor)
 	if m.showLogPanel && m.logCh != nil {
 		cmd = tea.Batch(cmd, waitForLogEntry(m.logCh))
 	}
@@ -483,73 +509,6 @@ func (m *Model) logPanelHeight() int {
 	return 7
 }
 
-// notificationWidth is the width of toast notifications, border included.
-const notificationWidth = 42
-
-// notificationOptions positions a toast in the top-right corner and keeps it
-// inside the screen on narrow terminals.
-func (m *Model) notificationOptions(opts ...overlay.Option) []overlay.Option {
-	width := notificationWidth
-	if m.width > 0 && m.width < width+2 {
-		width = max(10, m.width-2)
-	}
-	col := max(0, m.width-width-2)
-	return append([]overlay.Option{
-		overlay.WithPosition(0, col),
-		overlay.WithWidth(width),
-	}, opts...)
-}
-
-func (m *Model) showErrorCmd(msg string) tea.Cmd {
-	m.errorNotification = overlay.NewError(m.notificationOptions(
-		overlay.WithMessage(msg),
-		overlay.WithKey(config.Keybinds.Global.DismissNotification),
-	)...)
-	return m.armErrorNotif(8 * time.Second)
-}
-
-func (m *Model) showInfoCmd(msg string) tea.Cmd {
-	m.errorNotification = overlay.NewInfo(m.notificationOptions(
-		overlay.WithMessage(msg),
-		overlay.WithKey(config.Keybinds.Global.DismissNotification),
-	)...)
-	return m.armErrorNotif(4 * time.Second)
-}
-
-// armErrorNotif shows the error/info toast and schedules its removal.
-func (m *Model) armErrorNotif(d time.Duration) tea.Cmd {
-	m.showErrorNotif = true
-	m.errorNotifGen++
-	gen := m.errorNotifGen
-	return tea.Tick(d, func(time.Time) tea.Msg { return clearErrorNotifMsg{gen: gen} })
-}
-
-// notificationRects returns the screen areas covered by toasts, so images
-// drawn out-of-band can be kept from covering them.
-func (m *Model) notificationRects() [][4]int {
-	var rects [][4]int
-	add := func(box string) {
-		if box == "" {
-			return
-		}
-		w, h := lipgloss.Width(box), lipgloss.Height(box)
-		rects = append(rects, [4]int{0, max(0, m.width-w-2), h, w + 2})
-	}
-	if m.showErrorNotif {
-		add(m.errorNotification.Render())
-	}
-	if m.showPluginNotif {
-		add(m.pluginNotification.Render())
-	}
-	if m.sendNotice != "" {
-		add(m.noticeBox(m.sendNotice))
-	}
-	if m.actionManager.ActionNotice != "" {
-		add(m.noticeBox(m.actionManager.ActionNotice))
-	}
-	return rects
-}
-
 // visibleImages returns the out-of-band images the current screen should
 // show. Images are hidden behind modal overlays and under toasts.
 func (m *Model) visibleImages() []tui.ScreenImage {
@@ -599,30 +558,6 @@ func (m *Model) syncUnreadBadgeCmd() tea.Cmd {
 	m.badgeGen++
 	gen := m.badgeGen
 	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return badgeSyncMsg{gen: gen} })
-}
-
-// noticeBox renders a small bordered notice that fits the screen width.
-func (m *Model) noticeBox(text string) string {
-	style := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(theme.ActiveTheme.Accent).
-		Padding(0, 1)
-	if m.width > 0 && lipgloss.Width(style.Render(text)) > m.width {
-		style = style.Width(m.width)
-	}
-	return style.Render(text)
-}
-
-func (m *Model) renderSendNoticeOverlay(content string) string {
-	lines := strings.Split(m.noticeBox(m.sendNotice), "\n")
-	col := max(0, m.width-lipgloss.Width(lines[0]))
-	return overlay.Block(content, lines, 0, col)
-}
-
-func (m *Model) renderActionNoticeOverlay(content string) string {
-	lines := strings.Split(m.noticeBox(m.actionManager.ActionNotice), "\n")
-	col := max(0, m.width-lipgloss.Width(lines[0]))
-	return overlay.Block(content, lines, 0, col)
 }
 
 func (m *Model) folderName() string {
@@ -854,7 +789,7 @@ func (m *Model) cacheEmailBody(folderName string, uid uint32, accountID, body, b
 		cachedAttachments = append(cachedAttachments, cachedAttachmentToConfig(a))
 	}
 	threshold := m.config.GetBodyCacheThreshold()
-	go func() {
+	backgroundWrites.Go(func() {
 		if err := config.SaveEmailBody(folderName, config.CachedEmailBody{
 			UID:          uid,
 			AccountID:    accountID,
@@ -864,7 +799,7 @@ func (m *Model) cacheEmailBody(folderName string, uid uint32, accountID, body, b
 		}, threshold); err != nil {
 			loglevel.Debugf("error caching email body for UID %d: %v", uid, err)
 		}
-	}()
+	})
 }
 
 func (m *Model) pluginFlagCmds() []tea.Cmd {
@@ -901,6 +836,11 @@ func (m *Model) startComposerHooks(composer *tui.Composer) {
 	m.applyPluginFields(composer)
 }
 
+// backgroundWrites tracks the cache files written in the background (email
+// bodies, folder lists, contacts and drafts), so that tests can wait for them
+// before they remove their home directory.
+var backgroundWrites sync.WaitGroup
+
 func (m *Model) saveDraftOnQuit(composer *tui.Composer) {
 	if err := config.SaveDraft(composer.ToDraft()); err != nil {
 		log.Printf("Error saving draft on quit: %v", err)
@@ -923,7 +863,7 @@ func (m *Model) finishDraftAfterSend() {
 			m.deleteDraftAfterSend(id) // the program is about to exit
 			return
 		}
-		go m.deleteDraftAfterSend(id)
+		backgroundWrites.Go(func() { m.deleteDraftAfterSend(id) })
 	}
 }
 
@@ -1030,7 +970,7 @@ func (m *Model) afterConfigSaved() {
 func (m *Model) afterLanguageChanged() {
 	switch current := m.current.(type) {
 	case *tui.Composer, *tui.Inbox, *tui.FolderInbox:
-		m.current = tui.NewChoice()
+		m.current = m.newHomeMenu()
 	case *tui.Settings:
 		// Rebuild with the new language but stay on the same page.
 		state := current.GetState()
@@ -1128,11 +1068,21 @@ func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, suppress boo
 		return nil
 	}
 	m.store.MarkEmailAsReadInStores(uid, accountID)
+	m.markInboxRowRead(uid, accountID)
 	account := m.config.GetAccountByID(accountID)
 	if account != nil {
 		return fetchcmd.MarkEmailAsReadCmd(account, uid, accountID, m.folderName())
 	}
 	return nil
+}
+
+// markInboxRowRead marks an opened email read in the mail screen's list as
+// well, which builds its rows from its own copy of the emails, so the row
+// stops looking unread without waiting for the folder to be fetched again.
+func (m *Model) markInboxRowRead(uid uint32, accountID string) {
+	if m.folderInbox != nil {
+		m.folderInbox.GetInbox().MarkEmailAsRead(uid, accountID)
+	}
 }
 
 func (m *Model) maybeYubiKeyNotification(accountID string, attachments []fetcher.Attachment) tea.Cmd {
@@ -1256,10 +1206,27 @@ func (m *Model) updateCurrentWindowSize() {
 	m.current, _ = m.current.Update(m.currentWindowSize())
 }
 
+// setChoiceMenu shows a new home screen at the current size. It is hovered
+// where the pointer rests right away: reconcile does that only for a view of
+// another type or identity (see viewChanged), and a home screen replacing the
+// one on screen (the palette's "Main menu", a send result arriving there) is
+// neither, so it would otherwise lose the hover and the hand pointer.
 func (m *Model) setChoiceMenu() tea.Cmd {
-	m.current = tui.NewChoice()
+	m.current = m.newHomeMenu()
 	m.updateCurrentWindowSize()
+	m.rehover()
 	return m.current.Init()
+}
+
+// newHomeMenu builds the home screen with the signed-in accounts under its
+// logo. Every way to the home screen goes through it, so that line is never
+// missing.
+func (m *Model) newHomeMenu() tui.Choice {
+	home := tui.NewChoice()
+	if m.config != nil {
+		home.SetAccounts(m.config.Accounts)
+	}
+	return home
 }
 
 func (m *Model) restoreView() {
@@ -1271,16 +1238,39 @@ func (m *Model) restoreView() {
 
 // Update handles all incoming Bubble Tea messages and orchestrates the TUI.
 // After every message it reconciles out-of-band images with the new screen
-// and schedules background chores that the handlers flagged.
+// and schedules background chores that the handlers flagged. Pointer moves
+// without a button take a fast path instead (see hover). A key pressed by
+// clicking a key hint (tui.HintPressMsg) is handled as that key, except
+// that it leaves the pointer and the hover alone (see notePointer and
+// reconcile).
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer logPanic("update")
+	m.reuseView = false
+	if cmd, ok := m.pointerShapes.Written(msg); ok {
+		// The terminal received a pointer shape: nothing else changed.
+		m.reuseView = true
+		return m, guardCmd(cmd)
+	}
+	if motion, ok := msg.(tea.MouseMotionMsg); ok && motion.Button == tea.MouseNone {
+		return m, guardCmd(m.hover(motion.X, motion.Y))
+	}
+	m.notePointer(msg)
 	model, cmd := m.reconcile(msg)
 	return model, guardCmd(cmd)
 }
 
 // reconcile runs update and then reconciles out-of-band images with the new
-// screen and schedules the background chores the handlers flagged.
+// screen and schedules the background chores the handlers flagged. A key
+// pressed by clicking a key hint goes through update as the key itself, so
+// the root's own keys (the command palette, quitting), plugin key bindings
+// and the current view handle it exactly as typed; the pointer stayed
+// where it was, so afterwards what lies under it in the changed screen
+// lights up.
 func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
+	hint, clicked := msg.(tui.HintPressMsg)
+	if clicked {
+		msg = hint.Key
+	}
 	var pre tea.Cmd
 	switch msg := msg.(type) {
 	case tui.GraphicsPaintMsg:
@@ -1306,6 +1296,18 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 	case tea.BlurMsg:
 		return m, nil // focus is only reported for the images
+	case tea.BackgroundColorMsg:
+		// The terminal answered Init's query: derive the selection, hover
+		// and border colors from its real background.
+		tui.SetTerminalBackground(msg.Color, msg.IsDark())
+		tui.RebuildStyles()
+		return m, nil
+	case tea.ColorProfileMsg:
+		// Sent at startup: on terminals with a limited palette the derived
+		// colors are picked from that palette.
+		tui.SetColorProfile(msg.Profile)
+		tui.RebuildStyles()
+		return m, nil
 	case badgeSyncMsg:
 		if msg.gen != m.badgeGen {
 			return m, nil
@@ -1319,17 +1321,29 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		pre = m.graphics.Reset(true)
 	}
 
-	previous := m.current
+	previous, paletteOpen, onToast := m.current, m.palette.IsOpen(), m.pointerOnToast()
 	model, cmd := m.update(msg)
 
 	cmds := []tea.Cmd{pre, cmd}
-	if m.width > 0 && viewChanged(previous, m.current) {
-		// Views only receive resize events while they are active; one that
-		// comes back (e.g. the folder list after viewing an email) may
-		// still be laid out for an older terminal size.
-		var sizeCmd tea.Cmd
-		m.current, sizeCmd = m.current.Update(m.currentWindowSize())
-		cmds = append(cmds, sizeCmd)
+	switch {
+	case viewChanged(previous, m.current):
+		if m.width > 0 {
+			// Views only receive resize events while they are active; one
+			// that comes back (e.g. the folder list after viewing an email)
+			// may still be laid out for an older terminal size.
+			var sizeCmd tea.Cmd
+			m.current, sizeCmd = m.current.Update(m.currentWindowSize())
+			cmds = append(cmds, sizeCmd)
+		}
+		leave(previous)
+		m.rehover()
+	case clicked || m.palette.IsOpen() != paletteOpen:
+		m.rehover()
+	case m.pointerOnToast() != onToast && !m.buttonHeld:
+		// A toast came or went under the pointer. Not while a button is
+		// held: hover would end the view's drag, and the next move with
+		// the button up hovers the view anyway.
+		m.rehover()
 	}
 	if m.badgeDirty {
 		m.badgeDirty = false
@@ -1338,24 +1352,33 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !m.quitting {
 		// After quitCmd removed the images, placing them again would leave
 		// them drawn on the user's shell.
-		cmds = append(cmds, m.graphics.Sync(m.visibleImages()))
+		cmds = append(cmds, m.graphics.Sync(m.visibleImages()), m.pointerShapeCmd())
 	}
 	return model, tea.Batch(cmds...)
 }
 
-// quitCmd quits the program. Kitty images on screen are removed first and
-// the quit waits one frame so the removal reaches the terminal (the program
-// does not flush pending output when it shuts down). Called again, it
-// returns the same command: the painter has forgotten the images by then,
-// and the first command may be queued behind a pending action.
+// quitCmd quits the program. Kitty images on screen are removed and a
+// changed mouse pointer is restored first, and the quit waits one frame so
+// that output reaches the terminal (the program does not flush pending
+// output when it shuts down). Called again, it returns the same command: the
+// painter has forgotten the images by then, and the first command may be
+// queued behind a pending action.
 func (m *Model) quitCmd() tea.Cmd {
 	if m.finalQuit != nil {
 		return m.finalQuit
 	}
 	m.quitting = true
 	m.finalQuit = tea.Quit
+	var cleanup []tea.Cmd
 	if clearImages := m.graphics.Shutdown(); clearImages != nil {
-		m.finalQuit = tea.Sequence(clearImages, tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return tea.QuitMsg{} }))
+		cleanup = append(cleanup, clearImages)
+	}
+	if resetPointer := m.pointerShapes.Reset(); resetPointer != nil {
+		cleanup = append(cleanup, resetPointer)
+	}
+	if len(cleanup) > 0 {
+		wait := tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return tea.QuitMsg{} })
+		m.finalQuit = tea.Sequence(append(cleanup, wait)...)
 	}
 	return m.finalQuit
 }
@@ -1468,24 +1491,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, waitForLogEntry(m.logCh)
 	}
 
-	// Drive the plugin notification's countdown (its progress bar).
-	if m.showPluginNotif {
-		if _, isKey := msg.(tea.KeyPressMsg); !isKey {
-			if updated, notifCmd := m.pluginNotification.Update(msg); notifCmd != nil {
-				if n, ok := updated.(overlay.Notification); ok {
-					m.pluginNotification = n
-					if n.Done() {
-						m.showPluginNotif = false
-						return m, nil
-					}
-					return m, notifCmd
-				}
-			} else if n, ok := updated.(overlay.Notification); ok {
-				m.pluginNotification = n
-				if n.Done() {
-					m.showPluginNotif = false
-				}
-			}
+	// Toasts are drawn over everything, the palette included: a click on
+	// one is theirs.
+	if click, ok := msg.(tea.MouseClickMsg); ok {
+		if toastCmd, onToast := m.clickToast(click); onToast {
+			return m, toastCmd
 		}
 	}
 
@@ -1588,18 +1598,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				return m, tea.Batch(cmds...)
 			}
 			if m.pendingJobID != "" {
-				jobID := m.pendingJobID
-				svc := m.service // read on the UI goroutine; shutdownService may nil it
-				m.pendingJobID = ""
-				if svc == nil {
-					return m, m.showErrorCmd("Could not undo: not connected to the mail service")
-				}
-				return m, func() tea.Msg {
-					if err := svc.CancelEmail(jobID); err != nil {
-						return tui.EmailResultMsg{Err: fmt.Errorf("could not undo: email may have already been sent")}
-					}
-					return tui.UndoSendMsg{JobID: jobID}
-				}
+				return m, m.undoSendCmd()
 			}
 		}
 		if isQuitKey(msg.String(), quitScreenOK) {
@@ -1676,7 +1675,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if isEdit {
 			m.current = m.newSettings()
 		} else {
-			m.current = tui.NewChoice()
+			m.current = m.newHomeMenu()
 		}
 		m.updateCurrentWindowSize()
 		return m, m.current.Init()
@@ -1785,13 +1784,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		// The folder cache is one shared file: save sequentially, never in
 		// concurrent goroutines that overwrite each other.
-		go func() {
+		backgroundWrites.Go(func() {
 			for _, af := range toSave {
 				if err := config.SaveAccountFolders(af.id, af.names, af.unread); err != nil {
 					log.Printf("could not save folder cache for %s: %v", af.id, err)
 				}
 			}
-		}()
+		})
 		if len(msg.Errors) > 0 {
 			lookup := map[string]string{}
 			for _, acc := range m.config.Accounts {
@@ -1833,44 +1832,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, tea.Batch(watchCmd, m.fetchCurrentFolderEmails(msg.FolderName))
 
 	case tui.PluginNotifyMsg:
-		// Build a non-blocking overlay notification instead of swapping the
-		// full-screen view. The notification is composited on top of the
-		// current view via PlaceOn() in View().
+		// A toast over the current view (see toasts.go), not a screen of
+		// its own; its timer hides it.
 		dur := time.Duration(msg.Duration * float64(time.Second))
 		if dur <= 0 {
 			dur = 2 * time.Second
 		}
-		opts := m.notificationOptions(
-			overlay.WithMessage(msg.Message),
-			overlay.WithDuration(dur),
-		)
-		if msg.Title != "" {
-			opts = append(opts, overlay.WithTitle(msg.Title))
-		}
-		if msg.Closable {
-			opts = append(opts,
-				overlay.WithKey(config.Keybinds.Global.DismissNotification),
-				overlay.WithDismissMode(overlay.DismissEither),
-			)
-		} else {
-			opts = append(opts, overlay.WithDismissMode(overlay.DismissAfterTimer))
-		}
-		switch msg.Kind {
-		case "warning":
-			m.pluginNotification = overlay.NewWarning(opts...)
-		case "error":
-			m.pluginNotification = overlay.NewError(opts...)
-		default:
-			m.pluginNotification = overlay.NewInfo(opts...)
-		}
+		m.pluginToast = pluginToast(msg)
 		m.showPluginNotif = true
 		m.pluginNotifGen++
 		gen := m.pluginNotifGen
-		// Init starts the notification's own countdown so its progress bar moves.
-		return m, tea.Batch(
-			m.pluginNotification.Init(),
-			tea.Tick(dur, func(time.Time) tea.Msg { return clearPluginNotifMsg{gen: gen} }),
-		)
+		return m, tea.Tick(dur, func(time.Time) tea.Msg { return clearPluginNotifMsg{gen: gen} })
 
 	case tui.PluginPromptSubmitMsg:
 		if m.pendingPrompt != nil {
@@ -2182,11 +2154,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.current.Init()
 
 	case tui.DeleteSavedDraftMsg:
-		go func() {
+		backgroundWrites.Go(func() {
 			if err := config.DeleteDraft(msg.DraftID); err != nil {
 				log.Printf("Error deleting draft: %v", err)
 			}
-		}()
+		})
 		m.current, cmd = m.current.Update(tui.DraftDeletedMsg{DraftID: msg.DraftID})
 		return m, cmd
 
@@ -2227,6 +2199,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			emailIndex := m.store.GetEmailIndex(email.UID, email.AccountID)
 			sz := m.currentWindowSize()
 			emailView := tui.NewEmailView(email, emailIndex, sz.Width, sz.Height, mailbox, m.config.DisableImages)
+			emailView.SetDateFormat(m.config.GetDateFormat())
 			m.current = emailView
 			m.syncPluginStatus()
 			m.syncPluginKeyBindings()
@@ -2390,13 +2363,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.current = tui.NewLogin(false)
 		} else {
 			m.config = cfg
+			// What startup takes from an unencrypted config, before
+			// anything is drawn, is only readable now: the mouse setting
+			// (see updateCurrentFromConfig) and the plugins' settings (see
+			// setupPlugins in main.go).
+			config.MouseEnabled = cfg.MouseEnabled
+			if m.plugins != nil {
+				m.plugins.LoadSettingValues(cfg.PluginSettings)
+			}
 			if m.mailtoURL != nil && len(cfg.Accounts) > 0 {
 				to, subject, body := parseMailto(m.mailtoURL)
 				composer := tui.NewComposerWithAccounts(cfg.Accounts, cfg.Accounts[0].ID, to, subject, body, cfg.HideTips)
 				m.applySpellcheckOptions(composer)
 				m.current = composer
 			} else {
-				m.current = tui.NewChoice()
+				m.current = m.newHomeMenu()
 			}
 			m.updateSubordinates()
 		}
@@ -2421,6 +2402,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.setChoiceMenu()
 
 	case tui.MouseSupportChosenMsg:
+		if !msg.Enabled {
+			// No mouse event comes after this one (the next View turns
+			// reporting off) to take down the hover and the hand pointer
+			// the click on the switch left: the pointer is hidden now, and
+			// reconcile writes the default shape.
+			m.hidePointer()
+		}
 		if m.config != nil {
 			enabled := msg.Enabled
 			m.config.MouseEnabled = &enabled
@@ -2488,6 +2476,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		}
 		m.current = tui.NewStatus("Fetching email content...")
+		m.updateCurrentWindowSize()
 		return m, tea.Batch(append(m.pluginFlagCmds(), m.current.Init(), fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, folderName, msg.Mailbox), m.pluginNotifyCmd())...)
 
 	case tui.FetchErr:
@@ -2523,6 +2512,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.pendingBodyFetchCount++
 			log.Printf("email body empty for UID %d, retrying fetch (%d/%d)", msg.UID, m.pendingBodyFetchCount, maxBodyFetchRetries)
 			m.current = tui.NewStatus("Fetching email content...")
+			m.updateCurrentWindowSize()
 			return m, tea.Batch(
 				append(m.pluginFlagCmds(), m.current.Init(), fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, bodyFolder, msg.Mailbox), m.pluginNotifyCmd())...,
 			)
@@ -2543,6 +2533,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		pluginSuppressed := m.plugins != nil && m.plugins.TakeAutoReadSuppressed()
 		if !email.IsRead && !pluginSuppressed {
 			m.store.MarkEmailAsReadInStores(msg.UID, msg.AccountID)
+			m.markInboxRowRead(msg.UID, msg.AccountID)
 			account := m.config.GetAccountByID(msg.AccountID)
 			if account != nil {
 				markReadCmd = fetchcmd.MarkEmailAsReadCmd(account, msg.UID, msg.AccountID, bodyFolder)
@@ -2551,6 +2542,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		emailIndex := m.store.GetEmailIndex(msg.UID, msg.AccountID)
 		sz := m.currentWindowSize()
 		emailView := tui.NewEmailView(*email, emailIndex, sz.Width, sz.Height, msg.Mailbox, m.config.DisableImages)
+		emailView.SetDateFormat(m.config.GetDateFormat())
 		m.current = emailView
 		m.syncPluginStatus()
 		m.syncPluginKeyBindings()
@@ -2608,6 +2600,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			composer = tui.NewComposer("", to, subject, "", hideTips)
 		}
+		composer.SetMode(tui.ComposeReply)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
@@ -2626,6 +2619,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				sz.Width,
 				sz.Height,
 			)
+			replySplit.SetDateFormat(m.config.GetDateFormat())
 			m.current = replySplit
 		} else {
 			m.current = composer
@@ -2727,6 +2721,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			composer = tui.NewComposer("", sender, subject, "", hideTips)
 		}
+		composer.SetMode(tui.ComposeReply)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
@@ -2751,6 +2746,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				sz.Width,
 				sz.Height,
 			)
+			replySplit.SetDateFormat(m.config.GetDateFormat())
 			m.current = replySplit
 		} else {
 			m.current = composer
@@ -2785,6 +2781,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			composer = tui.NewComposer("", "", subject, body, hideTips)
 		}
+		composer.SetMode(tui.ComposeForward)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
@@ -2799,7 +2796,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if composer == nil {
 			return m, nil
 		}
-		return m, editor.OpenExternalEditor(composer.GetBody())
+		return m, m.handOverTerminal(editor.OpenExternalEditor(composer.GetBody()))
 
 	case tui.EditorFinishedMsg:
 		if msg.Err != nil {
@@ -2921,9 +2918,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		serviceCmd := m.ensureService()
 		m.sendNotice = m.sendEmailNotice(msg)
 		m.pendingDraftID = draftID
-		m.current = tui.NewChoice()
+		m.current = m.newHomeMenu()
 		m.updateCurrentWindowSize()
-		go m.saveContactsAfterSend(msg)
+		backgroundWrites.Go(func() { m.saveContactsAfterSend(msg) })
 		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(composer, send.SendEmailCmd(m.sendEmailDependencies(), msg)))
 
 	case sendFinishedMsg:
@@ -2998,11 +2995,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if dur <= 0 {
 			dur = 2 * time.Second
 		}
-		m.errorNotification = overlay.NewInfo(m.notificationOptions(
-			overlay.WithMessage(msg.Message),
-			overlay.WithKey(config.Keybinds.Global.DismissNotification),
-		)...)
-		return m, m.armErrorNotif(dur)
+		return m, m.showToastCmd(tui.ToastInfo, msg.Message, dur)
 
 	case tui.NotifyMsg:
 		return m, m.showErrorCmd(msg.Message)
@@ -3039,9 +3032,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				return m, m.showErrorCmd(fmt.Sprintf("Failed to send: %v", msg.Err))
 			}
 			m.previousModel = nil
-			m.current = tui.NewChoice()
-			m.updateCurrentWindowSize()
-			return m, tea.Batch(m.current.Init(), m.showErrorCmd(msg.Err.Error()))
+			return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(msg.Err.Error()))
 		}
 		if m.pendingJobID == "" {
 			// Sent directly (no undo window): the draft is no longer needed.
@@ -3050,15 +3041,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		if msg.Warning != "" {
 			log.Printf("Email send warning: %s", msg.Warning)
-			m.current = tui.NewChoice()
-			m.updateCurrentWindowSize()
-			return m, tea.Batch(m.current.Init(), m.showInfoCmd(msg.Warning))
+			return m, tea.Batch(m.setChoiceMenu(), m.showInfoCmd(msg.Warning))
 		}
 		if m.plugins != nil {
 			m.plugins.CallHook(plugin.HookEmailSendAfter)
-		}
-		if _, onMenu := m.current.(*tui.Choice); onMenu {
-			return m, nil
 		}
 		return m, m.setChoiceMenu()
 
@@ -3077,7 +3063,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if cwd, err := os.Getwd(); err == nil {
 			repoDir = cwd
 		}
-		return m, send.CommitPatchCmd(repoDir, msg)
+		return m, m.handOverTerminal(send.CommitPatchCmd(repoDir, msg))
 
 	case tui.PatchApplyResultMsg:
 		if msg.Err != nil {
@@ -3109,6 +3095,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case tui.SendPatchMsg:
 		m.previousModel = m.current
 		m.current = tui.NewStatus("Generating and sending patch...")
+		m.updateCurrentWindowSize()
 		return m, tea.Batch(m.current.Init(), send.SendPatchCmd(m.sendEmailDependencies(), msg))
 
 	case tui.PatchGeneratedMsg:
@@ -3287,9 +3274,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	return m, tea.Batch(cmds...)
 }
 
-// View renders the current TUI view with overlays.
+// View renders the current TUI view with overlays. Right after an update
+// that changed nothing on screen (a pointer move over nothing new, or a
+// pointer shape write handed back) it returns the previous frame instead.
 func (m *Model) View() tea.View {
 	defer logPanic("view")
+	if m.reuseView && m.hasFrame {
+		m.reuseView = false
+		return m.frame
+	}
+	m.reuseView = false
+	m.frame, m.hasFrame = m.render(), true
+	return m.frame
+}
+
+// render composes the current view with the log panel and overlays.
+func (m *Model) render() tea.View {
 	v := m.current.View()
 	if m.showLogPanel {
 		v.Content = m.renderWithLogPanel(v.Content)
@@ -3297,25 +3297,15 @@ func (m *Model) View() tea.View {
 	if m.palette.IsOpen() && m.palette.CommandPalette != nil {
 		v.Content = m.palette.Render(v.Content, m.width, m.contentHeight())
 	}
-	if m.sendNotice != "" {
-		v.Content = m.renderSendNoticeOverlay(v.Content)
-	}
-	if m.actionManager.ActionNotice != "" {
-		v.Content = m.renderActionNoticeOverlay(v.Content)
-	}
-	if m.showErrorNotif {
-		v.Content = m.errorNotification.PlaceOn(v.Content)
-	}
-	if m.showPluginNotif {
-		v.Content = m.pluginNotification.PlaceOn(v.Content)
-	}
+	v.Content = m.renderToasts(v.Content)
 	v.AltScreen = true
 	// Inside tmux, focus-in tells that a terminal attached (see reconcile).
 	v.ReportFocus = os.Getenv("TMUX") != ""
 	// Mouse reporting is a global setting; applying it here keeps every
-	// screen consistent (individual views used to forget it).
+	// screen consistent (individual views used to forget it). All motion
+	// reports pointer moves without a button too, which drive hover.
 	if config.MouseEnabled != nil && *config.MouseEnabled {
-		v.MouseMode = tea.MouseModeCellMotion
+		v.MouseMode = tea.MouseModeAllMotion
 	} else {
 		v.MouseMode = tea.MouseModeNone
 	}

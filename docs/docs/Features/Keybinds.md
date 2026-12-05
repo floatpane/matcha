@@ -19,7 +19,8 @@ Plain text, not encrypted. Edit with any text editor. Restart matcha to apply ch
     "cancel": "esc",
     "nav_up": "k",
     "nav_down": "j",
-    "command_palette": "ctrl+k"
+    "command_palette": "ctrl+k",
+    "dismiss_notification": "x"
   },
   "inbox": {
     "visual_mode": "v",
@@ -44,12 +45,19 @@ Plain text, not encrypted. Edit with any text editor. Restart matcha to apply ch
     "rsvp_accept": "1",
     "rsvp_decline": "2",
     "rsvp_tentative": "3",
-    "focus_attachments": "tab"
+    "focus_attachments": "tab",
+    "apply_patch": "p",
+    "send_patch": "P"
   },
   "composer": {
     "external_editor": "ctrl+e",
     "next_field": "tab",
     "prev_field": "shift+tab",
+    "delete": "d",
+    "spell_next": "ctrl+n",
+    "spell_prev": "ctrl+p",
+    "spell_accept": "tab",
+    "spell_dismiss": "esc",
     "undo_send": "u"
   },
   "folder": {
@@ -68,15 +76,16 @@ Plain text, not encrypted. Edit with any text editor. Restart matcha to apply ch
 
 ## Command palette
 
-Press `command_palette` (`ctrl+k` by default) from the start menu, inbox, folder
-list, or an open email to bring up a searchable command palette — the same idea
-as Zed or VS Code. Start typing to fuzzy-filter, `↑`/`↓` to move, `enter` to run,
-`esc` to dismiss.
+Press `command_palette` (`ctrl+k` by default) on almost any screen, the composer
+included, to bring up a searchable command palette — the same idea as Zed or
+VS Code. Start typing to fuzzy-filter, `↑`/`↓` to move, `enter` to run,
+`esc` to dismiss. The palette opens in the middle of the screen, and the screen
+behind it is dimmed until it closes.
 
 The palette lists the global navigation commands (Compose, Inbox, Drafts,
 Marketplace, Settings, Main menu, Quit) plus the actions for whatever view you
 opened it from (reply/forward/delete/archive in an email; refresh/search/filter/
-toggle threaded/delete/archive in the inbox). Each palette action simply replays
+toggle threaded/delete/archive in the inbox). Each of these view actions replays
 its keybinding, so it always matches whatever you've configured — and you can
 rely on the palette for less-common actions instead of memorizing every key.
 
@@ -93,12 +102,14 @@ When viewing an email, the palette also includes:
 - **Open in browser** — saves the original email as HTML to a temporary file and
   opens it in the system's default browser.
 
-The palette is suppressed while typing in the composer, login, and other
-text-entry views so the trigger key never interrupts editing.
+The palette doesn't open in the account form, the contact, mailing list and
+signature editors, the password prompt and the file pickers, or while you search
+or filter the inbox.
 
-Because the palette covers them, the bottom help bar stays intentionally short —
-it shows only navigation essentials (folder/tab switching, split-pane focus) and
-a `commands` hint for the palette. Every other action (visual mode, threaded
+Because the palette covers them, the inbox's help bar stays intentionally short —
+it shows only moving, opening, filtering, folder, pane and account switching,
+going back, a `commands` hint for the palette, and any inbox keys your
+[plugins](/Features/Plugins) add. Every other action (visual mode, threaded
 toggle, delete, archive, refresh, search, move to folder, …) is one `ctrl+k`
 away. The keys themselves still work even when they're not printed on the bar.
 
@@ -106,20 +117,21 @@ away. The keys themselves still work even when they're not printed on the bar.
 
 | Area       | Where it applies                                         |
 | ---------- | -------------------------------------------------------- |
-| `global`   | Quit, cancel, vertical navigation — everywhere           |
+| `global`   | Quit, cancel, vertical navigation, command palette, closing [notifications](/Features/UI#notifications) — everywhere |
 | `inbox`    | Email list view (visual select, delete, archive, tabs)   |
 | `email`    | Single-email view (reply, forward, RSVP, attachments)    |
-| `composer` | New email / reply / forward editor                       |
+| `composer` | New email / reply / forward editor. Its `undo_send` key also works on other screens: it undoes a send, delete, archive or move while the notification offers it |
 | `folder`   | Folder sidebar + split-pane preview                      |
 | `drafts`   | Draft list                                               |
 
-The same key can appear in different areas without conflict — `d` is delete in both `inbox` and `email`, that's intentional. Conflicts only matter within one area.
+The same key can appear in different areas without conflict — `d` is delete in both `inbox` and `email`, that's intentional. Conflicts only matter within one area. Keys in `global` work on every screen, though, so don't give them to an action in another area.
 
 When the original email is shown next to a reply (`show_original_on_reply`), the
 composer keeps every printable key — including `[` and `]` — so typing can never
 trigger an action on the original message. Press `ctrl+]` (or click a pane) to
-move focus between the reply and the original; the original only scrolls and
-toggles images, and `esc` returns to the reply.
+move focus between the reply and the original. In the original you can only
+scroll, show or load images, and download attachments: click an attachment
+first, then use `↑`/`↓` and `enter`. Press `esc` to go back to the reply.
 
 ## Key syntax
 
@@ -140,15 +152,19 @@ Arrow keys stay printed next to remapped navigation (`↑/↓/p/n`) because they
 
 Two places still document the built-in keys, because those handlers don't read config yet: the settings panes and the modal pickers (file picker, login, password prompt).
 
+## Mouse
+
+With [mouse support](/Features/UI#mouse-support) turned on, a key hint in a help bar can be clicked when it lights up under the pointer. The click presses that hint's key, so it follows your `keybinds.json` just like the keyboard. Clicks, the wheel and scrollbar drags themselves can't be remapped; `keybinds.json` only covers keys.
+
 ## Conflict warning
 
-If two actions inside the same area share a key, matcha shows a yellow warning at the top of the start menu:
+If two actions inside the same area share a key, matcha shows a warning on the main menu, between the logo and the menu:
 
 ```
-⚠ keybind conflict in inbox: "d" used for both "delete" and "archive"
+⚠ keybind conflict in inbox: key "d" used for both "delete" and "archive"
 ```
 
-The warning stays until you fix the binding. Both actions still fire on the shared key, but only the first one wins.
+The warning stays until you fix the binding. Until then, the shared key runs only one of the two actions.
 
 ## What stays hardcoded
 
@@ -188,7 +204,7 @@ Next launch writes a fresh default file.
 ```json
 {
   "inbox": {
-    "delete": "x",
+    "delete": "D",
     "archive": "e",
     "refresh": "g",
     "open": "enter",

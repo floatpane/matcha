@@ -16,7 +16,7 @@ const (
 )
 
 func (m *Settings) updateTheme(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	themes := theme.AllThemes()
+	themes := m.themes
 
 	switch msg.String() {
 	case "up", "k":
@@ -39,48 +39,38 @@ func (m *Settings) updateTheme(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// themePage lists the themes, previewing the highlighted one when there is
-// room for it.
-func (m *Settings) themePage() settingsPage {
-	themes := theme.AllThemes()
-
-	body := make([]string, len(themes))
-	for i, thm := range themes {
-		label := thm.Name
-		if thm.Name == theme.ActiveTheme.Name {
-			label += " (" + t("settings_theme.current") + ")"
-		}
-		selected := m.themeCursor == i
-		body[i] = m.contentItemStyle(selected).Render(m.contentCursor(selected) + label)
-	}
-
+// themePage lists the themes, previewing the highlighted one below them
+// when the panel, width cells wide inside, has room for it. The rows are
+// drawn when shown.
+func (m *Settings) themePage(width int) settingsPage {
+	themes, active, selected := m.themes, theme.ActiveTheme.Name, m.pageSelection(m.themeCursor)
 	page := settingsPage{
 		key:      "theme",
-		header:   titleStyle.Render(t("settings_theme.title")) + "\n",
-		body:     body,
+		bodyLen:  len(themes),
 		focusTop: m.themeCursor,
 		focusBot: m.themeCursor,
 		rows:     true,
+		selected: selected,
+		help:     t("settings_theme.help"),
+	}
+	page.line = func(i int) string {
+		rest := ""
+		if themes[i].Name == active {
+			rest = " " + lsStyles.accent.Render("("+t("settings_theme.current")+")")
+		}
+		return settingsRow(themes[i].Name, rest, i == selected)
 	}
 
 	previewTheme := theme.ActiveTheme
-	if m.themeCursor >= 0 && m.themeCursor < len(themes) {
-		previewTheme = themes[m.themeCursor]
+	if m.themeCursor >= 0 && m.themeCursor < len(m.themes) {
+		previewTheme = m.themes[m.themeCursor]
 	}
-	previewWidth := themePreviewMaxWidth
-	if w := m.contentWidth(); w > 0 {
-		previewWidth = min(w, themePreviewMaxWidth)
-	}
-	if previewWidth >= themePreviewMinWidth {
+	if previewWidth := min(settingsTextWidth(width), themePreviewMaxWidth); previewWidth >= themePreviewMinWidth {
 		page.extra = "\n" + renderThemePreview(previewTheme, previewWidth)
 	}
-
-	var footer strings.Builder
 	if !m.cfg.HideTips {
-		footer.WriteString("\n" + TipStyle.Render("Tip: Custom themes can be added as JSON files in ~/.config/matcha/themes/") + "\n")
+		page.note = lsStyles.tip.Render("Tip: Custom themes can be added as JSON files in ~/.config/matcha/themes/")
 	}
-	footer.WriteString("\n" + helpStyle.Render(t("settings_theme.help")))
-	page.footer = footer.String()
 	return page
 }
 

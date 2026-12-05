@@ -174,7 +174,7 @@ func TestInboxClickSelectsRenderedRow(t *testing.T) {
 				openLayoutPreview(fi, tc.emails[0], "body")
 			}
 			content := fi.View().Content
-			row := rowOf(content, "Sender 5 ·")
+			row := rowOf(content, "Sender 5 ")
 			if row < 0 {
 				t.Fatalf("item not rendered:\n%s", ansi.Strip(content))
 			}
@@ -243,7 +243,7 @@ func TestFolderInboxMouseCmdsAreRunnable(t *testing.T) {
 			if split {
 				openLayoutPreview(fi, emails[0], "body")
 			}
-			row := rowOf(fi.View().Content, "Sender 3 ·")
+			row := rowOf(fi.View().Content, "Sender 3 ")
 			if row < 0 {
 				t.Fatalf("item not rendered:\n%s", ansi.Strip(fi.View().Content))
 			}
@@ -257,6 +257,14 @@ func TestFolderInboxMouseCmdsAreRunnable(t *testing.T) {
 				tea.MouseWheelMsg{X: 2, Y: 3, Button: tea.MouseWheelDown}, // folder sidebar
 				tea.MouseClickMsg{X: 135, Y: 10, Button: tea.MouseLeft},   // right edge (preview when split)
 				tea.MouseWheelMsg{X: 135, Y: 10, Button: tea.MouseWheelDown},
+				tea.MouseMotionMsg{X: x, Y: row},                             // hover a row
+				tea.MouseMotionMsg{X: 2, Y: 3},                               // hover the sidebar
+				tea.MouseClickMsg{X: x, Y: row, Button: tea.MouseLeft},       // press, then drag
+				tea.MouseMotionMsg{X: x, Y: row + 2, Button: tea.MouseLeft},  // drag over the list
+				tea.MouseMotionMsg{X: 2, Y: row + 3, Button: tea.MouseLeft},  // drag out of the pane
+				tea.MouseReleaseMsg{X: 2, Y: row + 3, Button: tea.MouseLeft}, // release elsewhere
+				tea.MouseReleaseMsg{X: x, Y: row, Button: tea.MouseLeft},     // release without a press
+				tea.MouseMotionMsg{X: 135, Y: 10, Button: tea.MouseRight},    // drag with another button
 			} {
 				_, cmd := fi.Update(msg)
 				runAll(t, cmd) // used to panic: wrapInboxCmd wrapped a nil Cmd
@@ -477,8 +485,10 @@ func TestEmailViewVisibleImagesClipToViewport(t *testing.T) {
 		t.Fatalf("got %d visible images, want only the kitty image in view", len(images))
 	}
 	img := images[0]
-	if img.Row != 3+top+2 || img.Col != 7 || img.Rows != 6 || img.SrcY != 0 || img.SrcH != 96 {
-		t.Fatalf("unclipped placement = %+v", img)
+	// The body starts at the view's left padding column, so the image does
+	// too: its column is the view's offset plus bodyLeft.
+	if img.Row != 3+top+2 || img.Col != 7+ev.bodyLeft() || img.Rows != 6 || img.SrcY != 0 || img.SrcH != 96 {
+		t.Fatalf("unclipped placement = %+v, want column %d", img, 7+ev.bodyLeft())
 	}
 
 	// Scroll so the first 4 rows of the image are above the viewport.

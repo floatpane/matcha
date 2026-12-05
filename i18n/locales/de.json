@@ -42,7 +42,26 @@
       "draft_saved": "Entwurf gespeichert",
       "invalid_email": "✗ Ungültige E-Mail-Adresse",
       "invalid_email_fields": "Ein oder mehrere E-Mail-Felder sind ungültig",
-      "recipient_required": "Mindestens einen Empfänger hinzufügen"
+      "recipient_required": "Mindestens einen Empfänger hinzufügen",
+      "from_placeholder": "E-Mail-Adresse des Absenders.",
+      "new_message": "Neue Nachricht",
+      "switch_account": "wechseln",
+      "attach": "Anhängen",
+      "sign_with": "{method} signieren",
+      "encrypt_with": "{method} verschlüsseln",
+      "select_account": "Konto auswählen",
+      "wkd_missing": "Fehlende PGP-Schlüssel für:",
+      "wkd_download": "Von WKD herunterladen?",
+      "tip_from": "Wählen Sie das Konto, von dem gesendet wird.",
+      "tip_subject": "Die Betreffzeile Ihrer E-Mail.",
+      "tip_body": "Der Hauptinhalt Ihrer E-Mail. Markdown und HTML werden unterstützt.",
+      "tip_spelling": "Rechtschreibung: {accept} übernehmen • {next}/{prev} wechseln • {dismiss} verwerfen",
+      "tip_signature": "Ihre E-Mail-Signatur. Sie wird am Ende der E-Mail angefügt.",
+      "tip_attachments": "Enter: Datei hinzufügen • ↑/↓: Anhang wählen • {remove}: Auswahl entfernen",
+      "tip_encrypt_smime": "Drücken Sie Leertaste oder Enter, um die S/MIME-Verschlüsselung ein- oder auszuschalten.",
+      "tip_sign_smime": "Drücken Sie Leertaste oder Enter, um die S/MIME-Signatur ein- oder auszuschalten.",
+      "tip_sign_pgp": "Drücken Sie Leertaste oder Enter, um die PGP-Signatur ein- oder auszuschalten.",
+      "tip_encrypt_pgp": "Drücken Sie Leertaste oder Enter, um die PGP-Verschlüsselung ein- oder auszuschalten."
     },
     "inbox": {
       "title": "Posteingang",
@@ -65,7 +84,31 @@
       "mark_read": "als gelesen markieren",
       "mark_unread": "als ungelesen markieren",
       "help_visual": "v: visueller Modus • d: löschen • a: archivieren",
-      "help_navigation": "j/k: navigieren • enter: öffnen • r: aktualisieren"
+      "help_navigation": "j/k: navigieren • enter: öffnen • r: aktualisieren",
+      "threaded": "Konversationen",
+      "search_title": "E-Mails durchsuchen",
+      "searching": "Suche läuft...",
+      "search_summary": {
+        "one": "{count} Ergebnis. Enter zum Übernehmen, {Cancel} zum Schließen.",
+        "other": "{count} Ergebnisse. Enter zum Übernehmen, {Cancel} zum Schließen."
+      },
+      "close_thread": "Konversation schließen ({count})",
+      "no_matches": "Keine passenden E-Mails"
+    },
+    "key_hints": {
+      "navigate": "navigieren",
+      "select": "auswählen",
+      "jump": "springen",
+      "commands": "Befehle",
+      "quit": "beenden",
+      "run": "ausführen",
+      "close": "schließen",
+      "open": "öffnen",
+      "folders": "Ordner",
+      "back": "zurück",
+      "switch_pane": "Bereich wechseln",
+      "close_preview": "Vorschau schließen",
+      "accounts": "Konten"
     },
     "choice": {
       "what_to_do": "Was möchten Sie tun?",
@@ -77,6 +120,10 @@
       "drafts": "Entwürfe",
       "help": "Verwenden Sie {NavArrows} zum Navigieren, Enter zum Auswählen und {Quit} zum Beenden.",
       "unknown": "unbekannt",
+      "account_count": {
+        "one": "{count} Konto",
+        "other": "{count} Konten"
+      },
       "update_available": "Update verfügbar: {latest} (installiert: {current}) — führen Sie `matcha update` aus, um zu aktualisieren"
     },
     "folder_inbox": {
@@ -88,8 +135,14 @@
         "one": "{count} E-Mail in Ordner verschieben:",
         "other": "{count} E-Mails in Ordner verschieben:"
       },
-      "help": "{NavVim}: navigieren  enter: verschieben  {Cancel}: abbrechen",
-      "help_folders": "tab: nächster Ordner • shift+tab: vorheriger Ordner • m: verschieben"
+      "help": "{NavArrows}: navigieren  enter: verschieben  {Cancel}: abbrechen",
+      "help_folders": "tab: nächster Ordner • shift+tab: vorheriger Ordner • m: verschieben",
+      "filter_placeholder": "Ordner filtern...",
+      "no_matching_folders": "Keine passenden Ordner",
+      "hint_apply_filter": "Filter anwenden",
+      "hint_filter_folders": "Ordner filtern",
+      "hint_clear_filter": "Filter löschen",
+      "hint_cancel": "abbrechen"
     },
     "login": {
       "title": "E-Mail-Konten",
@@ -111,7 +164,79 @@
       "delete": "Konto Löschen",
       "delete_confirm": "Dieses Konto löschen?",
       "tip_protocol": "Wählen Sie das Protokoll: imap (Standard), jmap oder pop3.",
-      "tip_app_password": "Für Gmail verwenden Sie ein App-Passwort anstelle Ihres regulären Passworts."
+      "tip_app_password": "Für Gmail verwenden Sie ein App-Passwort anstelle Ihres regulären Passworts.",
+      "provider_label": "Anbieter",
+      "username_label": "Benutzername",
+      "send_as_label": "Senden als",
+      "auth_method_label": "Auth-Methode",
+      "insecure_label": "Unsicher",
+      "catch_all_label": "Catch-All",
+      "jmap_endpoint_label": "JMAP-URL",
+      "pop3_server_label": "POP3-Server",
+      "maildir_path_label": "Maildir-Pfad",
+      "oauth2_note": "OAuth2 gewählt – die Autorisierung öffnet sich nach dem Absenden im Browser.",
+      "change_protocol": "Protokoll",
+      "show_password": "Passwort zeigen",
+      "hide_password": "Passwort verbergen"
+    },
+    "setup": {
+      "next": "weiter",
+      "back": "zurück",
+      "open": "öffnen",
+      "skip": "überspringen",
+      "done": "fertig",
+      "welcome_title": "Willkommen bei Matcha",
+      "features_title": "Was Matcha kann",
+      "helper_title": "Menüleisten-Helfer",
+      "mailto_title": "mailto:-Weiterleitung",
+      "mouse_title": "Mausunterstützung",
+      "done_title": "Alles bereit!",
+      "install_helper": "Helfer installieren",
+      "skip_for_now": "Vorerst überspringen",
+      "setup_mailto": "mailto-Weiterleitung einrichten",
+      "enable_mouse": "Mausunterstützung aktivieren (y)",
+      "keyboard_only": "Nur Tastatur (n)",
+      "installing_helper": "Wird installiert… (dabei wird eine kleine Swift-App kompiliert)",
+      "setting_up": "Wird eingerichtet…",
+      "helper_installed": "Helfer installiert!",
+      "mailto_configured": "mailto-Weiterleitung eingerichtet!",
+      "install_failed": "Installation fehlgeschlagen: {error}",
+      "setup_failed": "Einrichtung fehlgeschlagen: {error}",
+      "helper_skipped": "Übersprungen. Sie können später 'matcha helper install' ausführen.",
+      "mailto_skipped": "Übersprungen. Sie können später 'matcha setup-mailto' ausführen.",
+      "tour_welcome_title": "Willkommen bei Matcha!",
+      "tour_navigate_title": "Im Posteingang navigieren",
+      "tour_open_title": "Eine E-Mail öffnen",
+      "tour_read_title": "Lesen & antworten",
+      "tour_power_title": "Profi-Funktionen",
+      "tour_step": "Schritt {step} von {total}",
+      "move_down": "nach unten",
+      "move_up": "nach oben",
+      "open_email": "E-Mail öffnen",
+      "back_to_inbox": "zurück zum Posteingang",
+      "welcome_text": "Ein schneller, per Tastatur gesteuerter E-Mail-Client, der direkt in Ihrem Terminal lebt.",
+      "welcome_steps": "Richten wir alles in wenigen Schritten ein.",
+      "feature_accounts": "Mehrere Konten — IMAP, JMAP, POP3 und lokales Maildir",
+      "feature_threads": "Konversationen als Threads und Lesen in geteilter Ansicht",
+      "feature_plugins": "Lua-Pluginsystem — automatisieren, erweitern und anpassen",
+      "feature_themes": "Themes, auch mit automatischem Abgleich mit dem macOS-Erscheinungsbild",
+      "feature_encryption": "PGP-Verschlüsselung und sicherer Modus mit Master-Passwort",
+      "feature_spellcheck": "Rechtschreibprüfung mit Vorschlägen beim Schreiben",
+      "feature_search": "Volltextsuche in all Ihren E-Mails",
+      "feature_contacts": "Kontakte-Abgleich mit der macOS-App Kontakte",
+      "helper_text": "Der macOS-Helfer fügt Ihrer Menüleiste ein 🍵-Symbol hinzu, das die Anzahl ungelesener E-Mails zeigt und native Mitteilungen sendet — ganz ohne Terminal.",
+      "mailto_text": "Registrieren Sie Matcha als Standard-Handler für mailto:, damit ein Klick auf E-Mail-Links automatisch ein Fenster zum Verfassen in Ihrem Terminal öffnet.",
+      "mailto_mail_app": "Öffnen Sie Mail.app → Einstellungen → Allgemein und wählen Sie MatchaMail als Standard-E-Mail-Programm.",
+      "mouse_text": "Möchten Sie die Mausunterstützung aktivieren? Klicken zum Auswählen, Scrollen zum Navigieren, Doppelklicken zum Öffnen von E-Mails.",
+      "mouse_later": "Sie können das später unter {path} ändern.",
+      "done_text": "Matcha ist bereit. Ihr Posteingang wartet — genießen Sie die Ruhe.",
+      "tour_welcome_text": "Das ist Ihr Posteingang — hier erscheinen all Ihre E-Mails, nach Datum sortiert.",
+      "tour_unread_text": "Ungelesene E-Mails sind fett und mit einem Punkt markiert. Gelesene E-Mails sind abgeblendet.",
+      "tour_navigate_text": "Zwischen E-Mails wechseln Sie mit:",
+      "tour_try_text": "Probieren Sie es aus — die ausgewählte Zeile ist oben hervorgehoben.",
+      "tour_open_text": "Drücken Sie Enter, um die ausgewählte E-Mail zu öffnen und zu lesen.",
+      "tour_read_text": "In der E-Mail-Ansicht:",
+      "tour_power_text": "Sie sind startklar. Ihr echter Posteingang ist nur einen Schritt entfernt."
     },
     "settings": {
       "title": "Einstellungen",
@@ -136,7 +261,12 @@
       "title": "Kontoeinstellungen",
       "no_accounts": "Keine Konten konfiguriert.",
       "add_account": "Neues Konto Hinzufügen",
-      "help": "↑/↓: navigieren • enter: Krypto-Konfig. bearbeiten • e: Server bearbeiten • s: Signatur bearbeiten • d: löschen"
+      "help": "↑/↓: navigieren • enter: Krypto-Konfig. bearbeiten • e: Server bearbeiten • s: Signatur bearbeiten • d: löschen",
+      "delete_confirm": "Konto löschen?",
+      "smime": "S/MIME",
+      "pgp": "PGP",
+      "signature": "Signatur",
+      "catch_all": "Catch-All"
     },
     "settings_theme": {
       "title": "Design",
@@ -176,7 +306,8 @@
       "show_cc_bcc_by_default": "CC/BCC standardmäßig anzeigen",
       "on": "AN",
       "off": "AUS",
-      "restart_required": "Neustart erforderlich, um die Sprachänderung anzuwenden"
+      "restart_required": "Neustart erforderlich, um die Sprachänderung anzuwenden",
+      "help": "↑/↓: navigieren • enter/Leertaste: umschalten/bearbeiten"
     },
     "settings_encryption": {
       "title": "App-Verschlüsselung",
@@ -197,14 +328,34 @@
       "strength_strong": "stark",
       "error_empty": "Passwort darf nicht leer sein",
       "error_mismatch": "Passwörter stimmen nicht überein",
-      "help": "tab: nächstes • enter: speichern"
+      "help": "tab: nächstes • enter: speichern",
+      "help_enabled": "enter: deaktivieren"
     },
     "password_prompt": {
       "title": "Matcha ist gesperrt",
       "enter_password": "Geben Sie Ihr Passwort ein",
       "error_empty": "Passwort darf nicht leer sein",
       "error_incorrect": "Falsches Passwort",
-      "help": "enter: entsperren • ctrl+c: beenden"
+      "help": "enter: entsperren • ctrl+c: beenden",
+      "verifying": "Wird geprüft…"
+    },
+    "editor": {
+      "save": "speichern",
+      "next_field": "nächstes Feld",
+      "back": "zurück",
+      "accept": "übernehmen",
+      "save_back": "speichern & zurück",
+      "name_label": "Name",
+      "email_label": "E-Mail",
+      "addresses_label": "Adressen",
+      "addresses_note": "Adressen durch Kommas trennen.",
+      "add_contact": "Kontakt hinzufügen",
+      "edit_contact": "Kontakt bearbeiten",
+      "add_mailing_list": "Verteilerliste hinzufügen",
+      "edit_mailing_list": "Verteilerliste bearbeiten",
+      "signature_title": "E-Mail-Signatur",
+      "signature_note": "Diese Signatur wird an Ihre E-Mails angehängt.",
+      "close_list": "Liste schließen"
     },
     "email_view": {
       "from": "Von",
@@ -221,7 +372,14 @@
       "forward": "Weiterleiten",
       "delete": "Löschen",
       "archive": "Archivieren",
-      "help": "r: antworten • f: weiterleiten • d: löschen • a: archivieren • esc: zurück"
+      "help": "r: antworten • f: weiterleiten • d: löschen • a: archivieren • esc: zurück",
+      "no_subject": "(kein Betreff)",
+      "encrypted": "verschlüsselt",
+      "verified": "verifiziert",
+      "untrusted": "nicht vertrauenswürdig",
+      "unverified": "nicht verifiziert",
+      "patch": "Patch",
+      "original_message": "Ursprüngliche Nachricht"
     },
     "calendar": {
       "title": "Kalender",
@@ -242,7 +400,41 @@
       "install_confirm": "{title} installieren?",
       "install_author": "von {author}",
       "unverified_warning": "Ungeprüfter Autor. Installation auf eigenes Risiko.",
-      "help": "{NavVim}: navigieren • enter: installieren • d: löschen • {Cancel}: zurück"
+      "help": "{NavArrows}: navigieren • enter: installieren • d: löschen • {Cancel}: zurück"
+    },
+    "drafts": {
+      "title": "Entwürfe",
+      "no_subject": "(kein Betreff)",
+      "no_recipient": "(kein Empfänger)",
+      "to": "An: {to}",
+      "empty": "Keine Entwürfe gespeichert.",
+      "no_matches": "Keine Entwürfe passen zum Filter.",
+      "filter_placeholder": "Entwürfe filtern",
+      "delete_confirm": "Diesen Entwurf löschen?",
+      "open": "öffnen",
+      "delete": "löschen",
+      "apply_filter": "Filter anwenden",
+      "cancel_filter": "abbrechen",
+      "clear_filter": "Filter löschen",
+      "back": "zurück"
+    },
+    "filepicker": {
+      "title": "Datei auswählen",
+      "save_title": "E-Mail exportieren — Speicherort wählen",
+      "go_to": "Gehe zu:",
+      "go_to_placeholder": "Pfad eingeben und Enter drücken...",
+      "go_to_hint": "zu Pfad springen",
+      "go_to_help": "enter: zu Pfad springen • esc: abbrechen",
+      "export_as": "Exportieren als:",
+      "filename_placeholder": "Dateiname...",
+      "no_filename": "(leer)",
+      "empty_dir": "(leeres Verzeichnis)",
+      "no_subdirs": "(keine Unterverzeichnisse — drücke 's', um hier zu speichern)",
+      "help": "↑/↓: navigieren • enter: auswählen • backspace: nach oben • /: zu Pfad springen • ~: Home • h: {hidden} • esc: abbrechen",
+      "save_help": "↑/↓: navigieren • enter: Ordner öffnen • s: Dateiname eingeben • backspace: nach oben • ~: Home • h: {hidden} • esc: abbrechen",
+      "save_editing_help": "enter: speichern • esc: Bearbeitung abbrechen",
+      "show_hidden": "versteckte anzeigen",
+      "hide_hidden": "versteckte ausblenden"
     },
     "time": {
       "just_now": "gerade eben",
@@ -282,7 +474,16 @@
       "in_day": {
         "one": "in 1 Tag",
         "other": "in {count} Tagen"
-      }
+      },
+      "short_now": "jetzt",
+      "short_minute": "{count} Min.",
+      "short_hour": "{count} Std.",
+      "short_day": "{count} Tg."
+    },
+    "toast": {
+      "warning": "Warnung",
+      "info": "Hinweis",
+      "undo": "rückgängig"
     }
   }
 }

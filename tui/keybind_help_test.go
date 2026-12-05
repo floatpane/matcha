@@ -1,10 +1,11 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 )
@@ -21,15 +22,21 @@ func setKeybinds(t *testing.T, customize func(kb *config.KeybindsConfig)) {
 	config.Keybinds = kb
 }
 
-// emailViewWithAttachment returns a bare EmailView whose email has one
-// attachment, so the help includes the attachment shortcut.
+// helpEmailView opens email in a reader wide enough to draw its whole
+// footer on one row.
+func helpEmailView(email fetcher.Email) *EmailView {
+	return NewEmailView(email, 0, 250, 30, MailboxInbox, true)
+}
+
+// emailViewWithAttachment opens a reader on an email with one attachment,
+// so the footer includes the attachment shortcut.
 func emailViewWithAttachment() *EmailView {
-	return &EmailView{email: fetcher.Email{Attachments: []fetcher.Attachment{{Filename: "a.txt"}}}}
+	return helpEmailView(fetcher.Email{Body: "hello", Attachments: []fetcher.Attachment{{Filename: "a.txt"}}})
 }
 
 func TestEmailHelpHidesAttachmentKeyWithoutAttachments(t *testing.T) {
 	setKeybinds(t, func(_ *config.KeybindsConfig) {})
-	if help := (&EmailView{}).renderHelp(); strings.Contains(help, "focus attachments") {
+	if help := ansi.Strip(helpEmailView(fetcher.Email{Body: "hello"}).renderHelp()); strings.Contains(help, "focus attachments") {
 		t.Errorf("help offers to focus attachments on an email without any: %q", help)
 	}
 }
@@ -42,7 +49,8 @@ func TestEmailHelpShowsCustomKeys(t *testing.T) {
 		kb.Global.Cancel = "ctrl+g"
 	})
 
-	help := emailViewWithAttachment().renderHelp()
+	// The hints are styled piece by piece; the wording is in the text.
+	help := ansi.Strip(emailViewWithAttachment().renderHelp())
 	for _, want := range []string{"q: reply", "x: delete", "g: focus attachments", "ctrl+g: back to inbox"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("email help missing %q, got %q", want, help)
@@ -61,8 +69,12 @@ func TestEmailAttachmentHelpShowsCustomKeys(t *testing.T) {
 		kb.Global.NavDown = "n"
 	})
 
-	m := &EmailView{focusOnAttachments: true}
-	help := m.renderHelp()
+	m := emailViewWithAttachment()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if !m.focusOnAttachments {
+		t.Fatal("tab did not focus the attachments")
+	}
+	help := ansi.Strip(m.renderHelp())
 	if !strings.Contains(help, "↑/↓/p/n: navigate") {
 		t.Errorf("attachment help missing remapped navigation, got %q", help)
 	}
@@ -71,47 +83,65 @@ func TestEmailAttachmentHelpShowsCustomKeys(t *testing.T) {
 func TestEmailHelpKeepsDefaultWording(t *testing.T) {
 	setKeybinds(t, func(_ *config.KeybindsConfig) {})
 
-	help := emailViewWithAttachment().renderHelp()
+	help := ansi.Strip(emailViewWithAttachment().renderHelp())
 	want := "\uf112 r: reply • \uf064 shift+r: reply all • \uf064 f: forward • \uea81 d: delete • \uea98 a: archive • \uf435 tab: focus attachments • \ueb06 esc: back to inbox"
 	if !strings.Contains(help, want) {
 		t.Errorf("default email help changed shape:\ngot:  %q\nwant: %q", help, want)
 	}
 }
 
+// TestDraftsHelpShowsCustomKeys checks the key help the drafts screen
+// draws in its footer: it names the configured open and delete keys, and a
+// click on either hint presses that key.
 func TestDraftsHelpShowsCustomKeys(t *testing.T) {
 	setKeybinds(t, func(kb *config.KeybindsConfig) {
 		kb.Drafts.Open = "o"
 		kb.Drafts.Delete = "shift+d"
 	})
 
-	bindings := NewDrafts(nil).list.AdditionalShortHelpKeys()
-	got := make([]string, 0, len(bindings))
-	for _, b := range bindings {
-		got = append(got, b.Help().Key+": "+b.Help().Desc)
-	}
-	joined := strings.Join(got, " • ")
-	if !strings.Contains(joined, "\ue5fe o: open") || !strings.Contains(joined, "\uea81 shift+d: delete") {
-		t.Errorf("drafts help missing custom keys, got %q", joined)
+	d := newTestDrafts(3)
+	frame := d.View().Content
+	lines := strings.Split(ansi.Strip(frame), "\n")
+	footer := lines[len(lines)-1]
+	for _, hint := range []struct{ text, press string }{
+		{"o: " + i18nT("drafts.open"), "o"},
+		{"shift+d: " + i18nT("drafts.delete"), "shift+d"},
+	} {
+		x := strings.Index(footer, hint.text)
+		if x < 0 {
+			t.Errorf("the drafts footer does not show %q: %q", hint.text, footer)
+			continue
+		}
+		_, cmd := d.Update(tea.MouseClickMsg{X: ansi.StringWidth(footer[:x]), Y: len(lines) - 1, Button: tea.MouseLeft})
+		if key := hintKey(t, cmd); key.String() != hint.press {
+			t.Errorf("a click on %q pressed %q, want %q", hint.text, key.String(), hint.press)
+		}
 	}
 }
 
+// TestFolderHelpShowsCustomKeys checks the folder hint the mail screen
+// draws in its footer: it names the configured next-folder key, which a
+// click on it presses.
 func TestFolderHelpShowsCustomKeys(t *testing.T) {
 	setKeybinds(t, func(kb *config.KeybindsConfig) {
 		kb.Folder.NextFolder = "ctrl+f"
-		kb.Folder.PrevFolder = "ctrl+b"
 	})
 
-	m := &FolderInbox{inbox: &Inbox{}}
-	m.updateHelpKeys()
-	if len(m.inbox.extraShortHelpKeys) != 2 {
-		t.Fatalf("expected 2 folder help keys, got %d", len(m.inbox.extraShortHelpKeys))
+	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	fi := newLayoutFolderInbox(t, []string{"INBOX", "Sent"}, one, layoutTestEmails(5, "a1"), 120, 20)
+	lines := strings.Split(ansi.Strip(fi.View().Content), "\n")
+	footer := lines[len(lines)-1]
+	hint := "ctrl+f: " + i18nT("key_hints.folders")
+	x := strings.Index(footer, hint)
+	if x < 0 {
+		t.Fatalf("the footer does not show %q: %q", hint, footer)
 	}
-	first := m.inbox.extraShortHelpKeys[0]
-	if first.Help().Key != "ctrl+f" || !slices.Contains(first.Keys(), "ctrl+f") {
-		t.Errorf("next folder help key = %q, want the configured binding", first.Help().Key)
+	if strings.Contains(footer, "tab:") {
+		t.Errorf("the footer still shows the default folder key: %q", footer)
 	}
-	if second := m.inbox.extraShortHelpKeys[1]; second.Help().Key != "ctrl+b" {
-		t.Errorf("prev folder help key = %q, want %q", second.Help().Key, "ctrl+b")
+	_, hits := fi.inbox.footer(fi.width, -1)
+	if i := hintAt(hits, ansi.StringWidth(footer[:x])); i < 0 || hits[i].Press != "ctrl+f" {
+		t.Errorf("a click on %q would not press ctrl+f: hits %+v", hint, hits)
 	}
 }
 

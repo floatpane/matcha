@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"fmt"
-
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/config"
 )
@@ -69,30 +67,36 @@ func (m *Settings) updateContacts(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// contactsPage lists the named contacts followed by "Add New Contact".
+// contactsPage lists the named contacts followed by "Add New Contact". The
+// rows are drawn when shown: a long address book costs no more to lay out
+// than a screenful.
 func (m *Settings) contactsPage() settingsPage {
-	header := titleStyle.Render(t("settings_contacts.title")) + "\n"
-	if len(m.contactsList) == 0 {
-		header += "\n" + accountEmailStyle.Render("  "+t("settings_contacts.no_contacts")) + "\n"
+	contacts, selected := m.contactsList, m.pageSelection(m.contactsCursor)
+	header := ""
+	if len(contacts) == 0 {
+		header = lsStyles.muted.Render(t("settings_contacts.no_contacts")) + "\n"
 	}
-
-	body := make([]string, 0, len(m.contactsList)+1)
-	for i, c := range m.contactsList {
-		line := fmt.Sprintf("%s  %s", c.Name, accountEmailStyle.Render("<"+c.Email+">"))
-		selected := m.contactsCursor == i
-		body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+line))
+	var inert []string
+	if m.contactsCursor == len(contacts) {
+		// The add row has no contact to edit or delete.
+		inert = []string{"e", "d"}
 	}
-
-	selected := m.contactsCursor == len(m.contactsList)
-	body = append(body, m.contentItemStyle(selected).Render(m.contentCursor(selected)+t("settings_contacts.add_contact")))
-
 	return settingsPage{
 		key:      "contacts",
 		header:   header,
-		body:     body,
+		bodyLen:  len(contacts) + 1,
 		focusTop: m.contactsCursor,
 		focusBot: m.contactsCursor,
-		footer:   "\n" + helpStyle.Render(t("settings_contacts.help")),
+		help:     t("settings_contacts.help"),
+		inert:    inert,
 		rows:     true,
+		selected: selected,
+		line: func(i int) string {
+			if i == len(contacts) {
+				return settingsAddRow(t("settings_contacts.add_contact"), i == selected)
+			}
+			rest := "  " + lsStyles.muted.Render("<"+contacts[i].Email+">")
+			return settingsRow(contacts[i].Name, rest, i == selected)
+		},
 	}
 }
