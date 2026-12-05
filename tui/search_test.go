@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func searchType(o *SearchOverlay, text string) {
@@ -196,7 +197,7 @@ func clickSearchResult(t *testing.T, inbox *Inbox, text string) item {
 // thread: the thread opens and the cursor lands on the reply, not on the
 // row the folder's cursor left behind.
 func TestSearchOverlayClickResultInThreadOpensIt(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // the folder's threading preference
+	testhome.Use(t, t.TempDir()) // the folder's threading preference
 	inbox := newScrollInbox(t, 12)
 	inbox.SetDefaultThreaded(true)
 	inbox.updateList()
@@ -218,7 +219,7 @@ func TestSearchOverlayClickResultInThreadOpensIt(t *testing.T) {
 // another account holds too: the listed results show one copy of it (see
 // dedupeEmailsForAccounts), and the cursor lands on that copy.
 func TestSearchOverlayClickResultShownAsAnotherCopy(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // the folder's threading preference
+	testhome.Use(t, t.TempDir()) // the folder's threading preference
 	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}, {ID: "a2", Email: "you@example.com"}}
 	inbox := NewInbox(append(layoutTestEmails(6, "a1"), layoutTestEmails(6, "a2")...), accounts)
 	inbox.SetSize(80, 20)

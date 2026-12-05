@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 // numberedLines returns n lines "line 0" … "line n-1".
@@ -660,8 +661,7 @@ func TestComposerBodyPopupClickAccepts(t *testing.T) {
 // per account and recipient list, not on every frame.
 func TestComposerSMIMELookupIsCached(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
+	testhome.Use(t, home)
 	certs := filepath.Join(home, ".config", "matcha", "certs")
 	if err := os.MkdirAll(certs, 0o700); err != nil {
 		t.Fatal(err)

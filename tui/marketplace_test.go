@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func newTestMarketplace() Marketplace {
@@ -258,7 +259,7 @@ func TestMarketplaceViewFitsScreen(t *testing.T) {
 // spinner turns while the registry loads, and its ticks stop once the
 // entries arrive.
 func TestMarketplaceSpinnerTicksWhileLoading(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	model, _ := NewMarketplace(false).Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	mp := model.(Marketplace)
 	if mp.Init() == nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/i18n"
+	"github.com/floatpane/matcha/internal/testhome"
 	"github.com/floatpane/matcha/plugin"
 )
 
@@ -42,7 +43,7 @@ func settingsRowOf(t *testing.T, s *Settings, needle string) int {
 // where a delete prompt opened under Accounts survived esc and was rendered
 // (and indexed) by the empty Mailing Lists page.
 func TestSettingsDeletePromptDoesNotLeakAcrossCategories(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{
 		Accounts: []config.Account{{ID: "a", Email: "a@example.com"}},
 	})
@@ -103,7 +104,7 @@ func TestSettingsEscCancelsPromptBeforeLeaving(t *testing.T) {
 // rendered view (the first category used to be off by one) and that a click
 // opens a category exactly like enter does.
 func TestSettingsMenuClickOpensCategory(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 
@@ -132,7 +133,7 @@ func TestSettingsMenuClickOpensCategory(t *testing.T) {
 // TestSettingsContentClickSelectsVisibleRow clicks rows of a scrolled list:
 // a click selects the row under the pointer, a double click activates it.
 func TestSettingsContentClickSelectsVisibleRow(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	s.openCategory(CategoryGeneral)
@@ -197,7 +198,7 @@ func cellInRow(t *testing.T, frame string, y int, text string) int {
 // with an error, at a wide, a common and a narrow size: always exactly the
 // screen, with the help bar of an open page on it.
 func TestSettingsViewFitsScreen(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 20}} {
 		w, h := size[0], size[1]
 		for cat := 0; cat < settingsCategoryCount; cat++ {
@@ -234,7 +235,7 @@ func TestSettingsViewFitsScreen(t *testing.T) {
 // clears a stale error once it succeeds. The returned commands are never
 // executed: they would enable secure mode for real.
 func TestSettingsEncryptionSubmitsOnce(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	if config.IsSecureModeEnabled() {
 		t.Skip("secure mode is enabled in this environment")
 	}
@@ -261,7 +262,7 @@ func TestSettingsEncryptionSubmitsOnce(t *testing.T) {
 // TestSettingsRestoreStateSyncsMenu keeps the menu highlight on the category
 // that is shown after a restore (e.g. returning from the contact editor).
 func TestSettingsRestoreStateSyncsMenu(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.RestoreState(SettingsState{ActivePane: PaneContent, ActiveCategory: CategoryContacts})
 	if s.menuCursor != int(CategoryContacts) {
@@ -290,7 +291,7 @@ func TestSettingsLanguageCyclesThroughTranslations(t *testing.T) {
 // restyles the row but moves nothing, the same cell again reports no
 // change, and the pointer leaving clears the hover.
 func TestSettingsHoverHighlightsWithoutMoving(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	before := s.View().Content
@@ -323,7 +324,7 @@ func TestSettingsHoverHighlightsWithoutMoving(t *testing.T) {
 // screen outside Update: both draws scroll to the focus the same way and
 // neither changes the stored scroll state.
 func TestSettingsViewDoesNotChangeState(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
 	s.openCategory(CategoryGeneral)
@@ -355,7 +356,7 @@ func settingsTrack(f settingsFrame) (x, top, bottom int) {
 // the top scrolls back, and the release ends the drag. The list's cursor
 // moves along into the rows shown, as in every other list.
 func TestSettingsScrollbarClickAndDrag(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
 	s.openCategory(CategoryGeneral)
@@ -394,7 +395,7 @@ func TestSettingsScrollbarClickAndDrag(t *testing.T) {
 // (The tip under the list follows the cursor, so the window itself may
 // grow or shrink by a row on the way.)
 func TestSettingsScrollbarThenKeysGoOn(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
 	s.openCategory(CategoryGeneral)
@@ -428,7 +429,7 @@ func TestSettingsScrollbarThenKeysGoOn(t *testing.T) {
 // TestSettingsScrollbarKeepsFormFocus scrolls the crypto form with its
 // scrollbar: unlike a list, a form keeps its focus where it is.
 func TestSettingsScrollbarKeepsFormFocus(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := newCryptoSettings(t, 100, 20)
 	x, _, bottom := settingsTrack(s.frame())
 	s.Update(tea.MouseClickMsg{X: x, Y: bottom, Button: tea.MouseLeft})
@@ -443,7 +444,7 @@ func TestSettingsScrollbarKeepsFormFocus(t *testing.T) {
 // TestSettingsCryptoCancelButtonClick clicks the Cancel button of an
 // account's crypto form, which leaves the form like enter on it.
 func TestSettingsCryptoCancelButtonClick(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := newCryptoSettings(t, 100, 40)
 	x, y := cellOf(t, s.View().Content, i18nT("common.cancel"))
 	if !s.Hover(x, y) || s.PointerShape() != listScreenPointer {
@@ -458,7 +459,7 @@ func TestSettingsCryptoCancelButtonClick(t *testing.T) {
 // TestSettingsDeleteDialogButtons answers the delete confirmation with the
 // mouse: No keeps the account, Yes deletes it.
 func TestSettingsDeleteDialogButtons(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{Accounts: []config.Account{{ID: "a", Email: "a@example.com"}}})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	s.openCategory(CategoryAccounts)
@@ -486,7 +487,7 @@ func TestSettingsDeleteDialogButtons(t *testing.T) {
 // often it is clicked, while a click on the label or between the options
 // only focuses the field.
 func TestSettingsKeySourceClickPicksOption(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := newCryptoSettings(t, 100, 40)
 	view := s.View().Content
 	fileX, y := cellOf(t, view, "File")
@@ -540,7 +541,7 @@ func TestSettingsSwitchClicksFlipAtOnce(t *testing.T) {
 	}
 
 	t.Run("general", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		testhome.Use(t, t.TempDir())
 		cfg := &config.Config{}
 		s := NewSettings(cfg)
 		s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -564,7 +565,7 @@ func TestSettingsSwitchClicksFlipAtOnce(t *testing.T) {
 
 	t.Run("plugin", func(t *testing.T) {
 		home := t.TempDir()
-		t.Setenv("HOME", home)
+		testhome.Use(t, home)
 		dir := filepath.Join(home, ".config", "matcha", "plugins")
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)
@@ -601,7 +602,7 @@ func TestSettingsSwitchClicksFlipAtOnce(t *testing.T) {
 	})
 
 	t.Run("crypto form", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		testhome.Use(t, t.TempDir())
 		s := newCryptoSettings(t, 100, 40)
 		account := &s.cfg.Accounts[0]
 		view := s.View().Content
@@ -627,7 +628,7 @@ func TestSettingsSwitchClicksFlipAtOnce(t *testing.T) {
 // results of enabling and disabling refresh: drawing, which hover repeats
 // on every pointer move, never checks the disk.
 func TestSettingsEncryptionPageDrawsCachedState(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	if config.IsSecureModeEnabled() {
 		t.Skip("secure mode is enabled in this environment")
 	}
@@ -654,7 +655,7 @@ func TestSettingsEncryptionPageDrawsCachedState(t *testing.T) {
 // found, until a message changes the model. The pointer shape then
 // follows the new layout under the resting pointer.
 func TestSettingsHoverReusesLayout(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	view := s.View().Content
@@ -686,7 +687,7 @@ func TestSettingsHoverReusesLayout(t *testing.T) {
 // disk I/O per render), and entering a page reads them anew.
 func TestSettingsCachesRefreshOnPageEntry(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Use(t, home)
 	s := NewSettings(&config.Config{})
 	s.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	shown := func(text string) bool { return strings.Contains(ansi.Strip(s.View().Content), text) }
@@ -728,7 +729,7 @@ func TestSettingsCachesRefreshOnPageEntry(t *testing.T) {
 // whichever has the focus: the pane under the pointer scrolls and the focus
 // stays where it was.
 func TestSettingsWheelScrollsPaneUnderPointer(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	if config.IsSecureModeEnabled() {
 		t.Skip("secure mode is enabled in this environment")
 	}
@@ -779,7 +780,7 @@ func TestSettingsWheelScrollsPaneUnderPointer(t *testing.T) {
 // cancels the form and where left moves within a field, the footer shows
 // no way back.
 func TestSettingsFooterBackHintGoesBack(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	if config.IsSecureModeEnabled() {
 		t.Skip("secure mode is enabled in this environment")
 	}
@@ -806,7 +807,7 @@ func TestSettingsFooterBackHintGoesBack(t *testing.T) {
 // "space: toggle" hint: on a path field, where space would type a space,
 // the hint is drawn but not clickable; on a switch it flips the switch.
 func TestSettingsPageHintsDoWhatTheySay(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := newCryptoSettings(t, 100, 40)
 	x, y := cellOf(t, s.View().Content, "space: toggle")
 	if s.Hover(x, y) || s.PointerShape() != "" {
@@ -833,7 +834,7 @@ func TestSettingsPageHintsDoWhatTheySay(t *testing.T) {
 // selected category, the selected row and a form field report no change,
 // while still taking the pointer hand where a click acts.
 func TestSettingsHoverReportsOnlyDrawnChanges(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	if config.IsSecureModeEnabled() {
 		t.Skip("secure mode is enabled in this environment")
 	}
@@ -878,7 +879,7 @@ func TestSettingsHoverReportsOnlyDrawnChanges(t *testing.T) {
 // entries no entry is lit, though a click still opens the page; a click on
 // a switch of the preview selects its row without flipping it.
 func TestSettingsPreviewRowsLightUp(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{Accounts: []config.Account{
 		{ID: "a", Email: "a@example.com"},
 		{ID: "b", Email: "b@example.com"},
@@ -944,7 +945,7 @@ func TestSettingsPreviewRowsLightUp(t *testing.T) {
 // same entry in the open page, selects it again rather than acting on it:
 // the account's form stays closed and the option keeps its value.
 func TestSettingsPreviewDoubleClickOnlySelects(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	s := NewSettings(&config.Config{Accounts: []config.Account{
 		{ID: "a", Email: "a@example.com"},
 		{ID: "b", Email: "b@example.com"},
@@ -983,7 +984,7 @@ func TestSettingsPreviewDoubleClickOnlySelects(t *testing.T) {
 // screen keeps its size. At 80 columns the menu keeps the width it has on
 // wider screens.
 func TestSettingsNarrowScreenKeepsGeneralValues(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
 	for _, lang := range []string{"en", "fr", "pt"} {
 		if err := i18n.GetManager().SetLanguage(lang); err != nil {
@@ -1035,7 +1036,7 @@ func accountText(line, label string) string {
 // an ellipsis, never right after a separator, and the screen keeps its
 // size.
 func TestSettingsAccountRowsNameTheirParts(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
 	cfg := &config.Config{Accounts: []config.Account{
 		{ID: "maildir", Name: "Ada Lovelace", Email: "ada@matcha.email", ServiceProvider: config.ProviderCustom, Protocol: "maildir", MaildirPath: t.TempDir()},
@@ -1108,7 +1109,7 @@ func TestSettingsAccountRowsNameTheirParts(t *testing.T) {
 // option; the arrows name no single key, so a click on them presses
 // nothing.
 func TestSettingsGeneralKeyHelpWorks(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	cfg := &config.Config{}
 	s := NewSettings(cfg)
 	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})

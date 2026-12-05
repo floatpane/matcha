@@ -14,11 +14,12 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/i18n"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func newTestChoice(t *testing.T, width, height int) Choice {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	c := NewChoice()
 	c.UpdateAvailable = true
 	c.LatestVersion = "v9.9.9"
@@ -149,7 +150,7 @@ func TestChoiceIsCentred(t *testing.T) {
 	// unless update.
 	home := func(drafts, update bool, w, h int) Choice {
 		t.Helper()
-		t.Setenv("HOME", t.TempDir())
+		testhome.Use(t, t.TempDir())
 		if drafts {
 			if err := config.SaveDraft(config.Draft{ID: "d1", Subject: "hello"}); err != nil {
 				t.Fatal(err)
@@ -340,7 +341,7 @@ func TestChoiceDropsDecorationFirst(t *testing.T) {
 
 // TestChoiceSubtitleShowsAccounts shows who is signed in under the logo.
 func TestChoiceSubtitleShowsAccounts(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	cases := []struct {
 		accounts []config.Account
 		want     string
@@ -528,7 +529,7 @@ func TestChoiceFooterKeepsQuitInSight(t *testing.T) {
 // TestChoiceDigitKeysOpenEntries opens the entry a digit numbers, with and
 // without the Drafts entry (the menu order is fixed: demo tapes rely on it).
 func TestChoiceDigitKeysOpenEntries(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.Use(t, t.TempDir())
 	check := func(name string, want []tea.Msg) {
 		t.Helper()
 		c := sizeChoice(NewChoice(), 80, 24)
