@@ -43,6 +43,7 @@ func (m *Settings) buildGeneralOptions() []generalOption {
 		boolOption("settings_general.mouse_support", config.MouseEnabled != nil && *config.MouseEnabled, "Enable mouse clicks and scroll wheel in the TUI. Takes effect immediately."),
 		boolOption("settings_general.show_original_on_reply", m.cfg.ShowOriginalOnReply, "Show the original email alongside the composer when replying."),
 		boolOption("settings_general.show_cc_bcc_by_default", m.cfg.ShowCcBccByDefault, "Show CC/BCC fields by default when composing new emails."),
+		boolOption("settings_general.suggest_contacts_from_all_accounts", m.cfg.SuggestContactsFromAllAccounts, "Suggest contacts from all accounts when composing. Off keeps each account separate."),
 	}
 
 	return opts
@@ -141,6 +142,8 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 		m.cfg.ShowOriginalOnReply = !m.cfg.ShowOriginalOnReply
 	case 16: // Show CC/BCC by Default
 		m.cfg.ShowCcBccByDefault = !m.cfg.ShowCcBccByDefault
+	case 17: // Suggest Contacts From All Accounts
+		m.cfg.SuggestContactsFromAllAccounts = !m.cfg.SuggestContactsFromAllAccounts
 	default:
 		return m, nil
 	}
