@@ -170,9 +170,9 @@ func (m *Composer) attachmentChips(room int) []chip {
 		whole = max(1, min(composerChipMaxLabel, room-chrome))
 		half = min(whole, (room-composerChipGap)/2-chrome)
 	}
-	chips := make([]chip, 0, len(m.attachmentPaths)+1)
-	for i, path := range m.attachmentPaths {
-		name, size := m.attachmentLabelParts(path)
+	chips := make([]chip, 0, m.attachmentCount()+1)
+	for i := range m.attachmentCount() {
+		name, size := m.attachmentLabelParts(i)
 		w := half
 		if w-ansi.StringWidth(size) < composerChipMinName {
 			w = whole
@@ -182,10 +182,19 @@ func (m *Composer) attachmentChips(room int) []chip {
 	return append(chips, m.attachChip())
 }
 
-// attachmentLabelParts splits the label of the attachment at path (see
+// attachmentLabelParts splits the label of attachment i (see
 // formatAttachmentName) into the file name and what follows it: " · " and
-// the size, when the size is known.
-func (m *Composer) attachmentLabelParts(path string) (name, size string) {
+// the size, when the size is known. A forwarded attachment that cannot be
+// sent says so in place of its size.
+func (m *Composer) attachmentLabelParts(i int) (name, size string) {
+	if i >= len(m.attachmentPaths) {
+		att := m.forwardedAttachments()[i-len(m.attachmentPaths)]
+		if forwardedAttachmentFailed(att) {
+			return att.Filename, " · " + t("composer.attachment_failed")
+		}
+		return att.Filename, " · " + tfs(int64(len(att.Data)))
+	}
+	path := m.attachmentPaths[i]
 	label, base := m.attachmentDisplayName(path), filepath.Base(path)
 	if rest, ok := strings.CutPrefix(label, base); ok {
 		return base, rest
@@ -281,7 +290,7 @@ func (m *Composer) chipSelected(f, i int) bool {
 	case f != focusAttachment:
 		return true
 	case i < 0:
-		return len(m.attachmentPaths) == 0
+		return m.attachmentCount() == 0
 	}
 	return i == m.attachmentCursor
 }
@@ -353,11 +362,16 @@ func cryptoLabel(key, method string) string {
 // removeAttachment drops attachment i, keeping the attachment cursor on
 // the same file when it stays, else on its neighbour.
 func (m *Composer) removeAttachment(i int) {
-	if i < 0 || i >= len(m.attachmentPaths) {
+	if i < 0 || i >= m.attachmentCount() {
 		return
 	}
-	delete(m.attachmentNames, m.attachmentPaths[i])
-	m.attachmentPaths = slices.Delete(m.attachmentPaths, i, i+1)
+	if i < len(m.attachmentPaths) {
+		delete(m.attachmentNames, m.attachmentPaths[i])
+		m.attachmentPaths = slices.Delete(m.attachmentPaths, i, i+1)
+	} else {
+		j := i - len(m.attachmentPaths)
+		m.forwarded.Attachments = slices.Delete(m.forwarded.Attachments, j, j+1)
+	}
 	if i < m.attachmentCursor {
 		m.attachmentCursor--
 	}

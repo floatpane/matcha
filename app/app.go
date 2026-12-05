@@ -2793,39 +2793,42 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.current.Init()
 
 	case tui.ForwardEmailMsg:
-		subject := msg.Email.Subject
-		if !strings.HasPrefix(strings.ToLower(subject), "fwd:") {
-			subject = "Fwd: " + subject
+		// Load the original attachments first; ForwardReadyMsg opens the composer.
+		accountID := msg.AccountID
+		if accountID == "" && m.config != nil {
+			accountID = m.config.GetFirstAccount().ID
 		}
-		forwardHeader := fmt.Sprintf("\n\n---------- Forwarded message ----------\nFrom: %s\nDate: %s\nSubject: %s\nTo: %s\n\n",
-			msg.Email.From,
-			msg.Email.Date.Local().Format("Mon, Jan 2, 2006 at 3:04 PM"),
-			msg.Email.Subject,
-			msg.Email.To,
-		)
-		body := forwardHeader + msg.Email.Body
+		msg.AccountID = accountID
+		cmd := send.LoadForwardAttachmentsCmd(m.config, msg, m.folderName())
+		return m, tea.Batch(cmd, m.showInfoCmd("Loading attachments to forward..."))
+
+	case tui.ForwardReadyMsg:
 		var composer *tui.Composer
 		hideTips := false
 		if m.config != nil {
 			hideTips = m.config.HideTips
 		}
 		if m.config != nil && len(m.config.Accounts) > 0 {
-			accountID := msg.Email.AccountID
+			accountID := msg.AccountID
 			if accountID == "" {
 				accountID = m.config.GetFirstAccount().ID
 			}
-			composer = tui.NewComposerWithAccounts(m.config.Accounts, accountID, "", subject, body, hideTips)
+			composer = tui.NewComposerWithAccounts(m.config.Accounts, accountID, "", msg.Subject, "", hideTips)
 		} else {
-			composer = tui.NewComposer("", "", subject, body, hideTips)
+			composer = tui.NewComposer("", "", msg.Subject, "", hideTips)
 		}
 		composer.SetMode(tui.ComposeForward)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
+		composer.SetForwarded(&msg.Forwarded)
 		m.applySpellcheckOptions(composer)
 		m.current = composer
 		m.updateCurrentWindowSize()
 		m.syncPluginKeyBindings()
+		if len(msg.Failed) > 0 {
+			return m, tea.Batch(m.current.Init(), m.showErrorCmd(fmt.Sprintf("Could not load %d attachment(s): %s", len(msg.Failed), strings.Join(msg.Failed, ", "))))
+		}
 		return m, m.current.Init()
 
 	case tui.OpenEditorMsg:
