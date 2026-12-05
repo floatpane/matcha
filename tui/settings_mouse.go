@@ -17,6 +17,10 @@ const (
 	// settingsTargetPreview is the content panel of a page the menu only
 	// previews: a click opens the page.
 	settingsTargetPreview
+	// settingsTargetPreviewRow is a list entry of a page the menu only
+	// previews (by its body row): a click opens the page and selects the
+	// entry, as a click on it selects it once the page is open.
+	settingsTargetPreviewRow
 	// settingsTargetRow is a list entry, settingsTargetField a form field
 	// and settingsTargetButton a form button (by its field).
 	settingsTargetRow
@@ -63,9 +67,22 @@ func (m *Settings) targetAt(f settingsFrame, x, y int) settingsTarget {
 		return f.menuTargetAt(x, y)
 	}
 	if m.activePane != PaneContent {
-		return settingsTarget{kind: settingsTargetPreview}
+		return f.previewTargetAt(x-f.contentX, y)
 	}
 	return f.contentTargetAt(m.bar, x-f.contentX, y)
+}
+
+// previewTargetAt returns what a page the menu only previews draws at cell
+// (x, y) of the content panel. A click anywhere on it opens the page; one
+// on a list entry also selects the entry, so the entries are targets of
+// their own, lit up as in the open page.
+func (f settingsFrame) previewTargetAt(x, y int) settingsTarget {
+	ix, iy, iw, _ := f.content.Inner()
+	col, row := x-ix, y-iy
+	if i := f.start + row - f.bodyTop; f.page.rows && col >= 0 && col < iw && row >= f.bodyTop && i < f.end {
+		return settingsTarget{kind: settingsTargetPreviewRow, index: i}
+	}
+	return settingsTarget{kind: settingsTargetPreview}
 }
 
 // footerTarget returns the key hint of the screen's footer, drawn from
@@ -344,6 +361,14 @@ func (m *Settings) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 		return m.openCategory(SettingsCategory(target.index))
 	case settingsTargetPreview:
 		return m.openCategory(m.activeCategory)
+	case settingsTargetPreviewRow:
+		open := m.openCategory(m.activeCategory)
+		m.selectRow(target.index)
+		// The click only opens the page: it is no half of a double click,
+		// so a quick second click on the entry selects it again rather
+		// than acting on it.
+		m.lastClickTime = time.Time{}
+		return open
 	case settingsTargetRow:
 		return m.clickRow(f.page.key, target.index)
 	case settingsTargetField:
@@ -368,21 +393,31 @@ func (m *Settings) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 // clickRow selects list entry idx of the page; a second click on it
 // within the double-click window activates it like enter.
 func (m *Settings) clickRow(page string, idx int) tea.Cmd {
-	cur, n := m.listCursor()
-	if cur == nil || idx >= n {
+	if !m.selectRow(idx) {
 		return nil
 	}
 	now := time.Now()
 	double := page == m.lastClickKey && idx == m.lastClickIdx &&
 		now.Sub(m.lastClickTime) < settingsDoubleClick
 	m.lastClickTime, m.lastClickKey, m.lastClickIdx = now, page, idx
-	*cur = idx
 	if !double {
 		return nil
 	}
 	m.lastClickTime = time.Time{} // a third click starts a new pair
 	_, cmd := m.updateKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
 	return cmd
+}
+
+// selectRow moves the cursor of the active list page to entry idx, as a
+// click on the entry does, and reports false when the page is no list or
+// has no such entry.
+func (m *Settings) selectRow(idx int) bool {
+	cur, n := m.listCursor()
+	if cur == nil || idx >= n {
+		return false
+	}
+	*cur = idx
+	return true
 }
 
 // clickField focuses form field i. Only a click on the field's switch or

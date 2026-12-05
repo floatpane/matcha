@@ -165,7 +165,8 @@ func promptCardHeight(height, cardW int) int {
 }
 
 // layout places the logo, the card, the error row under it and the footer
-// for the current size (see stackForm).
+// for the current size (see stackForm). While the password is checked the
+// footer keeps only its quit hint (see keepQuitHint).
 func (m *PasswordPrompt) layout() formStack {
 	cardW := formCardWidth(m.width, promptCardWidth)
 	cardH := promptCardHeight(m.height, cardW)
@@ -173,7 +174,30 @@ func (m *PasswordPrompt) layout() formStack {
 	if m.width > 0 {
 		logo = logo.fit(m.width)
 	}
-	return stackForm(m.width, m.height, cardW, cardH, 1, logo, footerOf(hintsFromHelp(t("password_prompt.help"))))
+	l := stackForm(m.width, m.height, cardW, cardH, 1, logo, footerOf(hintsFromHelp(t("password_prompt.help"))))
+	if m.verifying {
+		keepQuitHint(&l.screen)
+	}
+	return l
+}
+
+// keepQuitHint leaves only the quit hint in the footer of s, where it was
+// drawn: while the password is checked enter does nothing, so its hint
+// goes, and the quit hint staying in place means a second click where the
+// unlock hint was does not quit. A footer without the quit hint drawn is
+// left empty.
+func keepQuitHint(s *formScreen) {
+	for i, h := range s.hints {
+		if h.Press != keyCtrlC || i >= len(s.hits) {
+			continue
+		}
+		hit := s.hits[i]
+		s.footerX += hit.X0
+		hit.X0, hit.X1 = 0, hit.X1-hit.X0
+		s.hints, s.hits = s.hints[i:i+1], []hintHit{hit}
+		return
+	}
+	s.hints, s.hits = nil, nil
 }
 
 // inputWidth is the width the input is given so that the card's row (the

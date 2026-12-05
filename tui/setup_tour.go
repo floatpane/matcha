@@ -43,12 +43,14 @@ const (
 	tourAddress = "alex@matcha.email"
 )
 
-// tourFolders are the folders of the tour's sidebar, the inbox active.
+// tourFolders are the folders of the tour's sidebar, the inbox active,
+// named as a server names them: the sidebar shows them as the real one
+// does (see folderDisplayName).
 var tourFolders = []struct {
 	icon, name string
 	unread     int
 }{
-	{"", "Inbox", 3},
+	{"", keyINBOX, 3},
 	{"", "Sent", 0},
 	{"", "Drafts", 1},
 	{"", "Trash", 0},
@@ -174,31 +176,29 @@ func (m *SetupGuide) tourBody(inner int) setupText {
 	st := newSetupStyles()
 	switch m.showcaseTourStep {
 	case 0:
-		b.para(st.body, "This is your inbox — all your emails appear here, sorted by date.", inner)
+		b.para(st.body, t("setup.tour_welcome_text"), inner)
 		b.blank()
-		b.para(st.body, "Unread emails are bold and marked with a dot. Read emails are dimmed.", inner)
+		b.para(st.body, t("setup.tour_unread_text"), inner)
 	case 1:
-		b.para(st.body, "Move between emails with:", inner)
+		b.para(st.body, t("setup.tour_navigate_text"), inner)
 		b.blank()
 		b.keyRows([][2]string{{"j ↓", t("setup.move_down")}, {"k ↑", t("setup.move_up")}})
 		b.blank()
-		b.para(st.body, "Try it — the selected row is spotlit above.", inner)
+		b.para(st.body, t("setup.tour_try_text"), inner)
 	case 2:
-		b.para(st.body, "Press enter to open the selected email and read it.", inner)
+		b.para(st.body, t("setup.tour_open_text"), inner)
 		b.blank()
 		b.keyRows([][2]string{{keyEnter, t("setup.open_email")}})
 	case 3:
-		b.para(st.body, "From the email view:", inner)
+		b.para(st.body, t("setup.tour_read_text"), inner)
 		b.blank()
 		b.keyRows([][2]string{
 			{"r", t("inbox.reply")}, {"a", t("inbox.archive")}, {"f", t("inbox.forward")}, {"d", t("inbox.delete")},
 		})
 	default:
-		b.keyRows([][2]string{
-			{"/", t("inbox.search")}, {"ctrl+k", t("key_hints.commands")}, {"?", t("setup.key_reference")},
-		})
+		b.keyRows([][2]string{{"/", t("inbox.search")}, {"ctrl+k", t("key_hints.commands")}})
 		b.blank()
-		b.para(st.body, "You're ready. Your real inbox is one step away.", inner)
+		b.para(st.body, t("setup.tour_power_text"), inner)
 	}
 	return b
 }
@@ -281,9 +281,10 @@ func (m *SetupGuide) viewTourSidebar(w, h int) string {
 	p.Lines = []string{" " + faint.Render(tourAddress)}
 	for i, f := range tourFolders {
 		active := i == 0
-		name := lipgloss.NewStyle().Foreground(ui.FgMuted).Render(f.name)
+		label := folderDisplayName(f.name)
+		name := lipgloss.NewStyle().Foreground(ui.FgMuted).Render(label)
 		if f.unread > 0 {
-			name = lipgloss.NewStyle().Bold(true).Render(f.name)
+			name = lipgloss.NewStyle().Bold(true).Render(label)
 		}
 		count := ""
 		if f.unread > 0 {

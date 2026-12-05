@@ -381,17 +381,28 @@ func oauthStatusRows(line string, width int) []string {
 
 // tipLines returns the focused field's tip wrapped to inner cells, at most
 // loginTipRows rows (the last cut with an ellipsis), or none when tips are
-// hidden.
+// hidden or no word fits after the bulb. The bulb leads the first row and
+// the rows under it hang under the text after the bulb, so the bulb stands
+// out on its own.
 func (m *Login) tipLines(inner int) []string {
+	lead := loginTipIcon + " "
+	indent := ansi.StringWidth(lead)
 	tip := m.tipText()
-	if m.hideTips || tip == "" || inner <= 0 {
+	if m.hideTips || tip == "" || inner <= indent {
 		return nil
 	}
-	lines := wrapLines(loginTipIcon+" "+tip, inner)
+	lines := wrapLines(tip, inner-indent)
 	if len(lines) > loginTipRows {
 		lines = lines[:loginTipRows]
 		last := loginTipRows - 1
-		lines[last] = ansi.Truncate(lines[last], max(0, inner-1), "") + "…"
+		lines[last] = ansi.Truncate(lines[last], inner-indent-1, "") + "…"
+	}
+	for i, line := range lines {
+		if i == 0 {
+			lines[i] = lead + line
+		} else {
+			lines[i] = strings.Repeat(" ", indent) + line
+		}
 	}
 	return lines
 }

@@ -183,11 +183,12 @@ func (m *SignatureEditor) PointerShape() string {
 
 // View renders the signature editor's card centred on the screen with the
 // key hint on the last row, at exactly the screen's size once it is known.
+// A note too long for a narrow card ends in an ellipsis.
 func (m *SignatureEditor) View() tea.View {
 	l := m.layout()
 	var rows []string
 	if l.note {
-		rows = append(rows, formNote(t("editor.signature_note")), "")
+		rows = append(rows, formNote(fitLabel(t("editor.signature_note"), l.innerW)), "")
 	}
 	rows = append(rows, strings.Split(m.textarea.View(), "\n")...)
 	return tea.NewView(l.draw(rows, m.hoveredHint(l)))

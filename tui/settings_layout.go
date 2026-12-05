@@ -356,7 +356,7 @@ func (m *Settings) render(f settingsFrame, hover settingsTarget) string {
 		menu, content := f.menu, f.scrollPanel(&bar)
 		menu.Lines = m.menuLines(f, hover)
 		content.Lines = f.contentLines(hover)
-		content.Hovered = hover.kind == settingsTargetPreview
+		content.Hovered = hover.kind == settingsTargetPreview || hover.kind == settingsTargetPreviewRow
 		if len(f.help) > 0 {
 			content.Dividers = []int{f.helpTop - 1}
 		}
@@ -453,14 +453,16 @@ func (f settingsFrame) contentLines(hover settingsTarget) []string {
 // bodyRow draws body row i of the page: a list row painted in its state
 // (ending in an ellipsis when it is too wide), a form's buttons, or the row
 // as the page built it with the control under the pointer in the hover
-// colors.
+// colors. A list row under the pointer is lit up also while the menu only
+// previews the page, where a click on it opens the page and selects it.
 func (f settingsFrame) bodyRow(i, iw int, hover settingsTarget) string {
 	p := f.page
 	if buttons, ok := p.buttons[i]; ok {
 		return settingsButtonsRow(buttons, hover)
 	}
 	line := p.line(i)
-	onRow := hover.index == i && (hover.kind == settingsTargetRow || hover.kind == settingsTargetControl)
+	onRow := hover.index == i && (hover.kind == settingsTargetRow || hover.kind == settingsTargetControl ||
+		hover.kind == settingsTargetPreviewRow)
 	if p.rows {
 		return paintRow(truncateLines(line, iw), iw, i == p.selected, onRow)
 	}

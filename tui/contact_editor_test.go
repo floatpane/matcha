@@ -108,6 +108,49 @@ func TestSignatureEditorFillsCard(t *testing.T) {
 	}
 }
 
+// The notes of the signature and mailing list editors are drawn whole on a
+// wide card and end in an ellipsis on one too narrow for them, rather than
+// stopping mid-word at the border without a mark.
+func TestEditorNotesEndInEllipsisWhenCut(t *testing.T) {
+	for _, w := range []int{80, 40, 30} {
+		size := tea.WindowSizeMsg{Width: w, Height: 24}
+		se := NewSignatureEditor("")
+		se.Update(size)
+		sl := se.layout()
+		row := strippedRows(se.View().Content)[sl.innerY]
+		assertNoteFits(t, fmt.Sprintf("signature @%d", w), ansi.Cut(row, sl.innerX, sl.innerX+sl.innerW),
+			overriddenT("editor.signature_note"), sl.innerW, w == 80)
+
+		ml := NewMailingListEditor()
+		ml.Update(size)
+		ll := ml.layout()
+		x := ll.innerX + formValueX(ll.gutter)
+		row = strippedRows(ml.View().Content)[ll.innerY+2]
+		assertNoteFits(t, fmt.Sprintf("mailing list @%d", w), ansi.Cut(row, x, ll.innerX+ll.innerW),
+			overriddenT("editor.addresses_note"), ll.innerX+ll.innerW-x, w == 80)
+	}
+}
+
+// assertNoteFits checks the note drawn in a room cells wide: the whole note
+// when it fits (as it must when whole is set), else its start and an
+// ellipsis within the room.
+func assertNoteFits(t *testing.T, name, drawn, note string, room int, whole bool) {
+	t.Helper()
+	drawn = strings.TrimRight(drawn, " ")
+	if ansi.StringWidth(note) <= room {
+		if drawn != note {
+			t.Errorf("%s: note drawn %q, want %q", name, drawn, note)
+		}
+		return
+	}
+	if whole {
+		t.Errorf("%s: the note %q should fit %d cells", name, note, room)
+	}
+	if !strings.HasSuffix(drawn, "…") || !strings.HasPrefix(note, strings.TrimSuffix(drawn, "…")) || ansi.StringWidth(drawn) > room {
+		t.Errorf("%s: note drawn %q in %d cells, want the start of %q and an ellipsis", name, drawn, room, note)
+	}
+}
+
 // sizedContactEditor returns a contact editor drawn at 80x24 with the email
 // field focused and two suggestions shown.
 func sizedContactEditor() *ContactEditor {

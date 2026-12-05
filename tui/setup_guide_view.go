@@ -22,16 +22,17 @@ const (
 	setupFeatureMinText = 12
 )
 
-// setupFeatures is what the features step lists.
-var setupFeatures = []struct{ icon, text string }{
-	{"📬", "Multiple accounts — IMAP, JMAP, POP3, and local Maildir"},
-	{"🧵", "Threaded conversations and split-pane reading"},
-	{"🔌", "Lua plugin system — automate, extend, and customise"},
-	{"🎨", "Themes, including automatic sync with macOS appearance"},
-	{"🔐", "PGP encryption and secure mode with master password"},
-	{"✏️", "Spell-check with suggestions as you compose"},
-	{"🔍", "Full-text search across all your mail"},
-	{"📇", "Contacts sync from macOS Contacts"},
+// setupFeatures is what the features step lists: each feature's icon and
+// the i18n key of its text.
+var setupFeatures = []struct{ icon, key string }{
+	{"📬", "setup.feature_accounts"},
+	{"🧵", "setup.feature_threads"},
+	{"🔌", "setup.feature_plugins"},
+	{"🎨", "setup.feature_themes"},
+	{"🔐", "setup.feature_encryption"},
+	{"✏️", "setup.feature_spellcheck"},
+	{"🔍", "setup.feature_search"},
+	{"📇", "setup.feature_contacts"},
 }
 
 // setupStyles are the setup guide's text styles. They are built from the
@@ -179,30 +180,33 @@ func (m *SetupGuide) stepBody(inner int) setupText {
 	st := newSetupStyles()
 	switch m.step {
 	case setupStepWelcome:
-		b.para(st.body, "A fast, keyboard-driven email client that lives right in your terminal.", inner)
+		b.para(st.body, t("setup.welcome_text"), inner)
 		b.blank()
-		b.para(st.body, "Let's get you set up in a few steps.", inner)
+		b.para(st.body, t("setup.welcome_steps"), inner)
 	case setupStepFeatures:
 		for _, f := range setupFeatures {
-			b.feature(st, f.icon, f.text, inner)
+			b.feature(st, f.icon, t(f.key), inner)
 		}
 	case setupStepHelper:
-		b.para(st.body, "The macOS helper adds a 🍵 icon to your menu bar that shows your unread count and posts native notifications — without opening a terminal.", inner)
+		b.para(st.body, t("setup.helper_text"), inner)
 		b.blank()
 		m.helperStatusRows(&b, st, inner)
 	case setupStepMailto:
-		b.para(st.body, "Register Matcha as your default mailto: handler so clicking email links opens a compose window in your terminal automatically.", inner)
+		b.para(st.body, t("setup.mailto_text"), inner)
 		b.blank()
 		m.mailtoStatusRows(&b, st, inner)
 	case setupStepMouse:
-		b.para(st.body, "Would you like to enable mouse support? Click to select, scroll to navigate, double-click to open emails.", inner)
+		b.para(st.body, t("setup.mouse_text"), inner)
 		b.blank()
-		b.para(st.muted, "You can change this later in Settings → General.", inner)
+		// The settings page that turns it on and off, named as the
+		// settings screen titles itself and its menu entry.
+		path := t("settings.title") + " → " + t("settings.category_general")
+		b.para(st.muted, tpl("setup.mouse_later", map[string]interface{}{"path": path}), inner)
 		b.blank()
 	case setupStepDone:
 		b.line(lipgloss.NewStyle().Foreground(ui.Accent), "🍵")
 		b.blank()
-		b.para(st.body, "Matcha is ready. Your inbox awaits — enjoy the quiet.", inner)
+		b.para(st.body, t("setup.done_text"), inner)
 	}
 	return b
 }
@@ -232,7 +236,7 @@ func (m *SetupGuide) mailtoStatusRows(b *setupText, st setupStyles, inner int) {
 	case setupStatusDone:
 		b.para(st.ok, "✓ "+t("setup.mailto_configured"), inner)
 		if m.isMac {
-			b.para(st.warn, "→ Open Mail.app → Settings → General and set Default email reader to MatchaMail.", inner)
+			b.para(st.warn, "→ "+t("setup.mailto_mail_app"), inner)
 		}
 	case setupStatusError:
 		b.para(st.err, "✗ "+tpl("setup.setup_failed", map[string]interface{}{"error": m.mailtoErr}), inner)

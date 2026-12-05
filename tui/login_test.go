@@ -11,10 +11,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestProtocolComboboxCycles(t *testing.T) {
+func TestLoginProtocolControlCycles(t *testing.T) {
 	m := NewLogin(true)
 
-	// Starts focused on the protocol combobox with the default selection.
+	// Starts focused on the protocol control with the default selection.
 	if got := m.protocol(); got != "imap" {
 		t.Fatalf("initial protocol = %q, want imap", got)
 	}
@@ -37,7 +37,7 @@ func TestProtocolComboboxCycles(t *testing.T) {
 	}
 }
 
-func TestProtocolComboboxIgnoresTyping(t *testing.T) {
+func TestLoginProtocolControlIgnoresTyping(t *testing.T) {
 	m := NewLogin(true)
 	// Focused on the protocol field; typed characters must not edit it.
 	model, _ := m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
@@ -225,6 +225,43 @@ func TestLoginFillsWindowCentred(t *testing.T) {
 		l := m.layout()
 		if want := max(0, (sz[0]-l.screen.cardW)/2); l.screen.cardX != want {
 			t.Errorf("@%dx%d: card at column %d, want %d", sz[0], sz[1], l.screen.cardX, want)
+		}
+	}
+}
+
+// The tip under the form wraps with its rows hanging under its text rather
+// than under the bulb that leads it, so the bulb stands alone in its
+// column, down to narrow cards where its last row ends in an ellipsis.
+func TestLoginTipHangsUnderItsText(t *testing.T) {
+	lead := loginTipIcon + " "
+	indent := ansi.StringWidth(lead)
+	for _, w := range []int{80, 44, 36} {
+		name := fmt.Sprintf("login tip @%dx24", w)
+		m := NewLogin(false)
+		m.Update(tea.WindowSizeMsg{Width: w, Height: 24})
+		m.focusField(inputFetchEmail)
+		l := m.layout()
+		if len(l.tip) != loginTipRows {
+			t.Fatalf("%s: the tip took %d rows, want %d", name, len(l.tip), loginTipRows)
+		}
+		view := m.View().Content
+		assertFillsScreen(t, name, view, w, 24)
+		rows := strippedRows(view)
+		y := l.innerY + l.visible + 1 // under the divider
+		first := strings.TrimRight(ansi.Cut(rows[y], l.innerX, l.innerX+l.innerW), " ")
+		second := strings.TrimRight(ansi.Cut(rows[y+1], l.innerX, l.innerX+l.innerW), " ")
+		text, ok := strings.CutPrefix(first, lead)
+		if !ok || strings.HasPrefix(text, " ") {
+			t.Errorf("%s: first tip row %q should be the bulb, a space and the text", name, first)
+		}
+		if strings.TrimSpace(ansi.Cut(second, 0, indent)) != "" || strings.HasPrefix(ansi.Cut(second, indent, l.innerW), " ") {
+			t.Errorf("%s: second tip row %q should start under the text after the bulb", name, second)
+		}
+		cut := strings.HasSuffix(second, "…")
+		if whole := text + " " + strings.TrimSpace(second); w == 80 && whole != m.tipText() {
+			t.Errorf("%s: tip drawn as %q, want %q", name, whole, m.tipText())
+		} else if w < 80 && !cut {
+			t.Errorf("%s: the tip cut after two rows should end in an ellipsis: %q", name, second)
 		}
 	}
 }

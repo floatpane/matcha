@@ -114,6 +114,49 @@ func TestPasswordPromptShowsVerifying(t *testing.T) {
 	}
 }
 
+// While the password is checked enter does nothing, so the footer drops
+// the unlock hint and keeps the quit hint where it was: the pointer left
+// where the unlock hint was gets no hand and its click presses nothing,
+// quit still quits, and the unlock hint is back once the answer is in.
+func TestPasswordPromptHidesUnlockWhileVerifying(t *testing.T) {
+	p := sizedPrompt(80, 24)
+	s := p.layout().screen
+	if len(s.hits) != 2 || s.hints[1].Press != keyCtrlC {
+		t.Fatalf("expected the unlock and quit hints, got %+v", s.hints)
+	}
+	unlock, quit := hintText(s.hints[0]), hintText(s.hints[1])
+	unlockX, quitX, y := s.footerX+s.hits[0].X0, s.footerX+s.hits[1].X0, s.footerY
+	p.Hover(unlockX, y)
+
+	p.input.SetValue("pw")
+	p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := p.View().Content
+	assertFillsScreen(t, "verifying", view, 80, 24)
+	if footer := strippedRows(view)[y]; strings.Contains(footer, unlock) {
+		t.Fatalf("footer while verifying = %q, want no unlock hint", footer)
+	}
+	if x := cellInRow(t, view, y, quit); x != quitX {
+		t.Fatalf("quit hint moved from column %d to %d", quitX, x)
+	}
+	if p.PointerShape() != "" || p.Hover(unlockX+1, y) {
+		t.Fatal("where the unlock hint was nothing should light up")
+	}
+	if _, cmd := p.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: unlockX, Y: y}); cmd != nil {
+		t.Fatal("a click where the unlock hint was should press nothing")
+	}
+	if !p.Hover(quitX, y) || p.PointerShape() != pointerShapeHand {
+		t.Fatal("the quit hint should light up under the pointer hand")
+	}
+	if _, cmd := p.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: quitX, Y: y}); cmd == nil {
+		t.Fatal("a click on the quit hint should still quit")
+	}
+
+	p.Update(PasswordVerifiedMsg{Err: errors.New("Incorrect password")})
+	if x := cellInRow(t, p.View().Content, y, unlock); x != unlockX {
+		t.Fatalf("unlock hint back at column %d, want %d", x, unlockX)
+	}
+}
+
 // The footer hints are clickable and light up under the pointer.
 func TestPasswordPromptFooterHints(t *testing.T) {
 	p := sizedPrompt(80, 24)

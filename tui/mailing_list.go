@@ -231,15 +231,17 @@ func (m *MailingListEditor) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 }
 
 // View renders the editor's card centred on the screen with the key hints
-// on the last row, at exactly the screen's size once it is known.
+// on the last row, at exactly the screen's size once it is known. The note
+// under the fields ends in an ellipsis when too long for a narrow card.
 func (m *MailingListEditor) View() tea.View {
 	l := m.layout()
 	field, hint := m.hovered(l)
 	labels := mailingListLabels()
+	noteX := formValueX(l.gutter)
 	rows := []string{
 		formFieldRow(labels[0], m.nameInput.View(), l.gutter, m.focus == 0, field == 0),
 		formFieldRow(labels[1], m.addrInput.View(), l.gutter, m.focus == 1, field == 1),
-		strings.Repeat(" ", formValueX(l.gutter)) + formNote(t("editor.addresses_note")),
+		strings.Repeat(" ", noteX) + formNote(fitLabel(t("editor.addresses_note"), l.innerW-noteX)),
 	}
 	return tea.NewView(l.draw(rows, hint))
 }

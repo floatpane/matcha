@@ -873,6 +873,112 @@ func TestSettingsHoverReportsOnlyDrawnChanges(t *testing.T) {
 	}
 }
 
+// TestSettingsPreviewRowsLightUp hovers the entries of a page the menu only
+// previews: a click there opens the page and selects the entry, so the
+// entry under the pointer lights up as it does in the open page, under the
+// pointer hand, while nothing moves and the menu keeps the focus. Off the
+// entries no entry is lit, though a click still opens the page; a click on
+// a switch of the preview selects its row without flipping it.
+func TestSettingsPreviewRowsLightUp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s := NewSettings(&config.Config{Accounts: []config.Account{
+		{ID: "a", Email: "a@example.com"},
+		{ID: "b", Email: "b@example.com"},
+	}})
+	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	s.Update(settingsKey("j"))
+	if s.activePane != PaneMenu || s.activeCategory != CategoryAccounts {
+		t.Fatalf("expected the Accounts preview, got category %d pane %d", s.activeCategory, s.activePane)
+	}
+	hoverBg := ansi.Style{}.BackgroundColor(ui.HoverBg).String()
+	lit := func(y int) bool { return strings.Contains(strings.Split(s.View().Content, "\n")[y], hoverBg) }
+	before := s.View().Content
+	x, y := cellOf(t, before, "b@example.com")
+
+	if !s.Hover(x, y) {
+		t.Fatal("hovering an entry of the preview should report a change")
+	}
+	if s.Hover(x+1, y) {
+		t.Fatal("moving along the same entry should report no change")
+	}
+	if !lit(y) {
+		t.Fatalf("the entry under the pointer is not lit up: %q", strings.Split(s.View().Content, "\n")[y])
+	}
+	if ansi.Strip(s.View().Content) != ansi.Strip(before) {
+		t.Fatal("the hover changed what is drawn where")
+	}
+	if s.activePane != PaneMenu || s.menuCursor != int(CategoryAccounts) || s.accountsCursor != 0 {
+		t.Fatalf("the hover moved the focus or the selection (pane %d, menu %d, entry %d)", s.activePane, s.menuCursor, s.accountsCursor)
+	}
+	if got := s.PointerShape(); got != listScreenPointer {
+		t.Fatalf("pointer over an entry of the preview is %q", got)
+	}
+
+	if !s.Hover(x, y+3) || lit(y) {
+		t.Fatal("the pointer leaving the entries should put their hover out")
+	}
+	if got := s.PointerShape(); got != listScreenPointer {
+		t.Fatalf("a click anywhere on the preview opens the page, yet the pointer there is %q", got)
+	}
+
+	s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	if s.activePane != PaneContent || s.activeCategory != CategoryAccounts || s.accountsCursor != 1 {
+		t.Fatalf("the click opened category %d (pane %d) with entry %d selected, want Accounts with entry 1", s.activeCategory, s.activePane, s.accountsCursor)
+	}
+	if s.isCryptoConfig {
+		t.Fatal("a single click on the preview should only select the entry")
+	}
+
+	s.leaveContent()
+	s.Update(settingsKey("k"))
+	view := s.View().Content
+	_, y = cellOf(t, view, i18nT("settings_general.hide_tips"))
+	x = cellInRow(t, view, y, lsSwitchOff)
+	s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	if s.activePane != PaneContent || s.generalCursor != 1 || s.cfg.HideTips {
+		t.Fatalf("a click on a switch of the preview should open General with its row selected and the switch as it was (pane %d, entry %d, on %v)", s.activePane, s.generalCursor, s.cfg.HideTips)
+	}
+}
+
+// TestSettingsPreviewDoubleClickOnlySelects double-clicks entries of pages
+// the menu only previews. The first click opens the page and selects the
+// entry; it is no half of a double click, so the second, which hits the
+// same entry in the open page, selects it again rather than acting on it:
+// the account's form stays closed and the option keeps its value.
+func TestSettingsPreviewDoubleClickOnlySelects(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s := NewSettings(&config.Config{Accounts: []config.Account{
+		{ID: "a", Email: "a@example.com"},
+		{ID: "b", Email: "b@example.com"},
+	}})
+	s.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	doubleClick := func(text string) {
+		t.Helper()
+		x, y := cellOf(t, s.View().Content, text)
+		s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if s.activePane != PaneContent {
+			t.Fatalf("a click on %q in the preview should open the page", text)
+		}
+		if gx, gy := cellOf(t, s.View().Content, text); gx != x || gy != y {
+			t.Fatalf("%q moved from (%d, %d) to (%d, %d) as the page opened", text, x, y, gx, gy)
+		}
+		s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	}
+
+	s.Update(settingsKey("j"))
+	doubleClick("b@example.com")
+	if s.activeCategory != CategoryAccounts || s.accountsCursor != 1 || s.isCryptoConfig {
+		t.Fatalf("a double click on an account of the preview should open Accounts with it selected and its form closed (category %d, entry %d, form %v)", s.activeCategory, s.accountsCursor, s.isCryptoConfig)
+	}
+
+	s.leaveContent()
+	s.Update(settingsKey("k"))
+	doubleClick(i18nT("settings_general.hide_tips"))
+	if s.activeCategory != CategoryGeneral || s.generalCursor != 1 || s.cfg.HideTips {
+		t.Fatalf("a double click on an option of the preview should open General with it selected and its value kept (category %d, entry %d, on %v)", s.activeCategory, s.generalCursor, s.cfg.HideTips)
+	}
+}
+
 // TestSettingsNarrowScreenKeepsGeneralValues opens General on screens
 // narrower than 80 columns, also in languages with long category names:
 // the menu gives way, so every option's value is drawn whole and the
