@@ -49,7 +49,7 @@ When **Sign by Default** is enabled, all outgoing emails are automatically signe
 
 ### 4. Sending Encrypted Emails
 
-To encrypt an email, toggle the **Encrypt Email (S/MIME)** checkbox in the composer. For encryption to work, you need the recipient's public certificate stored in:
+To encrypt an email, turn on the **Encrypt S/MIME** toggle in the composer's attachments row, under the body (`✓` means on). Move to it with `tab` and press `space` or `enter`, or click it. It shows once you have a certificate for one of the recipients. For encryption to work, you need the recipient's public certificate stored in:
 
 ```
 ~/.config/matcha/certs/<recipient-email>.pem

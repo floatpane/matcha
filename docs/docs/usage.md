@@ -19,7 +19,7 @@ On first launch, Matcha will prompt you to configure an email account. You'll ne
 
 - `↑/↓` or `j/k` - Navigate menu items
 - `Enter` - Select option
-- `Esc` - Go back / Exit
+- `1`, `2`, … - Open the option with that number
 - `Ctrl+C` - Quit application
 
 ### Inbox View
@@ -27,7 +27,8 @@ On first launch, Matcha will prompt you to configure an email account. You'll ne
 - `↑/↓` or `j/k` - Navigate emails
 - `←/→` or `h/l` - Switch between account tabs
 - `Enter` - Open selected email
-- `/` - Filter/search emails
+- `/` - Search emails
+- `f` - Filter the list
 - `r` - Refresh inbox
 - `[` / `]` - Switch focus between inbox and split pane (when split pane is enabled)
 - `d` - Delete selected email
@@ -47,10 +48,9 @@ Visual mode allows you to select multiple emails and perform batch operations, s
 - `v` or `Esc` - Exit visual mode
 
 **Visual indicators:**
-- `>` - Cursor position
-- `*` - Selected email (not cursor)
-- `>*` - Selected email with cursor
-- Title shows: "Inbox - VISUAL (N selected)"
+- `▌` - Cursor position
+- `✓` - Selected email (the whole row is highlighted)
+- `✓ N` at the right of the list's top border - Number of selected emails
 
 **Features:**
 - Efficient batch operations using single IMAP commands
@@ -79,10 +79,10 @@ Visual mode allows you to select multiple emails and perform batch operations, s
 - `Tab` / `Shift+Tab` - Navigate fields
 - `Enter` -
   - On "From" field: Select account (if multiple)
-  - On "Attachment" field: Open file picker
+  - On the attachments row (`+ Attach`): Open the file picker
   - On "Send" button: Send email
 - `↑/↓` - Navigate contact suggestions (when typing in "To" field)
-- `Esc` - Save draft and exit
+- `Esc` - Save draft and exit (a dialog asks first; `y` confirms)
 
 ## CLI Commands
 

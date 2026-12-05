@@ -105,12 +105,12 @@ Set a persistent status string displayed in a specific part of the UI. Pass an e
 
 | Area           | Where it appears                          |
 | -------------- | ----------------------------------------- |
-| `"inbox"`      | Inbox title bar, next to the folder name  |
+| `"inbox"`      | Inbox help bar, at its right end          |
 | `"composer"`   | Composer help bar at the bottom           |
 | `"email_view"` | Email viewer help bar at the bottom       |
 
 ```lua
-matcha.set_status("inbox", "5 unread")      -- shows as "INBOX (5 unread)"
+matcha.set_status("inbox", "5 unread")      -- shows at the right of the inbox help bar
 matcha.set_status("composer", "420 chars")  -- shows in composer help bar
 matcha.set_status("inbox", "")              -- clears the inbox status
 ```
@@ -265,7 +265,7 @@ end)
 
 ### matcha.notify(message [, seconds])
 
-Show a temporary notification in the Matcha UI. The optional second argument sets how long the notification is displayed (default 2 seconds).
+Show a notification box in the top-right corner of Matcha (see [Notifications](/Features/UI#notifications)). The optional second argument sets how long it stays (default 2 seconds).
 
 ```lua
 matcha.notify("You have new mail!")       -- shows for 2 seconds
@@ -556,10 +556,10 @@ The repository includes 35+ example plugins. Here are a few to get started:
 | `notify_github.lua`  | Notifies when GitHub emails arrive           |
 | `send_logger.lua`    | Logs outgoing email details                  |
 | `folder_announcer.lua` | Shows a notification on folder switch      |
-| `unread_counter.lua` | Displays unread count in the inbox title     |
+| `unread_counter.lua` | Displays the unread count at the right of the inbox help bar |
 | `char_counter.lua`   | Live character count in the composer         |
 | `webhook_notify.lua` | Posts to a webhook when emails arrive        |
-| `weather_status.lua` | Shows current weather in the inbox status bar |
+| `weather_status.lua` | Shows the current weather at the right of the inbox help bar |
 | `ai_rewrite.lua`   | AI-powered email rewriting in the composer     |
 | `toggle_read.lua`  | Toggle read/unread on the selected email (configurable keybind) |
 | `prevent_auto_read.lua` | Prevent emails from being auto-marked as read when opened |

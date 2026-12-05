@@ -53,21 +53,23 @@ Create a file like `~/.config/matcha/themes/dracula.json`:
 
 | Property      | Used For                                                |
 | ------------- | ------------------------------------------------------- |
-| `accent`      | Selected items, focused elements, primary highlights    |
-| `accent_dark` | Borders, title backgrounds                              |
-| `accent_text` | Text on accent-colored backgrounds                      |
-| `secondary`   | Help text, blurred/unfocused elements                   |
-| `subtle_text` | List headers, hints                                     |
-| `muted_text`  | Dates, timestamps                                       |
-| `dim_text`    | Sender names, secondary info                            |
-| `danger`      | Delete confirmations, errors                            |
-| `warning`     | Update notifications                                    |
-| `tip`         | Contextual tips                                         |
-| `link`        | Hyperlinks in email content                             |
-| `directory`   | Directory names in the file picker                      |
-| `contrast`    | Text on accent-colored backgrounds (e.g. active folder) |
+| `accent`      | Focused borders, the `▌` marker, unread dots, switches that are on, focused buttons |
+| `accent_dark` | The main menu logo's color fade into `accent`, labels of code blocks in emails, and a few other places |
+| `accent_text` | Text on `accent_dark` backgrounds, and the cursor in text fields outside the composer |
+| `secondary`   | Hints, tips, separators and other faint text; quotes and rules in emails; unfocused borders, mixed with the background, unless you set `border` |
+| `subtle_text` | Punctuation in code and patches shown in emails         |
+| `muted_text`  | Read mail, labels and other secondary text              |
+| `dim_text`    | Placeholders and the text of unfocused fields, outside the composer |
+| `danger`      | Errors, invalid fields and delete confirmations         |
+| `warning`     | Warnings and the notices on the main menu               |
+| `tip`         | Only the theme preview in **Settings** → **Theme** (tips use the faint text color from `secondary`) |
+| `link`        | Links in email content                                  |
+| `directory`   | Folders in the file picker                              |
+| `contrast`    | Text on accent-colored backgrounds, such as a focused button |
 
 Colors can be specified as hex values (`#BD93F9`) or ANSI 256-color codes (`42`).
+
+When `secondary` and `muted_text` would be hard to read on your terminal's background, such as on a light terminal, Matcha uses grays that suit the background instead.
 
 ### Optional Colors
 

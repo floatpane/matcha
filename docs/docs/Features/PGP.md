@@ -83,7 +83,7 @@ When **Sign by Default** is enabled, all outgoing emails are automatically signe
 
 ### 5. Sending Encrypted Emails
 
-To encrypt an email, toggle the **Encrypt Email (PGP)** checkbox in the composer. For encryption to work, you need the recipient's public key stored in:
+To encrypt an email, turn on the **Encrypt PGP** toggle in the composer's attachments row, under the body (`✓` means on). Move to it with `tab` and press `space` or `enter`, or click it. It shows once Matcha finds a public key for one of the recipients. For encryption to work, you need the recipient's public key stored in:
 
 ```
 ~/.config/matcha/pgp/<recipient-email>.asc
@@ -121,22 +121,19 @@ When you enable PGP encryption in the composer, Matcha checks whether all recipi
 
 ```
 Missing PGP keys for:
-
   • alice@example.com
   • bob@example.org
 
 Download from WKD?
-
-(y/n)
 ```
 
-Press `y` to download and cache the keys, which also enables encryption. Press `n` to cancel. Keys that cannot be found via WKD will be reported in a notification.
+The dialog has **Yes** and **No** buttons. Press `y` (or click **Yes**) to download and cache the keys, which also turns on encryption. Press `n` or `esc` to cancel. Keys that cannot be found via WKD will be reported in a notification.
 
 #### Signature Verification
 
 When viewing an incoming email with a PGP signature that could not be verified (the sender's key is not in your local keyring), Matcha automatically attempts a WKD lookup for the sender's domain. If the key is found, the signature is re-verified and the key is cached for future emails from that sender.
 
-This means the first time you open a signed email from a WKD-enabled domain, it may briefly show as "Unverified" before updating to "Verified" on subsequent views.
+This means the first time you open a signed email from a WKD-enabled domain, it may briefly show as "PGP unverified" before updating to "PGP verified" on subsequent views.
 
 #### Supported Domains
 
@@ -288,13 +285,13 @@ manual edit is needed.
 
 ## Status Indicators
 
-When viewing an email, Matcha shows the PGP status in the header:
+When viewing an email, Matcha shows the PGP status as a badge after the date in the email's header. On narrow screens only the icon shows.
 
 | Badge | Meaning |
 |-------|---------|
-| `[PGP: Verified]` | The PGP signature was verified successfully |
-| `[PGP: Unverified]` | A PGP signature is present but could not be verified |
-| `[PGP: Encrypted]` | The email was PGP-encrypted and decrypted successfully |
+| `✅ PGP verified` | The PGP signature was verified successfully |
+| `⚠ PGP unverified` | A PGP signature is present but could not be verified |
+| `🔒 PGP encrypted` | The email was PGP-encrypted and decrypted successfully |
 
 ## PGP vs S/MIME
 
