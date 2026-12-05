@@ -161,7 +161,7 @@ func (l tourLayout) clickableHintAt(x, y int) int {
 // drawn at (x, y), or nil.
 func (l tourLayout) pressHintAt(x, y int) tea.Cmd {
 	if i := l.clickableHintAt(x, y); i >= 0 {
-		return pressKey(l.hints[i].Press)
+		return hintPressCmd(l.hints[i].Press)
 	}
 	return nil
 }

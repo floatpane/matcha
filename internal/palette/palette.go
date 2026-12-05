@@ -71,10 +71,12 @@ func (p *Palette) HandleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 // HandleMouse routes a mouse event to the open palette. The wheel moves the
 // selection; a left click on a command row runs that command and closes the
-// palette (like enter); a left click outside the palette box closes it; the
-// scrollbar scrolls on click and drag. The palette is modal, so callers
-// should not forward the event any further while it is open. The geometry
-// matches Render with the size last passed to Open/UpdateSize.
+// palette (like enter); a left click on a key hint under the commands
+// presses its key (see tui.CommandPalette.PressHintAt); a left click
+// outside the palette box closes it; the scrollbar scrolls on click and
+// drag. The palette is modal, so callers should not forward the event any
+// further while it is open. The geometry matches Render with the size last
+// passed to Open/UpdateSize.
 func (p *Palette) HandleMouse(msg tea.MouseMsg) tea.Cmd {
 	if p.CommandPalette == nil {
 		return nil
@@ -85,6 +87,9 @@ func (p *Palette) HandleMouse(msg tea.MouseMsg) tea.Cmd {
 	case tea.MouseClickMsg:
 		if msg.Button != tea.MouseLeft {
 			return nil
+		}
+		if press := p.PressHintAt(msg.X, msg.Y); press != nil {
+			return press
 		}
 		hit, inside := p.ClickAt(msg.X, msg.Y)
 		if hit {
@@ -116,7 +121,8 @@ func (p *Palette) Hover(x, y int) bool {
 }
 
 // PointerShape returns the mouse pointer shape for the cell under the
-// pointer: "pointer" over a command, "" otherwise.
+// pointer: "pointer" over a command, the scrollbar or a clickable key
+// hint, "" otherwise.
 func (p *Palette) PointerShape() string {
 	if p.CommandPalette == nil {
 		return ""
@@ -274,12 +280,16 @@ func folderNameFromInbox(folderInbox *tui.FolderInbox) string {
 }
 
 // KeyAction returns a palette action that replays a keybinding as a synthetic key press.
+// The key comes as a tui.HintPressMsg, which the root handles exactly as the
+// typed key but without hiding the pointer: a command run with the mouse
+// (a click on its row or on "enter: run") leaves the pointer where it is
+// and lit up, and one run from the keyboard has hidden it already.
 func KeyAction(binding string) func() tea.Msg {
 	if binding == "" {
 		return nil
 	}
 	k := KeyMsgFromBinding(binding)
-	return func() tea.Msg { return k }
+	return func() tea.Msg { return tui.HintPressMsg{Key: k} }
 }
 
 var namedKeyCodes = map[string]rune{

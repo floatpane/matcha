@@ -587,7 +587,7 @@ func (m *FolderInbox) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	case msg.Y >= m.availableHeight():
 		_, hits := m.inbox.footer(m.width, -1)
 		if hint := hintTarget(hits, msg.X); hint.kind == inboxTargetHint {
-			return inboxKeyCmd(hits[hint.index].Press)
+			return hintPressCmd(hits[hint.index].Press)
 		}
 	case msg.X < m.effectiveSidebarWidth():
 		return m.clickSidebar(msg.X, msg.Y)
@@ -942,7 +942,7 @@ func (m *FolderInbox) jumpHelp() []keyHint {
 	}
 	return hintsFromEntries([]helpEntry{
 		filter,
-		helpItem("", navVimLabel(), t("key_hints.navigate")),
+		helpItem("", navArrowsLabel(), t("key_hints.navigate")),
 		helpItem("", keyEnter, t("key_hints.jump")),
 		cancel,
 	})

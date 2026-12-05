@@ -275,10 +275,11 @@ func TestMailingListEditorMouse(t *testing.T) {
 	}
 	x := l.screen.footerX + l.screen.hits[0].X0
 	_, cmd := ml.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: l.screen.footerY})
-	if cmd == nil {
-		t.Fatal("clicking the tab hint should press tab")
+	if key := hintKey(t, cmd); key.String() != "tab" {
+		t.Fatalf("clicking the tab hint pressed %q", key.String())
+	} else {
+		ml.Update(key)
 	}
-	ml.Update(cmd())
 	if ml.focus != 0 {
 		t.Fatalf("focus after the tab hint = %d, want the name field", ml.focus)
 	}
@@ -294,11 +295,8 @@ func TestSignatureEditorHintClick(t *testing.T) {
 		t.Fatal("hovering the hint should light it")
 	}
 	_, cmd := se.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: l.screen.footerY})
-	if cmd == nil {
-		t.Fatal("clicking the hint should press esc")
-	}
-	if key, ok := cmd().(tea.KeyPressMsg); !ok || key.String() != "esc" {
-		t.Fatalf("click pressed %v, want esc", cmd())
+	if key := hintKey(t, cmd); key.String() != "esc" {
+		t.Fatalf("click pressed %q, want esc", key.String())
 	}
 }
 
@@ -339,8 +337,8 @@ func assertHintsPressTheirKeys(t *testing.T, name string, s formScreen, update f
 			t.Errorf("%s: clicking %q pressed nothing", name, hintText(s.hints[i]))
 			continue
 		}
-		key, ok := cmd().(tea.KeyPressMsg)
-		if want := pressForLabel(s.hints[i].Key); !ok || key.String() != want {
+		press, ok := cmd().(HintPressMsg)
+		if want := pressForLabel(s.hints[i].Key); !ok || press.Key.String() != want {
 			t.Errorf("%s: clicking %q pressed %v, want %s", name, hintText(s.hints[i]), cmd(), want)
 		}
 	}
@@ -364,10 +362,7 @@ func TestContactSuggestionFooterClosesList(t *testing.T) {
 		t.Fatalf("footer = %q, want %q and not %q", row, closing, leaving)
 	}
 	cmd := clickHint(t, s, cancelKey(), ce.Update)
-	if cmd == nil {
-		t.Fatal("clicking the close hint pressed nothing")
-	}
-	if _, next := ce.Update(cmd()); next != nil || ce.showSuggestions {
+	if _, next := ce.Update(hintKey(t, cmd)); next != nil || ce.showSuggestions {
 		t.Fatalf("the cancel key should close the list and stay (showing %v, command %v)", ce.showSuggestions, next)
 	}
 	s = ce.layout().screen
@@ -375,10 +370,7 @@ func TestContactSuggestionFooterClosesList(t *testing.T) {
 		t.Fatalf("footer with the list closed = %q, want %q", row, leaving)
 	}
 	cmd = clickHint(t, s, cancelKey(), ce.Update)
-	if cmd == nil {
-		t.Fatal("clicking the back hint pressed nothing")
-	}
-	_, next := ce.Update(cmd())
+	_, next := ce.Update(hintKey(t, cmd))
 	if next == nil {
 		t.Fatal("the cancel key with the list closed should leave the editor")
 	}
@@ -434,7 +426,7 @@ func TestEditorHintsMatchTheirKeys(t *testing.T) {
 			t.Fatalf("%s: the last field's footer should say enter saves: %+v", e.name, s.hints)
 		}
 		cmd := clickHint(t, s, keyEnter, e.update)
-		_, saving := e.update(cmd())
+		_, saving := e.update(hintKey(t, cmd))
 		if saving == nil || !e.saved(saving()) {
 			t.Fatalf("%s: enter on the last field should save", e.name)
 		}

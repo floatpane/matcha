@@ -89,7 +89,9 @@
       "select": "选择",
       "jump": "跳转",
       "commands": "命令",
-      "quit": "退出"
+      "quit": "退出",
+      "run": "执行",
+      "close": "关闭"
     },
     "choice": {
       "what_to_do": "您想做什么?",
@@ -114,7 +116,7 @@
       "move_multiple": {
         "other": "将 {count} 封邮件移动到文件夹:"
       },
-      "help": "{NavVim}: 导航  enter: 移动  {Cancel}: 取消",
+      "help": "{NavArrows}: 导航  enter: 移动  {Cancel}: 取消",
       "help_folders": "tab: 下一个文件夹 • shift+tab: 上一个文件夹 • m: 移动",
       "filter_placeholder": "筛选文件夹...",
       "no_matching_folders": "没有匹配的文件夹",
@@ -372,7 +374,7 @@
       "install_confirm": "安装 {title}？",
       "install_author": "作者：{author}",
       "unverified_warning": "未验证的作者。安装风险自负。",
-      "help": "{NavVim}: 导航 • enter: 安装 • d: 删除 • {Cancel}: 返回"
+      "help": "{NavArrows}: 导航 • enter: 安装 • d: 删除 • {Cancel}: 返回"
     },
     "drafts": {
       "title": "草稿",

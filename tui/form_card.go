@@ -322,7 +322,7 @@ func (s formScreen) clickableHintAt(x, y int) int {
 // drawn at (x, y), or nil when no clickable hint is drawn there.
 func (s formScreen) pressHintAt(x, y int) tea.Cmd {
 	if i := s.clickableHintAt(x, y); i >= 0 {
-		return pressKey(s.hints[i].Press)
+		return hintPressCmd(s.hints[i].Press)
 	}
 	return nil
 }

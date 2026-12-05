@@ -792,10 +792,7 @@ func TestSettingsFooterBackHintGoesBack(t *testing.T) {
 	}
 	x, y := cellOf(t, s.View().Content, i18nT("settings.help_content"))
 	_, cmd := s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-	if cmd == nil {
-		t.Fatal("clicking the way back should press its key")
-	}
-	s.Update(cmd())
+	s.Update(hintKey(t, cmd))
 	if s.activePane != PaneMenu {
 		t.Fatal("clicking the way back should return to the menu")
 	}
@@ -822,10 +819,11 @@ func TestSettingsPageHintsDoWhatTheySay(t *testing.T) {
 	s.cryptoSetFocus(cryptoFieldSMIMESign)
 	x, y = cellOf(t, s.View().Content, "space: toggle")
 	_, cmd := s.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-	if cmd == nil {
-		t.Fatal("on a switch the space hint should press space")
+	if key := hintKey(t, cmd); key.String() != keySpaceBar {
+		t.Fatalf("on a switch the space hint pressed %q, want space", key.String())
+	} else {
+		s.Update(key)
 	}
-	s.Update(cmd())
 	if !s.cfg.Accounts[0].SMIMESignByDefault {
 		t.Fatal("pressing space on the switch should turn it on")
 	}

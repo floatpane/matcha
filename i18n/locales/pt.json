@@ -90,7 +90,9 @@
       "select": "selecionar",
       "jump": "pular",
       "commands": "comandos",
-      "quit": "sair"
+      "quit": "sair",
+      "run": "executar",
+      "close": "fechar"
     },
     "choice": {
       "what_to_do": "O que você gostaria de fazer?",
@@ -117,7 +119,7 @@
         "one": "Mover {count} e-mail para pasta:",
         "other": "Mover {count} e-mails para pasta:"
       },
-      "help": "{NavVim}: navegar  enter: mover  {Cancel}: cancelar",
+      "help": "{NavArrows}: navegar  enter: mover  {Cancel}: cancelar",
       "help_folders": "tab: próxima pasta • shift+tab: pasta anterior • m: mover",
       "filter_placeholder": "Filtrar pastas...",
       "no_matching_folders": "Nenhuma pasta correspondente",
@@ -376,7 +378,7 @@
       "install_confirm": "Instalar {title}?",
       "install_author": "por {author}",
       "unverified_warning": "Autor não verificado. Instale por sua conta e risco.",
-      "help": "{NavVim}: navegar • enter: instalar • d: excluir • {Cancel}: voltar"
+      "help": "{NavArrows}: navegar • enter: instalar • d: excluir • {Cancel}: voltar"
     },
     "drafts": {
       "title": "Rascunhos",

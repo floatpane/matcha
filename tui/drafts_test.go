@@ -238,10 +238,7 @@ func TestDraftsTinyScreenKeyHelp(t *testing.T) {
 			t.Fatalf("%s: the esc hint should take the hover and the pointer hand", name)
 		}
 		_, cmd := d.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-		if cmd == nil {
-			t.Fatalf("%s: a click on the drawn esc should press it", name)
-		}
-		if _, cmd = d.Update(cmd()); cmd == nil {
+		if _, cmd = d.Update(hintKey(t, cmd)); cmd == nil {
 			t.Fatalf("%s: esc should leave Drafts", name)
 		}
 		if _, ok := cmd().(GoToChoiceMenuMsg); !ok {

@@ -104,12 +104,8 @@ func TestDraftsHelpShowsCustomKeys(t *testing.T) {
 			continue
 		}
 		_, cmd := d.Update(tea.MouseClickMsg{X: ansi.StringWidth(footer[:x]), Y: len(lines) - 1, Button: tea.MouseLeft})
-		if cmd == nil {
-			t.Errorf("a click on %q pressed nothing", hint.text)
-			continue
-		}
-		if key, ok := cmd().(tea.KeyPressMsg); !ok || key.String() != hint.press {
-			t.Errorf("a click on %q pressed %v, want %q", hint.text, cmd(), hint.press)
+		if key := hintKey(t, cmd); key.String() != hint.press {
+			t.Errorf("a click on %q pressed %q, want %q", hint.text, key.String(), hint.press)
 		}
 	}
 }

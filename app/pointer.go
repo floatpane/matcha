@@ -36,7 +36,9 @@ func (m *Model) trackPointer(x, y int) {
 // notePointer keeps the pointer state current for the messages that take
 // the full update path: mouse events tell where the pointer is and whether
 // a button is held, and a key press clears hover until the pointer moves
-// again, the way terminals hide the pointer while typing.
+// again, the way terminals hide the pointer while typing. A key pressed by
+// clicking a key hint (tui.HintPressMsg) is no typing: the pointer is still
+// over the hint, so it stays known and the hover stays.
 func (m *Model) notePointer(msg tea.Msg) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:

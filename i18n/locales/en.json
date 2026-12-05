@@ -95,7 +95,9 @@
       "select": "select",
       "jump": "jump",
       "commands": "commands",
-      "quit": "quit"
+      "quit": "quit",
+      "run": "run",
+      "close": "close"
     },
     "choice": {
       "what_to_do": "What would you like to do?",
@@ -126,7 +128,7 @@
         "one": "Move {count} email to folder:",
         "other": "Move {count} emails to folder:"
       },
-      "help": "{NavVim}: navigate  enter: move  {Cancel}: cancel",
+      "help": "{NavArrows}: navigate  enter: move  {Cancel}: cancel",
       "help_folders": "tab: next folder • shift+tab: prev folder • m: move",
       "filter_placeholder": "Filter folders...",
       "no_matching_folders": "No matching folders",
@@ -387,7 +389,7 @@
       "install_confirm": "Install {title}?",
       "install_author": "by {author}",
       "unverified_warning": "Unverified author. Install at your own risk.",
-      "help": "{NavVim}: navigate • enter: install • d: delete • {Cancel}: back"
+      "help": "{NavArrows}: navigate • enter: install • d: delete • {Cancel}: back"
     },
     "drafts": {
       "title": "Drafts",

@@ -94,7 +94,9 @@
       "select": "اختيار",
       "jump": "القفز",
       "commands": "الأوامر",
-      "quit": "خروج"
+      "quit": "خروج",
+      "run": "تشغيل",
+      "close": "إغلاق"
     },
     "choice": {
       "what_to_do": "ماذا تريد أن تفعل؟",
@@ -126,7 +128,7 @@
         "many": "نقل {count} رسالة بريد إلكتروني إلى المجلد:",
         "other": "نقل {count} رسالة بريد إلكتروني إلى المجلد:"
       },
-      "help": "{NavVim}: التنقل  enter: نقل  {Cancel}: إلغاء",
+      "help": "{NavArrows}: التنقل  enter: نقل  {Cancel}: إلغاء",
       "help_folders": "tab: المجلد التالي • shift+tab: المجلد السابق • m: نقل",
       "filter_placeholder": "تصفية المجلدات...",
       "no_matching_folders": "لا توجد مجلدات مطابقة",
@@ -387,7 +389,7 @@
       "install_confirm": "تثبيت {title}؟",
       "install_author": "بواسطة {author}",
       "unverified_warning": "مؤلف غير موثق. التثبيت على مسؤوليتك الخاصة.",
-      "help": "{NavVim}: التنقل • enter: تثبيت • d: حذف • {Cancel}: رجوع"
+      "help": "{NavArrows}: التنقل • enter: تثبيت • d: حذف • {Cancel}: رجوع"
     },
     "drafts": {
       "title": "المسودات",

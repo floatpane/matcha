@@ -92,7 +92,9 @@
       "select": "wybierz",
       "jump": "skocz",
       "commands": "polecenia",
-      "quit": "wyjdź"
+      "quit": "wyjdź",
+      "run": "uruchom",
+      "close": "zamknij"
     },
     "choice": {
       "what_to_do": "Co chciałbyś zrobić?",
@@ -123,7 +125,7 @@
         "many": "Przenieś {count} wiadomości do folderu:",
         "other": "Przenieś {count} wiadomości do folderu:"
       },
-      "help": "{NavVim}: nawigacja  enter: przenieś  {Cancel}: anuluj",
+      "help": "{NavArrows}: nawigacja  enter: przenieś  {Cancel}: anuluj",
       "help_folders": "tab: następny folder • shift+tab: poprzedni folder • m: przenieś",
       "filter_placeholder": "Filtruj foldery...",
       "no_matching_folders": "Brak pasujących folderów",
@@ -384,7 +386,7 @@
       "install_confirm": "Zainstalować {title}?",
       "install_author": "autor: {author}",
       "unverified_warning": "Niezweryfikowany autor. Instalujesz na własne ryzyko.",
-      "help": "{NavVim}: nawigacja • enter: instaluj • d: usuń • {Cancel}: wstecz"
+      "help": "{NavArrows}: nawigacja • enter: instaluj • d: usuń • {Cancel}: wstecz"
     },
     "drafts": {
       "title": "Szkice",

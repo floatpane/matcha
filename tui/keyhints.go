@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/floatpane/matcha/config"
 )
 
 // keyHint is one "icon key: desc" fragment of a key-hint footer. Hints are
@@ -19,8 +20,9 @@ import (
 type keyHint struct {
 	Icon, Key, Desc string
 	// Press is the key a click dispatches, in the form keyPressFromString
-	// reads; empty when the label names no key, which makes the hint
-	// unclickable: views ignore clicks on it and do not highlight it.
+	// reads; empty when the label names no single key to press (no key at
+	// all, a range, or moving about: see navigationHint), which makes the
+	// hint unclickable: views ignore clicks on it and do not highlight it.
 	Press string
 }
 
@@ -32,6 +34,30 @@ type hintHit struct {
 	Press  string
 }
 
+// HintPressMsg is a key pressed with the mouse: a click on a key hint, or
+// on a control that stands for a key, such as a command palette entry that
+// replays a key. Views hand it to the root (see hintPressCmd) rather than
+// the bare key press so that the root can tell it from typing: the root
+// handles Key exactly as the typed key (its own keys such as the command
+// palette and quitting, plugin key bindings, then the current view, which
+// passes it on to the views inside it), but keeps the pointer and the
+// hover, which typing hides.
+type HintPressMsg struct {
+	Key tea.KeyPressMsg
+}
+
+// hintPressCmd returns the command a click on a hint pressing press runs:
+// it hands the root a HintPressMsg for that key, as if it was typed. It
+// returns nil when press names no key, as an unclickable hint's empty
+// Press does: the click does nothing.
+func hintPressCmd(press string) tea.Cmd {
+	k, ok := keyPressFromString(press)
+	if !ok {
+		return nil
+	}
+	return func() tea.Msg { return HintPressMsg{Key: k} }
+}
+
 // hintEllipsis marks hints dropped for lack of width.
 const hintEllipsis = "…"
 
@@ -39,7 +65,7 @@ const hintEllipsis = "…"
 func hintsFromEntries(entries []helpEntry) []keyHint {
 	hints := make([]keyHint, 0, len(entries))
 	for _, e := range entries {
-		hints = append(hints, keyHint{Icon: e.icon, Key: e.key, Desc: e.desc, Press: pressForLabel(e.key)})
+		hints = append(hints, keyHint{Icon: e.icon, Key: e.key, Desc: e.desc, Press: hintPress(e.key, e.desc)})
 	}
 	return hints
 }
@@ -53,15 +79,27 @@ func hintsFromBindings(bindings []key.Binding) []keyHint {
 			continue
 		}
 		h := b.Help()
-		press := pressForLabel(h.Key)
-		if keys := b.Keys(); len(keys) > 0 {
-			if _, ok := keyPressFromString(keys[0]); ok {
-				press = keys[0]
-			}
-		}
-		hints = append(hints, keyHint{Key: h.Key, Desc: h.Desc, Press: press})
+		hints = append(hints, keyHint{Key: h.Key, Desc: h.Desc, Press: bindingPress(b)})
 	}
 	return hints
+}
+
+// bindingPress returns the key a click on the hint of binding b presses:
+// the binding's first key, which is what the view matches, or else the key
+// its label names; "" when the hint offers moving about (see
+// navigationHint), such as a list's "↑/k: up".
+func bindingPress(b key.Binding) string {
+	h := b.Help()
+	keys := labelKeys(h.Key)
+	if navigationHint(keys, h.Desc) {
+		return ""
+	}
+	if bound := b.Keys(); len(bound) > 0 {
+		if _, ok := keyPressFromString(bound[0]); ok {
+			return bound[0]
+		}
+	}
+	return firstKey(keys)
 }
 
 // overlaySeparator joins the fragments of the folder overlays' help lines
@@ -76,9 +114,10 @@ const overlaySeparator = "  "
 // separator, and each fragment at its first ": " into key and description.
 // A fragment without one ("Markdown/HTML") becomes an unclickable hint
 // drawn as it is, as does one whose key label names no key (a translated
-// "entrée"). Help that reads as a sentence (choice.help) cannot be split:
-// such views build their hints in code with the shared key_hints.*
-// descriptions (navigate, select, jump, commands, quit).
+// "entrée") and one that offers moving about ("↑/↓: navigate"). Help that
+// reads as a sentence (choice.help) cannot be split: such views build
+// their hints in code with the shared key_hints.* descriptions (navigate,
+// select, jump, commands, quit).
 func hintsFromHelp(text string) []keyHint {
 	separator := helpSeparator
 	if !strings.Contains(text, helpSeparator) && strings.Contains(text, overlaySeparator) {
@@ -95,7 +134,7 @@ func hintsFromHelp(text string) []keyHint {
 			hints = append(hints, keyHint{Desc: fragment})
 			continue
 		}
-		hints = append(hints, keyHint{Key: label, Desc: desc, Press: pressForLabel(label)})
+		hints = append(hints, keyHint{Key: label, Desc: desc, Press: hintPress(label, desc)})
 	}
 	return hints
 }
@@ -104,21 +143,137 @@ func hintsFromHelp(text string) []keyHint {
 // names a press needs.
 var keyLabelAliases = map[string]string{"↑": "up", "↓": "down", "←": "left", "→": "right"}
 
+// hintPress returns the key a click on the hint "label: desc" presses, as
+// pressForLabel does, or "" when the hint offers moving about (see
+// navigationHint).
+func hintPress(label, desc string) string {
+	keys := labelKeys(label)
+	if navigationHint(keys, desc) {
+		return ""
+	}
+	return firstKey(keys)
+}
+
 // pressForLabel returns the key a click on a hint labelled label presses:
 // the label itself when it names a key, else the first key of a
-// slash-joined label such as "ctrl+j/ctrl+k" or "↑/↓" (skipping parts that
-// name no key, such as a translated "rechts" in "rechts/enter"). It returns
-// "" when the label names no key.
+// slash-joined label such as "ctrl+j/ctrl+k" or "enter/space" (skipping
+// parts that name no key, such as a translated "rechts" in
+// "rechts/enter"). It returns "" when the label names no key, a range
+// ("1-4": a click could not tell which) included, and when its keys move
+// about (see movesAbout).
 func pressForLabel(label string) string {
-	for _, part := range keysOfLabel(label) {
-		if alias, ok := keyLabelAliases[part]; ok {
-			part = alias
-		}
-		if _, ok := keyPressFromString(part); ok {
-			return part
+	keys := labelKeys(label)
+	if movesAbout(keys) {
+		return ""
+	}
+	return firstKey(keys)
+}
+
+// firstKey returns the first of keys that names a key, or "" when none
+// does.
+func firstKey(keys []string) string {
+	for _, k := range keys {
+		if _, ok := keyPressFromString(k); ok {
+			return k
 		}
 	}
 	return ""
+}
+
+// labelKeys returns the keys a slash-joined key label names, with the
+// arrow glyphs turned into the key names a press needs ("↑/k" gives "up"
+// and "k").
+func labelKeys(label string) []string {
+	keys := keysOfLabel(label)
+	for i, k := range keys {
+		if alias, ok := keyLabelAliases[k]; ok {
+			keys[i] = alias
+		}
+	}
+	return keys
+}
+
+// navigationHint reports whether a hint naming keys, described as desc,
+// offers moving about a list or between fields rather than one action: its
+// keys move about (see movesAbout), or it names several keys and is
+// described with the shared navigation text (key_hints.navigate), such as
+// the composer's remapped field keys "ctrl+n/ctrl+p: navigate". Such hints
+// are not clickable. A single key stays clickable, whatever it is
+// described with.
+func navigationHint(keys []string, desc string) bool {
+	return movesAbout(keys) || (len(keys) > 1 && desc == t("key_hints.navigate"))
+}
+
+// movesAbout reports whether keys, the keys one hint names, move a cursor
+// or the focus about rather than do one thing: keys that move different
+// ways ("↑/↓", "j/k", "↑/↓/p/n", "tab/shift+tab", "]/[" between the
+// split's panes), or two or more keys that all step a list's cursor the
+// same way up or down ("↑/k: up"). A click could only press one of them,
+// a step one way, which is not what the hint offers: "↑/↓: navigate" on
+// the home screen jumped from its first entry to its last. A single key,
+// a key that moves among keys that act ("right/enter: select") and keys
+// that all move the same way sideways, which switch to the next or the
+// previous tab ("→/l: next tab"), are not moving about: a click presses
+// them.
+func movesAbout(keys []string) bool {
+	moving, way := 0, wayNone
+	for _, k := range keys {
+		w := wayOf(k)
+		if w == wayNone {
+			continue
+		}
+		if way != wayNone && w != way {
+			return true
+		}
+		way = w
+		moving++
+	}
+	stepsList := way == wayUp || way == wayDown
+	return stepsList && moving > 1 && moving == len(keys)
+}
+
+// keyWay is the way a key moves a cursor or the focus.
+type keyWay int
+
+const (
+	wayNone keyWay = iota
+	wayUp
+	wayDown
+	wayLeft
+	wayRight
+)
+
+// keyWays maps the keys that move a cursor or the focus, by the names a
+// press needs, to the way they move it: the arrows, the page keys, tab and
+// shift+tab, and vim's h/j/k/l.
+var keyWays = map[string]keyWay{
+	"up": wayUp, "k": wayUp, "pgup": wayUp, keyShiftTab: wayUp,
+	keyDown: wayDown, "j": wayDown, "pgdown": wayDown, "tab": wayDown,
+	keyLeft: wayLeft, "h": wayLeft,
+	keyRight: wayRight, "l": wayRight,
+}
+
+// wayOf returns the way key moves a cursor or the focus, wayNone when it
+// moves nothing. The keys the user bound to moving up and down, to the
+// inbox's tabs and to focusing either pane of the split preview ("]" the
+// preview, "[" the inbox: opposite ways, like the tabs) move too.
+func wayOf(key string) keyWay {
+	if way, ok := keyWays[key]; ok {
+		return way
+	}
+	kb := config.Keybinds
+	switch key {
+	case "": // matches no unbound key
+	case kb.Global.NavUp:
+		return wayUp
+	case kb.Global.NavDown:
+		return wayDown
+	case kb.Inbox.PrevTab, kb.Folder.FocusInbox:
+		return wayLeft
+	case kb.Inbox.NextTab, kb.Folder.FocusPreview:
+		return wayRight
+	}
+	return wayNone
 }
 
 // keysOfLabel splits a slash-joined key label into its parts. A slash that
@@ -136,22 +291,23 @@ func keysOfLabel(label string) []string {
 	return append(parts, label[start:])
 }
 
-// renderHints draws hints as one footer line and returns the clickable span
-// of every drawn hint: hits[i] belongs to hints[i]. The plain text is
-// exactly what joinHelp writes for the same entries, so help wording stays
-// unchanged. Keys are bold, descriptions and separators faint, and the
-// hovered hint (an index into hints, -1 for none) is drawn in the accent.
+// renderHints draws hints as one footer line and returns the span of every
+// drawn hint: hits[i] belongs to hints[i], and hintAt finds the clickable
+// ones. The plain text is exactly what joinHelp writes for the same
+// entries, so help wording stays unchanged. Keys are bold, descriptions
+// and separators faint, and the hovered hint (an index into hints, -1 for
+// none) is drawn in the accent when it can be clicked.
 // When the line is wider than width, whole hints are dropped from the end
 // and an ellipsis marks the cut; a width of 0 or less means unlimited.
 func renderHints(hints []keyHint, width, hovered int) (string, []hintHit) {
 	hits, _ := layoutHints(hints, width)
 	separator := lipgloss.NewStyle().Foreground(ui.Border).Render(helpSeparator)
 	var b strings.Builder
-	for i := range hits {
+	for i, h := range hints[:len(hits)] {
 		if i > 0 {
 			b.WriteString(separator)
 		}
-		b.WriteString(styleHint(hints[i], i == hovered))
+		b.WriteString(styleHint(h, i == hovered))
 	}
 	if len(hits) < len(hints) {
 		b.WriteString(lipgloss.NewStyle().Foreground(ui.FgFaint).Render(hintTail(len(hits))))
@@ -260,11 +416,13 @@ func styleHint(h keyHint, hovered bool) string {
 	return b.String()
 }
 
-// hintAt returns the index of the hint drawn at column x of the footer line
-// (relative to its start), or -1 when x is not on a hint.
+// hintAt returns the index of the clickable hint drawn at column x of the
+// footer line (relative to its start), or -1 when x is not on one. An
+// unclickable hint is never hit, so it gets no hover, no hand pointer and
+// no click.
 func hintAt(hits []hintHit, x int) int {
 	for i, hit := range hits {
-		if x >= hit.X0 && x < hit.X1 {
+		if x >= hit.X0 && x < hit.X1 && hit.Press != "" {
 			return i
 		}
 	}

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -441,8 +442,9 @@ func openMoveOverlay(t *testing.T, folders []string) *FolderInbox {
 
 // TestFolderInboxOverlayHover: the pointer over a folder or a help hint of
 // the move overlay lights it up and asks for the hand pointer without
-// selecting anything; Hover reports only changes of what is under the
-// pointer, and the pointer leaving clears the hover.
+// selecting anything, but for the navigation hint, which a click cannot
+// press; Hover reports only changes of what is under the pointer, and the
+// pointer leaving clears the hover.
 func TestFolderInboxOverlayHover(t *testing.T) {
 	fi := openMoveOverlay(t, []string{"INBOX", "Archive", "Projects", "Receipts"})
 	before := fi.View().Content
@@ -464,11 +466,15 @@ func TestFolderInboxOverlayHover(t *testing.T) {
 		t.Fatal("hover changed the overlay's text, or did not restyle the folder")
 	}
 
-	if !fi.Hover(h.hintsX+h.hints[0].X0, h.hintsY) {
+	fi.Hover(h.hintsX+h.hints[0].X0, h.hintsY)
+	if got := fi.hoverTarget(); got.kind != folderTargetNone || fi.PointerShape() != "" {
+		t.Fatalf("hover target %+v pointer %q over the navigation hint, want none", got, fi.PointerShape())
+	}
+	if !fi.Hover(h.hintsX+h.hints[1].X0, h.hintsY) {
 		t.Fatal("hover over a hint reported no change")
 	}
-	if got := fi.hoverTarget(); got.kind != folderTargetOverlayHint || got.index != 0 || fi.PointerShape() != inboxHandPointer {
-		t.Fatalf("hover target %+v pointer %q, want overlay hint 0", got, fi.PointerShape())
+	if got := fi.hoverTarget(); got.kind != folderTargetOverlayHint || got.index != 1 || fi.PointerShape() != inboxHandPointer {
+		t.Fatalf("hover target %+v pointer %q, want overlay hint 1", got, fi.PointerShape())
 	}
 
 	if !fi.Hover(-1, -1) || fi.hoverTarget().kind != folderTargetNone {
@@ -501,19 +507,19 @@ func TestFolderInboxOverlayHintClickPressesKey(t *testing.T) {
 		var press tea.KeyPressMsg
 		for _, x := range []int{first, first + ansi.StringWidth(label) - 1} {
 			_, cmd := fi.Update(tea.MouseClickMsg{X: x, Y: row, Button: tea.MouseLeft})
-			if cmd == nil {
-				t.Fatalf("a click on column %d of %q returned no command", x, label)
-			}
-			msg, ok := cmd().(tea.KeyPressMsg)
-			if !ok {
-				t.Fatalf("a click on %q produced %#v, want a key press", label, cmd())
-			}
-			press = msg
+			press = hintKey(t, cmd)
 		}
 		return press
 	}
 
 	fi := openMoveOverlay(t, []string{"INBOX", "Archive", "Projects"})
+	nav := navArrowsLabel() + ": "
+	line := strings.Split(ansi.Strip(fi.View().Content), "\n")[fi.overlayHit.hintsY]
+	if col := strings.Index(line, nav); col < 0 {
+		t.Fatalf("no %q hint on the help row %q", nav, line)
+	} else if _, cmd := fi.Update(tea.MouseClickMsg{X: ansi.StringWidth(line[:col]), Y: fi.overlayHit.hintsY, Button: tea.MouseLeft}); cmd != nil || fi.moveTargetIdx != 0 {
+		t.Fatalf("a click on the navigation hint moved to folder %d or pressed %#v", fi.moveTargetIdx, cmd)
+	}
 	press := click(fi, "esc: cancel")
 	if press.String() != "esc" || !fi.movingEmail {
 		t.Fatalf("the cancel hint pressed %q (overlay open %v), want esc with the overlay still open", press.String(), fi.movingEmail)
@@ -532,6 +538,47 @@ func TestFolderInboxOverlayHintClickPressesKey(t *testing.T) {
 	fi.Update(press)
 	if !fi.IsJumpFilterActive() {
 		t.Fatal("the filter hint's key did not start the jump filter")
+	}
+}
+
+// TestFolderInboxSwitchPaneHintIsNotClickable: with the split preview open
+// the footer offers "]/[: switch pane", keys that focus opposite panes. A
+// click could press only one, which does nothing once its pane has the
+// focus, so the hint takes no pointer and no click; "esc: close preview"
+// next to it does.
+func TestFolderInboxSwitchPaneHintIsNotClickable(t *testing.T) {
+	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	emails := layoutTestEmails(5, "a1")
+	fi := newLayoutFolderInbox(t, []string{"INBOX"}, one, emails, 200, 30)
+	openLayoutPreview(fi, emails[0], "Preview body text")
+	lines := strings.Split(ansi.Strip(fi.View().Content), "\n")
+	y := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "switch pane") })
+	if y < 0 {
+		t.Fatalf("no switch pane hint on screen:\n%s", strings.Join(lines, "\n"))
+	}
+	for _, tc := range []struct{ label, press string }{
+		{"]/[: switch pane", ""},
+		{"esc: close preview", "esc"},
+	} {
+		col := strings.Index(lines[y], tc.label)
+		if col < 0 {
+			t.Fatalf("%q not in the footer %q", tc.label, lines[y])
+		}
+		x := ansi.StringWidth(lines[y][:col]) + 1
+		fi.Hover(x, y)
+		_, cmd := fi.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if tc.press == "" {
+			if fi.PointerShape() != "" || cmd != nil {
+				t.Errorf("%q: pointer %q, click pressed %v; want neither", tc.label, fi.PointerShape(), cmd != nil)
+			}
+			continue
+		}
+		if fi.PointerShape() != inboxHandPointer {
+			t.Errorf("%q: pointer %q, want the hand", tc.label, fi.PointerShape())
+		}
+		if got := hintKey(t, cmd); got.String() != tc.press {
+			t.Errorf("%q: a click pressed %q, want %q", tc.label, got.String(), tc.press)
+		}
 	}
 }
 

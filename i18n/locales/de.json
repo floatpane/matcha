@@ -90,7 +90,9 @@
       "select": "auswählen",
       "jump": "springen",
       "commands": "Befehle",
-      "quit": "beenden"
+      "quit": "beenden",
+      "run": "ausführen",
+      "close": "schließen"
     },
     "choice": {
       "what_to_do": "Was möchten Sie tun?",
@@ -117,7 +119,7 @@
         "one": "{count} E-Mail in Ordner verschieben:",
         "other": "{count} E-Mails in Ordner verschieben:"
       },
-      "help": "{NavVim}: navigieren  enter: verschieben  {Cancel}: abbrechen",
+      "help": "{NavArrows}: navigieren  enter: verschieben  {Cancel}: abbrechen",
       "help_folders": "tab: nächster Ordner • shift+tab: vorheriger Ordner • m: verschieben",
       "filter_placeholder": "Ordner filtern...",
       "no_matching_folders": "Keine passenden Ordner",
@@ -376,7 +378,7 @@
       "install_confirm": "{title} installieren?",
       "install_author": "von {author}",
       "unverified_warning": "Ungeprüfter Autor. Installation auf eigenes Risiko.",
-      "help": "{NavVim}: navigieren • enter: installieren • d: löschen • {Cancel}: zurück"
+      "help": "{NavArrows}: navigieren • enter: installieren • d: löschen • {Cancel}: zurück"
     },
     "drafts": {
       "title": "Entwürfe",

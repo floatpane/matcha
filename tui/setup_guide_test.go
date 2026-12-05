@@ -82,13 +82,11 @@ func sizedGuide(w, h, step int) *SetupGuide {
 	return m
 }
 
-// pressSetupHint runs a click's command and feeds the key it presses back.
+// pressSetupHint runs a click's command and feeds the key it presses back,
+// as the root does.
 func pressSetupHint(t *testing.T, m tea.Model, cmd tea.Cmd) {
 	t.Helper()
-	if cmd == nil {
-		t.Fatal("the click pressed nothing")
-	}
-	m.Update(cmd())
+	m.Update(hintKey(t, cmd))
 }
 
 // Clicking an option chooses it as enter on it does.

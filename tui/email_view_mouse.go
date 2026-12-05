@@ -111,7 +111,7 @@ func (m *EmailView) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	case emailTargetAttachment:
 		return m.clickAttachment(target.index)
 	case emailTargetHint:
-		return inboxKeyCmd(m.chrome().footer[target.line].hits[target.index].Press)
+		return hintPressCmd(m.chrome().footer[target.line].hits[target.index].Press)
 	default:
 		m.focusOnAttachments = false
 		m.syncLayout()

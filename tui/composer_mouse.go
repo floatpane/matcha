@@ -223,11 +223,7 @@ func (m *Composer) pressHint(i int) tea.Cmd {
 	if i < 0 || i >= len(m.footerHints) {
 		return nil
 	}
-	key, ok := keyPressFromString(m.footerHints[i].Press)
-	if !ok {
-		return nil
-	}
-	return func() tea.Msg { return key }
+	return hintPressCmd(m.footerHints[i].Press)
 }
 
 // handleMouseWheel scrolls the editor under the pointer, or else the

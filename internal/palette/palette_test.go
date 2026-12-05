@@ -68,6 +68,8 @@ func TestBuildPaletteCommandsAlwaysHasNav(t *testing.T) {
 // TestQuitCommandReplaysCtrlC guards against data loss: quitting from the
 // palette must take the same path as pressing ctrl+c (which saves an open
 // draft and shuts the service down) instead of emitting tea.QuitMsg directly.
+// The key comes as a tui.HintPressMsg, which the root handles as the typed
+// key.
 func TestQuitCommandReplaysCtrlC(t *testing.T) {
 	for _, c := range BuildCommands(nil, nil, nil) {
 		if c.Title != "Quit Matcha" {
@@ -77,16 +79,29 @@ func TestQuitCommandReplaysCtrlC(t *testing.T) {
 		if _, ok := msg.(tea.QuitMsg); ok {
 			t.Fatal("Quit command must not emit tea.QuitMsg directly (skips draft saving)")
 		}
-		key, ok := msg.(tea.KeyPressMsg)
+		press, ok := msg.(tui.HintPressMsg)
 		if !ok {
 			t.Fatalf("Quit command should replay a key press, got %T", msg)
 		}
-		if key.String() != "ctrl+c" {
-			t.Fatalf("Quit command should replay ctrl+c, got %q", key.String())
+		if press.Key.String() != "ctrl+c" {
+			t.Fatalf("Quit command should replay ctrl+c, got %q", press.Key.String())
 		}
 		return
 	}
 	t.Fatal("Quit command not found")
+}
+
+// TestKeyActionPressesTheKeyWithoutTyping checks that a command replaying
+// a key hands the root the key as a tui.HintPressMsg, which it handles as
+// typed but without hiding the pointer: the command may have been run with
+// the mouse.
+func TestKeyActionPressesTheKeyWithoutTyping(t *testing.T) {
+	for _, binding := range []string{"a", "shift+r", "/", "ctrl+c"} {
+		press, ok := KeyAction(binding)().(tui.HintPressMsg)
+		if !ok || press.Key != KeyMsgFromBinding(binding) {
+			t.Errorf("KeyAction(%q) sent %#v, want the key in a HintPressMsg", binding, KeyAction(binding)())
+		}
+	}
 }
 
 // TestHandleMouseClickRunsCommand clicks a command row of the centered
@@ -237,5 +252,48 @@ func TestHandleMouseDragsTheScrollbar(t *testing.T) {
 	lines = strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
 	if !strings.Contains(lines[top], "Command 00") {
 		t.Fatalf("dragging the thumb to the top should show the first command, got %q", lines[top])
+	}
+}
+
+// TestHandleMouseClickOnAKeyHintPressesItsKey clicks the key hints under
+// the commands: "enter: run" and "esc: close" press their keys, which the
+// root handles as typed (so the palette stays open until it does), and the
+// navigation hint, which could not tell which way to move, does nothing.
+func TestHandleMouseClickOnAKeyHintPressesItsKey(t *testing.T) {
+	const screenW, screenH = 100, 30
+	p := New()
+	p.Open([]tui.PaletteCommand{{Title: "Only", Action: func() tea.Msg { return "only" }}}, screenW, screenH)
+	lines := strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
+	for _, tc := range []struct{ label, press string }{
+		{"↑/↓: navigate", ""},
+		{"enter: run", "enter"},
+		{"esc: close", "esc"},
+	} {
+		x, y := -1, -1
+		for row, line := range lines {
+			if i := strings.Index(line, tc.label); i >= 0 {
+				x, y = ansi.StringWidth(line[:i]), row
+			}
+		}
+		if y < 0 {
+			t.Fatalf("the palette shows no %q hint", tc.label)
+		}
+		cmd := p.HandleMouse(tea.MouseClickMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
+		if !p.IsOpen() {
+			t.Fatalf("clicking %q closed the palette", tc.label)
+		}
+		if tc.press == "" {
+			if cmd != nil {
+				t.Errorf("clicking %q returned a command", tc.label)
+			}
+			continue
+		}
+		if cmd == nil {
+			t.Fatalf("clicking %q pressed nothing", tc.label)
+		}
+		press, ok := cmd().(tui.HintPressMsg)
+		if !ok || press.Key.String() != tc.press {
+			t.Fatalf("clicking %q sent %#v, want the %s key pressed", tc.label, cmd(), tc.press)
+		}
 	}
 }

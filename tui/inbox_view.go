@@ -45,16 +45,6 @@ func inboxCount(n int) string {
 	return i18n.GetManager().GetNumberFormatter().FormatInt(n)
 }
 
-// inboxKeyCmd returns a command that presses the key named press, which is
-// how a click on a key hint acts; nil when press names no key.
-func inboxKeyCmd(press string) tea.Cmd {
-	msg, ok := keyPressFromString(press)
-	if !ok {
-		return nil
-	}
-	return func() tea.Msg { return msg }
-}
-
 // folderDisplayName is how a folder is named on screen: without the Gmail
 // prefix, and with the INBOX every server has named in the user's language.
 func folderDisplayName(name string) string {
@@ -744,7 +734,7 @@ func (m *Inbox) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 		}
 	case inboxTargetHint:
 		_, hits := m.footer(m.width, -1)
-		return inboxKeyCmd(hits[target.index].Press)
+		return hintPressCmd(hits[target.index].Press)
 	case inboxTargetScrollbar:
 		top, _ := m.listPanel().ScrollTrack()
 		m.scrollTo(m.scroll.Press(msg.Y - m.tabRows() - top))

@@ -1151,7 +1151,8 @@ func TestInboxClickRowWithoutHeader(t *testing.T) {
 }
 
 // TestInboxFooterHintClickPressesKey: a click on a footer hint presses its
-// key, the way the keyboard would.
+// key, the way the keyboard would; the list's navigation hints ("↑/k: up",
+// "↓/j: down") are not clickable.
 func TestInboxFooterHintClickPressesKey(t *testing.T) {
 	inbox := newScrollInbox(t, 20)
 	lines := strings.Split(ansi.Strip(inbox.View().Content), "\n")
@@ -1165,12 +1166,59 @@ func TestInboxFooterHintClickPressesKey(t *testing.T) {
 		t.Fatalf("hover over the hint: target %+v", inbox.hoverTarget())
 	}
 	_, cmd := inbox.Update(tea.MouseClickMsg{X: x, Y: len(lines) - 1, Button: tea.MouseLeft})
-	if cmd == nil {
-		t.Fatal("click on the filter hint returned no command")
+	if press := hintKey(t, cmd); press.String() != "f" {
+		t.Fatalf("click on the filter hint pressed %q, want the f key", press.String())
 	}
-	msg := cmd()
-	if press, ok := msg.(tea.KeyPressMsg); !ok || press.String() != "f" {
-		t.Fatalf("click on the filter hint produced %#v, want the f key", msg)
+
+	for _, nav := range []string{"↑/k: ", "↓/j: "} {
+		col := strings.Index(footer, nav)
+		if col < 0 {
+			t.Fatalf("navigation hint %q not in the footer %q", nav, footer)
+		}
+		x := ansi.StringWidth(footer[:col])
+		if inbox.Hover(x, len(lines)-1); inbox.hoverTarget().kind != inboxTargetNone {
+			t.Errorf("hover over %q: target %+v, want none", nav, inbox.hoverTarget())
+		}
+		if _, cmd := inbox.Update(tea.MouseClickMsg{X: x, Y: len(lines) - 1, Button: tea.MouseLeft}); cmd != nil {
+			t.Errorf("a click on %q pressed %#v", nav, cmd())
+		}
+	}
+}
+
+// TestInboxTabHintsPressTheirKey: with several accounts the footer offers
+// "←/h: prev tab" and "→/l: next tab", keys that all move one way
+// sideways and do one thing: the hints light up under the pointer, and a
+// click presses the arrow, which switches the tab.
+func TestInboxTabHintsPressTheirKey(t *testing.T) {
+	RebuildStyles()
+	accounts := []config.Account{{ID: "a1", Email: "one@example.com"}, {ID: "a2", Email: "two@example.com"}}
+	inbox := NewInbox(layoutTestEmails(5, "a1"), accounts)
+	inbox.SetSize(160, 20)
+	lines := strings.Split(ansi.Strip(inbox.View().Content), "\n")
+	y := len(lines) - 1
+	footer := lines[y]
+	for _, tc := range []struct{ label, press string }{
+		{"→/l: next tab", "right"},
+		{"←/h: prev tab", "left"},
+	} {
+		col := strings.Index(footer, tc.label)
+		if col < 0 {
+			t.Fatalf("%q not in the footer %q", tc.label, footer)
+		}
+		x := ansi.StringWidth(footer[:col]) + 1
+		if inbox.Hover(x, y); inbox.hoverTarget().kind != inboxTargetHint {
+			t.Errorf("hover over %q: target %+v, want the hint", tc.label, inbox.hoverTarget())
+		}
+		_, cmd := inbox.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		press := hintKey(t, cmd)
+		if press.String() != tc.press {
+			t.Fatalf("a click on %q pressed %q, want %q", tc.label, press.String(), tc.press)
+		}
+		tab := inbox.activeTabIndex
+		inbox.Update(press)
+		if inbox.activeTabIndex == tab {
+			t.Errorf("pressing %q left the tab at %d", tc.press, tab)
+		}
 	}
 }
 

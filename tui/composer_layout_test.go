@@ -189,8 +189,9 @@ func TestComposerCcBccLinkReveals(t *testing.T) {
 	rowWith(t, rows, i18nT("composer.bcc_placeholder"))
 }
 
-// A click on a footer hint presses its key: the command yields the key
-// press, so the click goes through the same path as typing it.
+// A click on a footer hint presses its key: the command yields a
+// HintPressMsg, which the root hands back as the key, so the click goes
+// through the same path as typing it.
 func TestComposerFooterHintClickPressesKey(t *testing.T) {
 	c := newSizedComposer(100, 30)
 	rows := composerRows(t, c)
@@ -201,12 +202,9 @@ func TestComposerFooterHintClickPressesKey(t *testing.T) {
 		t.Fatalf("no %q hint in the footer %q", cancel, rows[footer])
 	}
 	_, cmd := c.Update(tea.MouseClickMsg{X: x + 1, Y: footer, Button: tea.MouseLeft})
-	if cmd == nil {
-		t.Fatal("clicking a hint returned no command")
-	}
-	key, ok := cmd().(tea.KeyPressMsg)
-	if !ok || key.String() != cancelKey() {
-		t.Fatalf("hint click produced %#v, want the %q key", cmd(), cancelKey())
+	key := hintKey(t, cmd)
+	if key.String() != cancelKey() {
+		t.Fatalf("hint click pressed %q, want the %q key", key.String(), cancelKey())
 	}
 	if c.confirmingExit {
 		t.Fatal("the click itself must not act; the key press it returns does")
@@ -216,11 +214,20 @@ func TestComposerFooterHintClickPressesKey(t *testing.T) {
 		t.Fatal("the pressed key did not open the exit confirmation")
 	}
 
-	// The plain "Markdown/HTML" note is not a key: clicking it does nothing.
-	if x := columnOf(rows[footer], "Markdown/HTML"); x >= 0 {
-		c.confirmingExit = false
+	// Neither the plain "Markdown/HTML" note nor moving between the fields
+	// ("tab/shift+tab: navigate", a key each way) is one key: clicking
+	// them does nothing.
+	c.confirmingExit = false
+	for _, note := range []string{"Markdown/HTML", "tab/shift+tab"} {
+		x := columnOf(rows[footer], note)
+		if x < 0 {
+			t.Fatalf("no %q in the footer %q", note, rows[footer])
+		}
 		if _, cmd := c.Update(tea.MouseClickMsg{X: x + 1, Y: footer, Button: tea.MouseLeft}); cmd != nil {
-			t.Fatalf("clicking a note returned %#v", cmd())
+			t.Fatalf("clicking %q returned %#v", note, cmd())
+		}
+		if c.Hover(x+1, footer) || c.PointerShape() != "" {
+			t.Fatalf("%q lights up under the pointer (shape %q)", note, c.PointerShape())
 		}
 	}
 }

@@ -379,10 +379,10 @@ func (m *Drafts) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	case draftsTargetDialog:
 		return m.answerDelete(target.index == lsDialogYes)
 	case draftsTargetHint:
-		return lsPress(f.footer[target.index].Press)
+		return hintPressCmd(f.footer[target.index].Press)
 	case draftsTargetFilter:
 		if keys := m.list.KeyMap.Filter.Keys(); len(keys) > 0 {
-			return lsPress(keys[0])
+			return hintPressCmd(keys[0])
 		}
 	case draftsTargetDraft:
 		return m.clickDraft(target.index)

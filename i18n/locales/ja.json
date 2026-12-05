@@ -89,7 +89,9 @@
       "select": "選択",
       "jump": "ジャンプ",
       "commands": "コマンド",
-      "quit": "終了"
+      "quit": "終了",
+      "run": "実行",
+      "close": "閉じる"
     },
     "choice": {
       "what_to_do": "何をしますか?",
@@ -114,7 +116,7 @@
       "move_multiple": {
         "other": "{count}件のメールをフォルダに移動:"
       },
-      "help": "{NavVim}: 移動  enter: 移動  {Cancel}: キャンセル",
+      "help": "{NavArrows}: 移動  enter: 移動  {Cancel}: キャンセル",
       "help_folders": "tab: 次のフォルダ • shift+tab: 前のフォルダ • m: 移動",
       "filter_placeholder": "フォルダを絞り込む...",
       "no_matching_folders": "一致するフォルダがありません",
@@ -372,7 +374,7 @@
       "install_confirm": "{title} をインストールしますか？",
       "install_author": "作者: {author}",
       "unverified_warning": "認証されていない作者です。自己責任でインストールしてください。",
-      "help": "{NavVim}: 移動 • enter: インストール • d: 削除 • {Cancel}: 戻る"
+      "help": "{NavArrows}: 移動 • enter: インストール • d: 削除 • {Cancel}: 戻る"
     },
     "drafts": {
       "title": "下書き",

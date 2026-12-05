@@ -91,7 +91,9 @@
       "select": "вибрати",
       "jump": "перейти",
       "commands": "команди",
-      "quit": "вийти"
+      "quit": "вийти",
+      "run": "виконати",
+      "close": "закрити"
     },
     "choice": {
       "what_to_do": "Що б ви хотіли зробити?",
@@ -121,7 +123,7 @@
         "few": "Перемістити {count} листи до теки:",
         "other": "Перемістити {count} листів до теки:"
       },
-      "help": "{NavVim}: навігація  enter: перемістити  {Cancel}: скасувати",
+      "help": "{NavArrows}: навігація  enter: перемістити  {Cancel}: скасувати",
       "help_folders": "tab: наступна тека • shift+tab: попередня тека • m: перемістити",
       "filter_placeholder": "Фільтр тек...",
       "no_matching_folders": "Немає відповідних тек",
@@ -381,7 +383,7 @@
       "install_confirm": "Встановити {title}?",
       "install_author": "автор: {author}",
       "unverified_warning": "Неперевірений автор. Встановлюєте на власний ризик.",
-      "help": "{NavVim}: навігація • enter: встановити • d: видалити • {Cancel}: назад"
+      "help": "{NavArrows}: навігація • enter: встановити • d: видалити • {Cancel}: назад"
     },
     "drafts": {
       "title": "Чернетки",

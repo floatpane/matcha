@@ -232,9 +232,9 @@ func (m *SaveFilePicker) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	target := f.targetAt(msg.X, msg.Y, m.editingFilename)
 	switch target.kind {
 	case pickerTargetHint:
-		return lsPress(f.hints[target.index].Press)
+		return hintPressCmd(f.hints[target.index].Press)
 	case pickerTargetInput:
-		return lsPress("s")
+		return hintPressCmd("s")
 	case pickerTargetScrollbar:
 		m.offset, m.cursor = pickerScroll(m.mouse.press(f, msg.Y), m.cursor, len(m.items), f.listRows)
 	case pickerTargetEntry:

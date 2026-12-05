@@ -46,6 +46,9 @@ type CommandPalette struct {
 	// scroll is the scrollbar drawn on the box's right border when more
 	// commands match than fit; it keeps the hover and drag state.
 	scroll Scrollbar
+	// hoverHint is the clickable key hint under the pointer (an index into
+	// footerHints), -1 for none.
+	hoverHint int
 }
 
 // paletteGeometry locates the drawn palette on the screen.
@@ -61,6 +64,10 @@ type paletteGeometry struct {
 	rows, first int
 	// scrollX is the column of the scrollbar, -1 when none is drawn.
 	scrollX int
+	// hintsX and hintsY locate the key hints line under the commands, and
+	// hints are where its hints are drawn, from hintsX on.
+	hintsX, hintsY int
+	hints          []hintHit
 }
 
 // contains reports whether screen cell (x, y) lies on the box.
@@ -81,6 +88,15 @@ func (g paletteGeometry) onScrollbar(x, y int) bool {
 	return g.valid && g.scrollX >= 0 && x == g.scrollX && y >= g.rowY0 && y < g.rowY0+g.rows
 }
 
+// hintAt returns the clickable key hint drawn at screen cell (x, y), an
+// index into footerHints, or -1.
+func (g paletteGeometry) hintAt(x, y int) int {
+	if !g.valid || y != g.hintsY {
+		return -1
+	}
+	return hintAt(g.hints, x-g.hintsX)
+}
+
 // NewCommandPalette builds a palette over the given commands sized to the
 // available terminal width and height.
 func NewCommandPalette(commands []PaletteCommand, width, height int) *CommandPalette {
@@ -92,10 +108,11 @@ func NewCommandPalette(commands []PaletteCommand, width, height int) *CommandPal
 	ti.SetStyles(ThemedTextInputStyles())
 
 	p := &CommandPalette{
-		input:  ti,
-		all:    commands,
-		width:  width,
-		height: height,
+		input:     ti,
+		all:       commands,
+		width:     width,
+		height:    height,
+		hoverHint: -1,
 	}
 	p.filter()
 	return p
@@ -224,10 +241,14 @@ func (p *CommandPalette) frameStyle() lipgloss.Style {
 }
 
 // content renders the palette body (without its frame) and returns the body
-// row of the first command row.
-func (p *CommandPalette) content() (string, int) {
+// row of the first command row and where the key hints on its last line
+// are drawn.
+func (p *CommandPalette) content() (string, int, []hintHit) {
 	inner := p.boxWidth()
-	p.input.SetWidth(inner - lipgloss.Width(p.input.Prompt))
+	// The input draws a cell more than its width, the cursor's after the
+	// text: so sized it ends with the divider and the rows, as far from the
+	// right border as it starts from the left one.
+	p.input.SetWidth(inner - lipgloss.Width(p.input.Prompt) - 1)
 
 	var b strings.Builder
 	header := p.input.View() + "\n" +
@@ -248,9 +269,33 @@ func (p *CommandPalette) content() (string, int) {
 	}
 
 	b.WriteString("\n")
-	b.WriteString(lipgloss.NewStyle().Foreground(ui.FgFaint).Render("↑/↓ navigate · enter run · esc close"))
+	hints, hits := renderHints(p.footerHints(inner), inner, p.hoverHint)
+	b.WriteString(hints)
 
-	return b.String(), lipgloss.Height(header)
+	return b.String(), lipgloss.Height(header), hits
+}
+
+// footerHints are the key hints under the commands for a line width cells
+// wide, worded like every footer: moving the selection (not clickable: a
+// click could not tell which way), and the keys the root's palette
+// handling acts on, enter running the selected command and the cancel key
+// closing the palette. When they do not all fit (a narrow screen, a long
+// translation), hints go from the front, moving the selection first, then
+// running (a click on a command runs it too), so that how to close the
+// palette stays in sight.
+func (p *CommandPalette) footerHints(width int) []keyHint {
+	hints := hintsFromEntries([]helpEntry{
+		helpItem("", "↑/↓", t("key_hints.navigate")),
+		helpItem("", keyEnter, t("key_hints.run")),
+		helpItem("", cancelKey(), t("key_hints.close")),
+	})
+	for len(hints) > 1 {
+		if hits, _ := layoutHints(hints, width); len(hits) == len(hints) {
+			break
+		}
+		hints = hints[1:]
+	}
+	return hints
 }
 
 // visibleRows returns how many command rows are drawn.
@@ -259,10 +304,11 @@ func (p *CommandPalette) visibleRows() int {
 }
 
 // box renders the framed palette and returns the box row of the first
-// command. When more commands match than fit, a scrollbar replaces the right
-// border next to the command rows.
-func (p *CommandPalette) box() (string, int) {
-	body, firstRow := p.content()
+// command and where the key hints are drawn on their line. When more
+// commands match than fit, a scrollbar replaces the right border next to
+// the command rows.
+func (p *CommandPalette) box() (string, int, []hintHit) {
+	body, firstRow, hits := p.content()
 	frame := p.frameStyle()
 	box := frame.Render(body)
 	firstRow += frame.GetBorderTopSize() + frame.GetPaddingTop()
@@ -270,26 +316,26 @@ func (p *CommandPalette) box() (string, int) {
 	p.scroll.Total, p.scroll.Visible = len(p.filtered), paletteMaxVisible
 	p.scroll.Offset, p.scroll.Height = p.top, p.visibleRows()
 	if !p.scroll.Needed() {
-		return box, firstRow
+		return box, firstRow, hits
 	}
 	lines := strings.Split(box, "\n")
 	for i, cell := range p.scroll.Render() {
 		line := lines[firstRow+i]
 		lines[firstRow+i] = ansi.Truncate(line, ansi.StringWidth(line)-1, "") + cell
 	}
-	return strings.Join(lines, "\n"), firstRow
+	return strings.Join(lines, "\n"), firstRow, hits
 }
 
 // View renders the palette box on its own (without the background).
 func (p *CommandPalette) View() string {
-	box, _ := p.box()
+	box, _, _ := p.box()
 	return box
 }
 
 // layout renders the box and places it centered on a screenW × screenH
 // screen, exactly where Render's overlay.Center draws it.
 func (p *CommandPalette) layout(screenW, screenH int) (string, paletteGeometry) {
-	box, firstRow := p.box()
+	box, firstRow, hits := p.box()
 	frame := p.frameStyle()
 	g := paletteGeometry{valid: true, width: lipgloss.Width(box), height: lipgloss.Height(box), scrollX: -1}
 	g.left = max(0, (screenW-g.width)/2)
@@ -301,6 +347,10 @@ func (p *CommandPalette) layout(screenW, screenH int) (string, paletteGeometry) 
 	if p.scroll.Needed() {
 		g.scrollX = g.left + g.width - 1
 	}
+	// The hints are the body's last line.
+	g.hintsX = g.rowX0
+	g.hintsY = g.top + g.height - frame.GetBorderBottomSize() - frame.GetPaddingBottom() - 1
+	g.hints = hits
 	return box, g
 }
 
@@ -326,6 +376,20 @@ func (p *CommandPalette) ClickAt(x, y int) (hit, inside bool) {
 	}
 	p.cursor = g.first + row
 	return true, true
+}
+
+// PressHintAt returns the command a click at screen cell (x, y) runs when
+// it lands on a clickable key hint under the commands, nil anywhere else.
+// The command presses the hint's key (see HintPressMsg), which the root
+// handles as the typed key: enter runs the selected command, the cancel
+// key closes the palette. Like ClickAt it hit-tests the box centered on
+// the screen the palette was sized to.
+func (p *CommandPalette) PressHintAt(x, y int) tea.Cmd {
+	g := p.sizedGeometry()
+	if i := g.hintAt(x, y); i >= 0 {
+		return hintPressCmd(g.hints[i].Press)
+	}
+	return nil
 }
 
 // sizedGeometry is the palette's placement on the screen it was sized to,
@@ -360,12 +424,16 @@ func (p *CommandPalette) scrollTo(offset int) {
 
 // HoverAt follows the pointer at screen cell (x, y), as last drawn by Render:
 // over a command it moves the cursor there, the way VS Code's palette
-// follows the mouse, and over the scrollbar it highlights the thumb.
-// (-1, -1) means the pointer left. It reports whether the palette needs
-// redrawing.
+// follows the mouse, and over the scrollbar or a clickable key hint it
+// highlights that. (-1, -1) means the pointer left. It reports whether
+// the palette needs redrawing.
 func (p *CommandPalette) HoverAt(x, y int) bool {
 	p.pointer.set(x, y)
 	changed := p.scroll.SetHovered(p.geom.onScrollbar(x, y))
+	if hint := p.geom.hintAt(x, y); hint != p.hoverHint {
+		p.hoverHint = hint
+		changed = true
+	}
 	row, ok := p.geom.rowAt(x, y)
 	if !ok {
 		return changed
@@ -378,13 +446,14 @@ func (p *CommandPalette) HoverAt(x, y int) bool {
 	return true
 }
 
-// PointerShape returns "pointer" while the pointer is over a command or the
-// scrollbar, which are clickable.
+// PointerShape returns "pointer" while the pointer is over a command, the
+// scrollbar or a clickable key hint.
 func (p *CommandPalette) PointerShape() string {
 	if !p.pointer.inside {
 		return ""
 	}
-	if _, ok := p.geom.rowAt(p.pointer.x, p.pointer.y); ok || p.geom.onScrollbar(p.pointer.x, p.pointer.y) {
+	x, y := p.pointer.x, p.pointer.y
+	if _, ok := p.geom.rowAt(x, y); ok || p.geom.onScrollbar(x, y) || p.geom.hintAt(x, y) >= 0 {
 		return "pointer"
 	}
 	return ""

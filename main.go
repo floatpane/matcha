@@ -533,8 +533,10 @@ func printVersion() {
 type fullscreenModel struct {
 	tea.Model
 	// pointerKnown is false until the pointer is seen and again after a key
-	// press, which hides it the way terminals do while typing.
-	pointerKnown bool
+	// press, which hides it the way terminals do while typing. pointerX and
+	// pointerY are where it was last seen.
+	pointerKnown       bool
+	pointerX, pointerY int
 	// shapes keeps the terminal's pointer shape (OSC 22) in step with the
 	// screen's PointerShape.
 	shapes tui.PointerShapes
@@ -575,12 +577,14 @@ func (m *fullscreenModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A pointer move without a button is hover: as in the main
 		// application, screens get it through Hover, never in Update.
 		if msg.Button == tea.MouseNone {
-			m.pointerKnown = true
+			m.seePointer(msg.X, msg.Y)
 			if !m.hover(msg.X, msg.Y) {
 				m.reuseView = true
 			}
 			return m, m.pointerShapeCmd()
 		}
+	case tui.HintPressMsg:
+		return m, m.pressHint(msg.Key)
 	case tea.KeyPressMsg:
 		m.pointerKnown = false
 		m.hover(-1, -1)
@@ -593,12 +597,30 @@ func (m *fullscreenModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		tui.RebuildStyles()
 		return m, nil
 	}
-	if _, ok := msg.(tea.MouseMsg); ok {
-		m.pointerKnown = true
+	if mouse, ok := msg.(tea.MouseMsg); ok {
+		m.seePointer(mouse.Mouse().X, mouse.Mouse().Y)
 	}
 	var cmd tea.Cmd
 	m.Model, cmd = m.Model.Update(msg)
 	return m, tea.Batch(cmd, m.pointerShapeCmd())
+}
+
+// seePointer records where a mouse event saw the pointer.
+func (m *fullscreenModel) seePointer(x, y int) {
+	m.pointerKnown, m.pointerX, m.pointerY = true, x, y
+}
+
+// pressHint handles a key pressed by clicking a key hint as the main
+// application does: the screen gets the key as typed, but the pointer is
+// still over the hint, so instead of hiding it the screen is hovered where
+// it rests, lighting up what now lies under it.
+func (m *fullscreenModel) pressHint(key tea.KeyPressMsg) tea.Cmd {
+	var cmd tea.Cmd
+	m.Model, cmd = m.Model.Update(key)
+	if m.pointerKnown {
+		m.hover(m.pointerX, m.pointerY)
+	}
+	return tea.Batch(cmd, m.pointerShapeCmd())
 }
 
 // hover tells the screen where the pointer is, (-1, -1) when it is hidden,

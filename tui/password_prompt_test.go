@@ -173,11 +173,8 @@ func TestPasswordPromptFooterHints(t *testing.T) {
 		t.Fatal("pointer over a hint should be a hand")
 	}
 	_, cmd := p.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
-	if cmd == nil {
-		t.Fatal("clicking the enter hint should press enter")
-	}
-	if key, ok := cmd().(tea.KeyPressMsg); !ok || key.String() != keyEnter {
-		t.Fatalf("click pressed %v, want enter", cmd())
+	if key := hintKey(t, cmd); key.String() != keyEnter {
+		t.Fatalf("click pressed %q, want enter", key.String())
 	}
 	if !p.Hover(-1, -1) {
 		t.Fatal("the pointer leaving should redraw")

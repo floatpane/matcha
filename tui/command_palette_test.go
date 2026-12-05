@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/i18n"
 )
 
 // TestCommandPaletteRenderKeepsBackgroundOnBoxRows verifies the palette is drawn
@@ -223,5 +225,158 @@ func TestCommandPaletteScrollbar(t *testing.T) {
 	}
 	if !p.EndDrag() || p.DragTo(g.rowY0+g.rows-1) {
 		t.Fatal("motion after the drag ended should not scroll")
+	}
+}
+
+// TestCommandPaletteHintLine checks the key hints under the commands: worded
+// with the shared key_hints texts and drawn by renderHints like every other
+// footer. "enter: run" and "esc: close" can be clicked: the pointer over
+// them lights them up and turns into the hand, and a click presses the key.
+// "↑/↓: navigate" cannot, as a click could not tell which way to move.
+func TestCommandPaletteHintLine(t *testing.T) {
+	p := NewCommandPalette(paletteCommands(3), 100, 30)
+	frame := p.Render("", 100, 30)
+	if line, _ := renderHints(p.footerHints(p.boxWidth()), p.boxWidth(), -1); !strings.Contains(frame, line) {
+		t.Fatalf("the hint line is not drawn like the other footers: %q", ansi.Strip(frame))
+	}
+	if !strings.Contains(ansi.Strip(frame), "↑/↓: navigate • enter: run • esc: close") {
+		t.Fatalf("the hint line is worded %q", ansi.Strip(frame))
+	}
+
+	for _, tc := range []struct {
+		label, press string
+		hint         int
+	}{
+		{"↑/↓: navigate", "", -1},
+		{"enter: run", "enter", 1},
+		{"esc: close", "esc", 2},
+	} {
+		x, y := cellOf(t, frame, tc.label)
+		x++ // inside the hint, not on its first cell
+		changed := p.HoverAt(x, y)
+		shape, cmd := p.PointerShape(), p.PressHintAt(x, y)
+		hovered := p.Render("", 100, 30)
+		if tc.press == "" {
+			if changed || shape != "" || cmd != nil || hovered != frame {
+				t.Errorf("%s: hover changed %v, pointer %q, click %v; it cannot be clicked", tc.label, changed, shape, cmd != nil)
+			}
+			continue
+		}
+		if !changed || shape != "pointer" {
+			t.Errorf("%s: hover changed %v, pointer %q; want it lit with the hand pointer", tc.label, changed, shape)
+		}
+		if lit := styleHint(p.footerHints(p.boxWidth())[tc.hint], true); !strings.Contains(hovered, lit) {
+			t.Errorf("%s: the hovered hint is not drawn in the accent", tc.label)
+		}
+		if got := hintKey(t, cmd); got.String() != tc.press {
+			t.Errorf("%s: a click pressed %q, want %q", tc.label, got.String(), tc.press)
+		}
+	}
+	if !p.HoverAt(-1, -1) || p.PointerShape() != "" || p.hoverHint != -1 {
+		t.Fatal("the pointer leaving should put out the lit hint")
+	}
+	if cmd := p.PressHintAt(0, 0); cmd != nil {
+		t.Fatal("a click outside the hints pressed a key")
+	}
+}
+
+// TestCommandPaletteHintsFollowTheLanguageAndKeys checks that the hint line
+// is translated in every language and names the configured cancel key,
+// which is what closes the palette.
+func TestCommandPaletteHintsFollowTheLanguageAndKeys(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
+	for _, lang := range i18n.GetManager().AvailableLanguages() {
+		if err := i18n.GetManager().SetLanguage(lang); err != nil {
+			t.Fatal(err)
+		}
+		p := NewCommandPalette(paletteCommands(1), 100, 30)
+		hints := p.footerHints(p.boxWidth())
+		if len(hints) != 3 {
+			t.Fatalf("%s: %d hints fit the widest palette, want all 3", lang, len(hints))
+		}
+		for i, key := range []string{"key_hints.navigate", "key_hints.run", "key_hints.close"} {
+			if desc := i18nT(key); desc == "" || desc == key || hints[i].Desc != desc {
+				t.Errorf("%s: hint %d says %q, want %s translated (%q)", lang, i, hints[i].Desc, key, desc)
+			}
+		}
+	}
+
+	if err := i18n.GetManager().SetLanguage("en"); err != nil {
+		t.Fatal(err)
+	}
+	orig := config.Keybinds
+	t.Cleanup(func() { config.Keybinds = orig })
+	config.Keybinds.Global.Cancel = "ctrl+g"
+	p := NewCommandPalette(paletteCommands(1), 100, 30)
+	frame := p.Render("", 100, 30)
+	x, y := cellOf(t, frame, "ctrl+g: close")
+	if got := hintKey(t, p.PressHintAt(x, y)); got.String() != "ctrl+g" {
+		t.Fatalf("the close hint pressed %q, want the configured cancel key", got.String())
+	}
+}
+
+// TestCommandPaletteContentIsCentered checks that the input, the divider
+// and the command rows stay as far from the right border as from the left
+// one (the input draws a cell more than its width, which pushed the box a
+// cell wider than its content), and that the hint line, cut short on a
+// narrow screen, keeps the box on the screen.
+func TestCommandPaletteContentIsCentered(t *testing.T) {
+	for _, size := range [][2]int{{120, 36}, {80, 24}, {38, 20}} {
+		w, h := size[0], size[1]
+		p := NewCommandPalette(paletteCommands(3), w, h)
+		frame := p.Render("", w, h)
+		if p.geom.width > w {
+			t.Errorf("%dx%d: the box is %d cells wide, wider than the screen", w, h, p.geom.width)
+		}
+		lines := strings.Split(ansi.Strip(frame), "\n")
+		_, inputY := cellOf(t, frame, "Type a command")
+		divider := ansi.Cut(lines[inputY+1], p.geom.left+1, p.geom.left+p.geom.width-1)
+		lead := len(divider) - len(strings.TrimLeft(divider, " "))
+		trail := len(divider) - len(strings.TrimRight(divider, " "))
+		if lead != trail || lead == 0 {
+			t.Errorf("%dx%d: the divider is padded %d cells on the left and %d on the right: %q", w, h, lead, trail, divider)
+		}
+		for row := range 3 {
+			_, y := cellOf(t, frame, fmt.Sprintf("Command %d", row))
+			line := ansi.Cut(lines[y], p.geom.left+1, p.geom.left+p.geom.width-1)
+			if got := len(line) - len(strings.TrimRight(line, " ")); got != trail {
+				t.Errorf("%dx%d: command row %d ends %d cells from the border, the divider %d", w, h, row, got, trail)
+			}
+		}
+		if got := p.input.Width() + ansi.StringWidth(p.input.Prompt) + 1; got != ansi.StringWidth(divider)-lead-trail {
+			t.Errorf("%dx%d: the input takes %d cells, the divider %d", w, h, got, ansi.StringWidth(divider)-lead-trail)
+		}
+		for _, hint := range []string{"enter: run", "esc: close"} {
+			if !strings.Contains(ansi.Strip(frame), hint) {
+				t.Errorf("%dx%d: the hint line lost %q", w, h, hint)
+			}
+		}
+	}
+}
+
+// TestCommandPaletteNarrowHintsKeepTheWayOut checks the hint line of a
+// palette too narrow for all its hints: the navigation hint, which cannot
+// be clicked, goes first, and in every language how to close the palette
+// stays drawn and clickable, however narrow the palette gets.
+func TestCommandPaletteNarrowHintsKeepTheWayOut(t *testing.T) {
+	p := NewCommandPalette(paletteCommands(3), 44, 20)
+	frame := ansi.Strip(p.Render("", 44, 20))
+	if strings.Contains(frame, "navigate") || !strings.Contains(frame, "enter: run • esc: close") {
+		t.Fatalf("44 columns: the hint line is not just run and close: %q", frame)
+	}
+
+	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
+	for _, lang := range i18n.GetManager().AvailableLanguages() {
+		if err := i18n.GetManager().SetLanguage(lang); err != nil {
+			t.Fatal(err)
+		}
+		const w, h = 38, 20 // the narrowest palette
+		p := NewCommandPalette(paletteCommands(3), w, h)
+		frame := p.Render("", w, h)
+		closeHint := cancelKey() + ": " + i18nT("key_hints.close")
+		x, y := cellOf(t, frame, closeHint)
+		if got := hintKey(t, p.PressHintAt(x+1, y)); got.String() != cancelKey() {
+			t.Errorf("%s: the close hint pressed %q, want %q", lang, got.String(), cancelKey())
+		}
 	}
 }

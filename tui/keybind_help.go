@@ -77,8 +77,10 @@ func navArrowsLabel() string {
 	return joinKeys("↑", "↓", up, down)
 }
 
-// navVimLabel describes up/down navigation by the configured keys themselves,
-// matching the "j/k" wording used by the folder overlays.
+// navVimLabel describes up/down navigation by the configured keys themselves
+// ("j/k"), for help text that uses the {NavVim} placeholder (a plugin's
+// text override may). The built-in help words list navigation with
+// navArrowsLabel, the same on every screen.
 func navVimLabel() string {
 	kb := config.Keybinds
 	return joinKeys(kbKey(kb.Global.NavDown, "j"), kbKey(kb.Global.NavUp, "k"))

@@ -126,10 +126,7 @@ func TestFilePickerFooterHintsClickable(t *testing.T) {
 		t.Fatal("the esc hint should take the hover and the pointer hand")
 	}
 	_, cmd := fp.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-	if cmd == nil {
-		t.Fatal("clicking the esc hint should press esc")
-	}
-	_, cmd = fp.Update(cmd())
+	_, cmd = fp.Update(hintKey(t, cmd))
 	if cmd == nil {
 		t.Fatal("esc should cancel the picker")
 	}
@@ -148,10 +145,11 @@ func TestSaveFilePickerClickEditsFilename(t *testing.T) {
 		t.Fatal("the filename row should take the hover and the pointer hand")
 	}
 	_, cmd := sp.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-	if cmd == nil {
-		t.Fatal("clicking the filename should press s")
+	if key := hintKey(t, cmd); key.String() != "s" {
+		t.Fatalf("clicking the filename pressed %q, want s", key.String())
+	} else {
+		sp.Update(key)
 	}
-	sp.Update(cmd())
 	if !sp.editingFilename {
 		t.Fatal("clicking the filename should start editing it")
 	}
@@ -209,10 +207,7 @@ func TestPickerTinyScreenKeyHelp(t *testing.T) {
 		}
 		x, y := cellOf(t, view, "esc")
 		_, cmd := fp.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-		if cmd == nil {
-			t.Fatalf("%s: a click on the drawn esc should press it", name)
-		}
-		if _, cmd = fp.Update(cmd()); cmd == nil {
+		if _, cmd = fp.Update(hintKey(t, cmd)); cmd == nil {
 			t.Fatalf("%s: esc should cancel the picker", name)
 		}
 		if _, ok := cmd().(CancelFilePickerMsg); !ok {

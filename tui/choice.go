@@ -254,19 +254,9 @@ func (m Choice) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		return m.open(i)
 	}
 	if i := l.hintAt(msg.X, msg.Y); i >= 0 {
-		return m, pressKey(l.hints[i].Press)
+		return m, hintPressCmd(l.hints[i].Press)
 	}
 	return m, nil
-}
-
-// pressKey returns a command that presses key as if it was typed, or nil when
-// key names no key (an unclickable hint).
-func pressKey(key string) tea.Cmd {
-	press, ok := keyPressFromString(key)
-	if !ok {
-		return nil
-	}
-	return func() tea.Msg { return press }
 }
 
 // handleUpdateNotice records an update notification from another package

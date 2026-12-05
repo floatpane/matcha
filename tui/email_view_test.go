@@ -611,12 +611,9 @@ func TestEmailViewHintClickPressesItsKey(t *testing.T) {
 	ev := NewEmailView(layoutEmailWithExtras(), 0, 100, 30, MailboxInbox, true)
 	x, y := cellOf(t, ev.View().Content, "archive")
 	_, cmd := ev.Update(leftClick(x, y))
-	if cmd == nil {
-		t.Fatal("a click on the archive hint did nothing")
-	}
-	press, ok := cmd().(tea.KeyPressMsg)
-	if !ok || press.String() != "a" {
-		t.Fatalf("the hint pressed %#v, want a", cmd())
+	press := hintKey(t, cmd)
+	if press.String() != "a" {
+		t.Fatalf("the hint pressed %q, want a", press.String())
 	}
 	if _, cmd = ev.Update(press); cmd == nil {
 		t.Fatal("the pressed key did nothing")

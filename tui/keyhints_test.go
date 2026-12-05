@@ -13,6 +13,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/i18n"
 )
 
 // sampleHelpEntries mixes icons, slash-joined labels and plain keys, like
@@ -43,6 +45,9 @@ func TestRenderHintsMatchesJoinHelpText(t *testing.T) {
 	}
 }
 
+// TestRenderHintsHitsCoverEachHint checks that every drawn hint has its
+// span, and that hintAt finds the clickable ones there and never the
+// navigation hint, which a click cannot press.
 func TestRenderHintsHitsCoverEachHint(t *testing.T) {
 	entries := sampleHelpEntries()
 	styled, hits := renderHints(hintsFromEntries(entries), 0, -1)
@@ -52,16 +57,20 @@ func TestRenderHintsHitsCoverEachHint(t *testing.T) {
 		if want := entries[i].String(); got != want {
 			t.Errorf("hit %d covers %q, want %q", i, got, want)
 		}
+		want := i
+		if hit.Press == "" {
+			want = -1
+		}
 		for x := hit.X0; x < hit.X1; x++ {
-			if hintAt(hits, x) != i {
-				t.Fatalf("hintAt(%d) = %d, want %d", x, hintAt(hits, x), i)
+			if hintAt(hits, x) != want {
+				t.Fatalf("hintAt(%d) = %d, want %d", x, hintAt(hits, x), want)
 			}
 		}
 	}
 	if hintAt(hits, hits[0].X1) != -1 {
 		t.Fatal("the separator after a hint should not be clickable")
 	}
-	wantPress := []string{"r", "up", "ctrl+j", "esc", "/"}
+	wantPress := []string{"r", "", "ctrl+j", "esc", "/"}
 	for i, hit := range hits {
 		if hit.Press != wantPress[i] {
 			t.Errorf("hint %d presses %q, want %q", i, hit.Press, wantPress[i])
@@ -118,7 +127,7 @@ func TestLayoutHintsMatchesRenderHints(t *testing.T) {
 func TestRenderHintsHighlightsHoveredHint(t *testing.T) {
 	hints := hintsFromEntries(sampleHelpEntries())
 	idle, _ := renderHints(hints, 0, -1)
-	hovered, _ := renderHints(hints, 0, 1)
+	hovered, _ := renderHints(hints, 0, 2)
 	if idle == hovered {
 		t.Fatal("hovering a hint should change its color")
 	}
@@ -160,18 +169,24 @@ func TestHintsFromHelp(t *testing.T) {
 	}{
 		{"separated", "r: reply • ↑/↓: navigate • esc: back", []keyHint{
 			{Key: "r", Desc: "reply", Press: "r"},
-			{Key: "↑/↓", Desc: "navigate", Press: "up"},
+			{Key: "↑/↓", Desc: "navigate"},
 			{Key: "esc", Desc: "back", Press: "esc"},
 		}},
 		{"text without a key", "Markdown/HTML • tab/shift+tab: navigate • ctrl+e: $EDITOR", []keyHint{
 			{Desc: "Markdown/HTML"},
-			{Key: "tab/shift+tab", Desc: "navigate", Press: "tab"},
+			{Key: "tab/shift+tab", Desc: "navigate"},
 			{Key: "ctrl+e", Desc: "$EDITOR", Press: "ctrl+e"},
 		}},
 		{"overlay", "j/k: navigate  enter: move  esc: cancel", []keyHint{
-			{Key: "j/k", Desc: "navigate", Press: "j"},
+			{Key: "j/k", Desc: "navigate"},
 			{Key: "enter", Desc: "move", Press: "enter"},
 			{Key: "esc", Desc: "cancel", Press: "esc"},
+		}},
+		{"navigation keys", "right/enter: select • ctrl+n/ctrl+p: navigate • tab: navigate • 1-4: jump", []keyHint{
+			{Key: "right/enter", Desc: "select", Press: "right"},
+			{Key: "ctrl+n/ctrl+p", Desc: "navigate"},
+			{Key: "tab", Desc: "navigate", Press: "tab"},
+			{Key: "1-4", Desc: "jump"},
 		}},
 		{"labels naming no key", "entrée: ouvrir • enter on +: add • d: delete", []keyHint{
 			{Key: "entrée", Desc: "ouvrir"},
@@ -192,7 +207,7 @@ func TestHintsFromHelp(t *testing.T) {
 
 // TestHintsFromTranslatedHelpKeepTheirText checks that views whose help is
 // one translated template line draw exactly that text as hints, every
-// keyed fragment clickable.
+// keyed fragment clickable but the one about moving about.
 func TestHintsFromTranslatedHelpKeepTheirText(t *testing.T) {
 	for _, name := range []string{"composer.help", "marketplace.help", "email_view.help", "password_prompt.help"} {
 		text := keybindHelp(name)
@@ -202,14 +217,33 @@ func TestHintsFromTranslatedHelpKeepTheirText(t *testing.T) {
 			t.Errorf("%s: hints draw %q, want %q", name, got, text)
 		}
 		for i, hint := range hints {
-			if hint.Key != "" && hits[i].Press == "" {
-				t.Errorf("%s: hint %q cannot be clicked", name, hintText(hint))
+			moves := hint.Desc == i18nT("key_hints.navigate")
+			if hint.Key != "" && (hits[i].Press == "") != moves {
+				t.Errorf("%s: hint %q presses %q", name, hintText(hint), hits[i].Press)
 			}
 		}
 	}
 	overlay := hintsFromHelp(keybindHelp("folder_inbox.help"))
-	if len(overlay) != 3 || overlay[1].Press != "enter" || overlay[2].Press != "esc" {
-		t.Errorf("folder overlay help = %+v, want three clickable hints", overlay)
+	if len(overlay) != 3 || overlay[0].Press != "" || overlay[1].Press != "enter" || overlay[2].Press != "esc" {
+		t.Errorf("folder overlay help = %+v, want its enter and cancel hints clickable", overlay)
+	}
+}
+
+// TestListHelpWordsNavigationWithArrows checks that the lists whose help is
+// a translated template (the marketplace, the folder move overlay) say how
+// to move about the way every other screen does, with the arrows, in every
+// language, now that they take the arrows as well as the configured keys.
+func TestListHelpWordsNavigationWithArrows(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
+	for _, lang := range i18n.GetManager().AvailableLanguages() {
+		if err := i18n.GetManager().SetLanguage(lang); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"marketplace.help", "folder_inbox.help"} {
+			if hints := hintsFromHelp(keybindHelp(name)); len(hints) == 0 || hints[0].Key != navArrowsLabel() {
+				t.Errorf("%s %s: help starts %+v, want the %q navigation hint", lang, name, hints, navArrowsLabel())
+			}
+		}
 	}
 }
 
@@ -265,15 +299,12 @@ func TestPressForLabel(t *testing.T) {
 		"r":             "r",
 		"shift+r":       "shift+r",
 		"ctrl+j/ctrl+k": "ctrl+j",
-		"↑/↓":           "up",
-		"←/→":           "left",
-		"↑/↓/p/n":       "up",
 		"esc/tab":       "esc",
-		"tab/↑/↓":       "tab",
+		"right/enter":   "right",
+		"left/esc":      "left",
 		"/":             "/",
 		"ctrl+/":        "ctrl+/",
 		"//k":           "/",
-		"j/k":           "j",
 		"":              "",
 		"$EDITOR":       "",
 		"rechts/enter":  "enter", // parts naming no key are skipped
@@ -303,8 +334,111 @@ func TestHintsFromBindings(t *testing.T) {
 	if hints[0].Key != "ctrl+s" || hints[0].Desc != "save" || hints[0].Press != "ctrl+s" {
 		t.Errorf("first hint = %+v", hints[0])
 	}
-	if hints[1].Key != "↓/j" || hints[1].Press != "down" {
-		t.Errorf("second hint = %+v, want it to press its first key", hints[1])
+	if hints[1].Key != "↓/j" || hints[1].Press != "" {
+		t.Errorf("second hint = %+v, want the list's navigation not clickable", hints[1])
+	}
+	page := hintsFromBindings([]key.Binding{key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdn", "next page"))})
+	if page[0].Press != "pgdown" {
+		t.Errorf("page hint = %+v, want it to press its first key, which its label does not name", page[0])
+	}
+	tab := hintsFromBindings([]key.Binding{key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "next tab"))})
+	if tab[0].Press != "right" {
+		t.Errorf("tab hint = %+v, want it to press its first key", tab[0])
+	}
+}
+
+// TestNavigationHintsAreNotClickable checks which hints a click can press:
+// a single key can, and so can keys that all move the same way sideways,
+// switching a tab; a label of keys that move about (opposite ways, such
+// as the split's "]/[", or all of them stepping a list up or down)
+// cannot, nor one naming no single key (a range), nor several keys
+// described with the shared navigation text. A hint that cannot be
+// clicked has no hit for hintAt and never lights up.
+func TestNavigationHintsAreNotClickable(t *testing.T) {
+	navigate := i18nT("key_hints.navigate")
+	unclickable := []string{
+		"↑/↓", "←/→", "j/k", "k/j", "up/down", "left/right", "pgup/pgdown", "h/l",
+		"shift+tab/tab", "tab/shift+tab", "↑/k", "↓/j", "↑/↓/p/n", "tab/↑/↓", "1-4", "1-9",
+		"]/[", "[/]",
+	}
+	for _, label := range unclickable {
+		if got := pressForLabel(label); got != "" {
+			t.Errorf("pressForLabel(%q) = %q, want no key", label, got)
+		}
+		hints := []keyHint{{Key: label, Desc: "move", Press: hintPress(label, "move")}}
+		line, hits := renderHints(hints, 0, 0)
+		if hits[0].Press != "" || hintAt(hits, 0) != -1 {
+			t.Errorf("%q: the hint is hit (presses %q)", label, hits[0].Press)
+		}
+		if line != styleHint(hints[0], false) {
+			t.Errorf("%q: the hovered hint lights up", label)
+		}
+	}
+	for _, label := range []string{"enter", "esc", "ctrl+k", "?", "shift+tab", "tab", "up", "↓", "k"} {
+		if got := hintPress(label, navigate); got == "" {
+			t.Errorf("%q: a single key stays clickable, whatever it is described with", label)
+		}
+	}
+	for _, label := range []string{"ctrl+n/ctrl+p", "n/p"} {
+		if got := hintPress(label, navigate); got != "" {
+			t.Errorf("%q described as %q presses %q, want no key", label, navigate, got)
+		}
+	}
+	// The inbox's "←/h: prev tab" and "→/l: next tab" switch the tab one
+	// way: a click presses the arrow.
+	for label, want := range map[string]string{"←/h": "left", "→/l": "right", "left/h": "left"} {
+		if got := hintPress(label, "switch tab"); got != want {
+			t.Errorf("hintPress(%q) = %q, want %q", label, got, want)
+		}
+	}
+
+	// The keys the user bound to moving up and down, to the tabs and to
+	// the split's panes move too.
+	saved := config.Keybinds
+	t.Cleanup(func() { config.Keybinds = saved })
+	config.Keybinds.Global.NavUp, config.Keybinds.Global.NavDown = "p", "n"
+	if got := pressForLabel("↑/p"); got != "" {
+		t.Errorf("pressForLabel(\"↑/p\") with p bound to up = %q, want no key", got)
+	}
+	config.Keybinds.Folder.FocusPreview, config.Keybinds.Folder.FocusInbox = "ctrl+l", "ctrl+h"
+	if got := pressForLabel("ctrl+l/ctrl+h"); got != "" {
+		t.Errorf("pressForLabel(\"ctrl+l/ctrl+h\") bound to the split's panes = %q, want no key", got)
+	}
+	config.Keybinds.Inbox.NextTab = "L"
+	if got := pressForLabel("→/L"); got != "right" {
+		t.Errorf("pressForLabel(\"→/L\") with L bound to the next tab = %q, want right", got)
+	}
+}
+
+// hintKey runs cmd, what a click on a key hint returns, and returns the key
+// it presses: the HintPressMsg the root handles as that key, typed.
+func hintKey(t *testing.T, cmd tea.Cmd) tea.KeyPressMsg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("the click returned no command")
+	}
+	msg := cmd()
+	press, ok := msg.(HintPressMsg)
+	if !ok {
+		t.Fatalf("the click produced %#v, want a HintPressMsg", msg)
+	}
+	return press.Key
+}
+
+// TestHintPressCmd checks the command every clickable hint runs: a
+// HintPressMsg holding the key exactly as typed, and none for a hint that
+// names no key.
+func TestHintPressCmd(t *testing.T) {
+	for _, press := range []string{"enter", "ctrl+k", "shift+tab", "?", "P"} {
+		want, _ := keyPressFromString(press)
+		if got := hintKey(t, hintPressCmd(press)); !reflect.DeepEqual(got, want) || got.String() != press {
+			t.Errorf("hintPressCmd(%q) pressed %#v, want %#v", press, got, want)
+		}
+	}
+	for _, press := range []string{"", "1-4", "entrée", "↑/↓"} {
+		if cmd := hintPressCmd(press); cmd != nil {
+			t.Errorf("hintPressCmd(%q) = %#v, want nil", press, cmd())
+		}
 	}
 }
 

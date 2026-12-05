@@ -92,7 +92,9 @@
       "select": "выбрать",
       "jump": "перейти",
       "commands": "команды",
-      "quit": "выйти"
+      "quit": "выйти",
+      "run": "выполнить",
+      "close": "закрыть"
     },
     "choice": {
       "what_to_do": "Что вы хотите сделать?",
@@ -123,7 +125,7 @@
         "many": "Переместить {count} писем в папку:",
         "other": "Переместить {count} письма в папку:"
       },
-      "help": "{NavVim}: навигация  enter: переместить  {Cancel}: отмена",
+      "help": "{NavArrows}: навигация  enter: переместить  {Cancel}: отмена",
       "help_folders": "tab: следующая папка • shift+tab: предыдущая папка • m: переместить",
       "filter_placeholder": "Фильтр папок...",
       "no_matching_folders": "Нет подходящих папок",
@@ -384,7 +386,7 @@
       "install_confirm": "Установить {title}?",
       "install_author": "автор: {author}",
       "unverified_warning": "Непроверенный автор. Устанавливайте на свой риск.",
-      "help": "{NavVim}: навигация • enter: установить • d: удалить • {Cancel}: назад"
+      "help": "{NavArrows}: навигация • enter: установить • d: удалить • {Cancel}: назад"
     },
     "drafts": {
       "title": "Черновики",

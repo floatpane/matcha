@@ -836,7 +836,7 @@ func (m Marketplace) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		press, _ := keyPressFromString(key)
 		return m.handleKeyPress(press)
 	case mpTargetHint:
-		return m, lsPress(f.hints[target.index].Press)
+		return m, hintPressCmd(f.hints[target.index].Press)
 	case mpTargetScrollbar:
 		bar := f.scrollbar(m.dragState(), true)
 		top, _ := f.scrollPanel(&bar).ScrollTrack()

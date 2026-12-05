@@ -443,7 +443,10 @@ func TestChoiceHoverHighlightsClickableHints(t *testing.T) {
 }
 
 // TestChoiceFooterHintClickPressesKey dispatches a clicked hint's key as a
-// key press, so the root handles it (palette, quit) as if typed.
+// HintPressMsg, so the root handles it (palette, quit) as if typed. The
+// navigation and jump hints name no single key: a click on them does
+// nothing (the navigation hint used to press up, jumping from the first
+// entry to the last).
 func TestChoiceFooterHintClickPressesKey(t *testing.T) {
 	c := newTestChoice(t, 120, 40)
 	content := c.View().Content
@@ -454,20 +457,18 @@ func TestChoiceFooterHintClickPressesKey(t *testing.T) {
 			t.Fatalf("hint %q not drawn on the footer row (row %d)", key, row)
 		}
 		_, cmd := c.Update(leftClick(col, row))
-		if cmd == nil {
-			t.Fatalf("clicking hint %q returned no command", key)
-		}
-		msg, ok := cmd().(tea.KeyPressMsg)
-		if !ok || msg.String() != key {
-			t.Errorf("clicking hint %q yields %#v, want that key press", key, cmd())
+		if got := hintKey(t, cmd); got.String() != key {
+			t.Errorf("clicking hint %q presses %q", key, got.String())
 		}
 	}
-	row, col := lastCellOf(content, "1-4:")
-	if row != footer {
-		t.Fatal("the jump hint is not drawn")
-	}
-	if _, cmd := c.Update(leftClick(col, row)); cmd != nil {
-		t.Error("the jump hint names no single key: a click must do nothing")
+	for _, label := range []string{"1-4:", navArrowsLabel() + ":"} {
+		row, col := lastCellOf(content, label)
+		if row != footer {
+			t.Fatalf("the %q hint is not drawn", label)
+		}
+		if _, cmd := c.Update(leftClick(col, row)); cmd != nil {
+			t.Errorf("the %q hint names no single key: a click must do nothing", label)
+		}
 	}
 }
 
@@ -500,7 +501,7 @@ func TestChoiceFooterKeepsQuitInSight(t *testing.T) {
 		_, cmd := c.Update(leftClick(col, row))
 		if cmd == nil {
 			t.Errorf("%s, %d columns: clicking the quit hint does nothing", lang, width)
-		} else if msg, ok := cmd().(tea.KeyPressMsg); !ok || msg.String() != quitKey {
+		} else if msg, ok := cmd().(HintPressMsg); !ok || msg.Key.String() != quitKey {
 			t.Errorf("%s, %d columns: clicking the quit hint yields %#v", lang, width, cmd())
 		}
 	}

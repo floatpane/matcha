@@ -380,9 +380,9 @@ func (m *Settings) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	case settingsTargetScrollbar:
 		m.pressScrollbar(f, msg.X, msg.Y)
 	case settingsTargetPageHint:
-		return lsPress(f.pageHint(target.index).Press)
+		return hintPressCmd(f.pageHint(target.index).Press)
 	case settingsTargetFooterHint:
-		return lsPress(f.footer[target.index].Press)
+		return hintPressCmd(f.footer[target.index].Press)
 	case settingsTargetDialog:
 		return m.answerDialog(target.index == lsDialogYes)
 	default:

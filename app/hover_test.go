@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/palette"
 	"github.com/floatpane/matcha/tui"
 )
@@ -26,6 +27,9 @@ type hoverView struct {
 	log     []string
 	renders int
 	next    tea.Model
+	// nextKey, when set, is a key that hands over to next too, the way a
+	// screen's back key leaves it.
+	nextKey string
 }
 
 func newHoverView() *hoverView { return &hoverView{row: -1} }
@@ -36,6 +40,9 @@ func (v *hoverView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		v.log = append(v.log, "key "+msg.String())
+		if v.nextKey != "" && msg.String() == v.nextKey && v.next != nil {
+			return v.next, nil
+		}
 	case tea.MouseMsg:
 		v.log = append(v.log, fmt.Sprintf("%T", msg))
 	case switchViewMsg:
@@ -144,6 +151,226 @@ func TestKeyPressClearsHoverFirst(t *testing.T) {
 	}
 	if raw, _ := rawAndQuit(cmd); !strings.Contains(raw, ansi.SetPointerShape("default")) {
 		t.Fatalf("clearing hover should restore the default pointer, wrote %q", raw)
+	}
+}
+
+// TestHintClickKeepsTheHover checks that a key pressed by clicking its key
+// hint is no typing: the pointer still rests on the hint, so the view keeps
+// its hover, is hovered where the pointer rests again once it handled the
+// key, and the hand pointer stays. A typed key still hides both.
+func TestHintClickKeepsTheHover(t *testing.T) {
+	m, v := newHoverModel(t)
+	move(m, 5, 2)
+	_, cmd := m.Update(tui.HintPressMsg{Key: tea.KeyPressMsg{Code: 'x', Text: "x"}})
+	want := []string{"hover 5,2", "key x", "hover 5,2"}
+	if !reflect.DeepEqual(v.log, want) {
+		t.Fatalf("view saw %q, want %q", v.log, want)
+	}
+	if raw, _ := rawAndQuit(cmd); raw != "" {
+		t.Fatalf("a hint click wrote %q; the hand pointer should stay", raw)
+	}
+	if got := m.pointerShape(); got != "pointer" {
+		t.Fatalf("pointer shape %q after a hint click, want the hand pointer", got)
+	}
+
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	want = []string{"hover 5,2", "key x", "hover 5,2", "hover -1,-1", "key y"}
+	if !reflect.DeepEqual(v.log, want) {
+		t.Fatalf("view saw %q, want %q: typing hides the pointer", v.log, want)
+	}
+	if raw, _ := rawAndQuit(cmd); !strings.Contains(raw, ansi.SetPointerShape("default")) {
+		t.Fatalf("typing wrote %q; it should restore the default pointer", raw)
+	}
+}
+
+// TestHintClickThatLeavesTheViewHoversTheNextOne clicks a hint whose key
+// leaves the view, like "esc: back": the view left behind is told the
+// pointer left, and the new view lights up what lies under the pointer
+// without waiting for it to move.
+func TestHintClickThatLeavesTheViewHoversTheNextOne(t *testing.T) {
+	m, first := newHoverModel(t)
+	second := newHoverView()
+	first.next, first.nextKey = second, "esc"
+	move(m, 4, 2)
+	_, cmd := m.Update(tui.HintPressMsg{Key: tea.KeyPressMsg{Code: tea.KeyEscape}})
+	if m.current != second {
+		t.Fatalf("the view did not change: %T", m.current)
+	}
+	if got := first.hovers(); !reflect.DeepEqual(got, []string{"hover 4,2", "hover -1,-1"}) {
+		t.Fatalf("the view left behind got hovers %q; it must be told the pointer left", got)
+	}
+	if got := second.hovers(); !reflect.DeepEqual(got, []string{"hover 4,2"}) {
+		t.Fatalf("the new view got hovers %q, want the resting pointer", got)
+	}
+	if raw, _ := rawAndQuit(cmd); raw != "" || m.pointerShape() != "pointer" {
+		t.Fatalf("after the hint click the pointer is %q (wrote %q), want the hand still", m.pointerShape(), raw)
+	}
+}
+
+// hintQuits presses key by clicking its hint and reports whether that quit.
+func hintQuits(m *Model, key string) bool {
+	m.quitting, m.finalQuit = false, nil
+	_, cmd := m.Update(tui.HintPressMsg{Key: palette.KeyMsgFromBinding(key)})
+	return m.quitting || producesQuit(cmd)
+}
+
+// TestHintClickPressesTheRootKeys checks that a key pressed by clicking its
+// hint reaches the root's own keys as the typed key does: the command
+// palette key opens the palette, ctrl+c quits, and a configured quit key
+// that can be typed quits only on the screens where typing it would.
+func TestHintClickPressesTheRootKeys(t *testing.T) {
+	orig := config.Keybinds
+	t.Cleanup(func() { config.Keybinds = orig })
+
+	m, v := newHoverModel(t)
+	m.Update(tui.HintPressMsg{Key: palette.KeyMsgFromBinding(config.Keybinds.Global.CommandPalette)})
+	if !m.palette.IsOpen() {
+		t.Fatal("clicking the command palette hint did not open the palette")
+	}
+	for _, entry := range v.log {
+		if strings.HasPrefix(entry, "key ") {
+			t.Fatalf("the palette key reached the view as well: %q", v.log)
+		}
+	}
+	m.palette.Close()
+	if !hintQuits(m, "ctrl+c") {
+		t.Error("clicking a ctrl+c hint did not quit")
+	}
+
+	config.Keybinds.Global.Quit = "q"
+	m = NewModel(&config.Config{}, nil, nil, false, nil, nil)
+	m.current = tui.NewChoice()
+	if !hintQuits(m, "q") {
+		t.Error("clicking the q quit hint on the home screen did not quit")
+	}
+	m.current = tui.NewLogin(false)
+	if hintQuits(m, "q") {
+		t.Error("q pressed on the login screen goes to its fields as typed; it must not quit")
+	}
+}
+
+// clickHint clicks the key hint drawn as text in the current frame and
+// returns what the click sends: the hint's key, pressed.
+func clickHint(t *testing.T, m *Model, text string) tui.HintPressMsg {
+	t.Helper()
+	x, y := cellOf(t, m.View().Content, text)
+	return keyPressed(t, updateCmd(m, tea.MouseClickMsg{X: x + 1, Y: y, Button: tea.MouseLeft}))
+}
+
+// keyPressed runs cmd and returns the key it presses the way a click does,
+// a tui.HintPressMsg, failing the test when it presses none.
+func keyPressed(t *testing.T, cmd tea.Cmd) tui.HintPressMsg {
+	t.Helper()
+	for _, msg := range runBatch(cmd) {
+		if press, ok := msg.(tui.HintPressMsg); ok {
+			return press
+		}
+	}
+	t.Fatal("no key was pressed")
+	return tui.HintPressMsg{}
+}
+
+// TestPaletteKeyCommandRunWithTheMouseKeepsTheHover runs a palette command
+// that replays a key (Archive, Reply, Refresh, …) with the mouse, by
+// clicking its row and by clicking "enter: run": the view gets the key as
+// typed, but the pointer still rests where it clicked, so the view keeps
+// lighting up what lies under it instead of losing its hover as when
+// typing.
+func TestPaletteKeyCommandRunWithTheMouseKeepsTheHover(t *testing.T) {
+	for _, target := range []string{"Archive", "enter: run"} {
+		m, v := newHoverModel(t)
+		m.palette.Open([]tui.PaletteCommand{{Title: "Archive", Action: palette.KeyAction("a")}}, m.width, m.contentHeight())
+		x, y := cellOf(t, m.View().Content, target)
+		x++
+		move(m, x, y)
+		cmd := updateCmd(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if target == "enter: run" {
+			// The hint presses enter, which the root handles as typed: it
+			// runs the selected command and closes the palette.
+			cmd = updateCmd(m, keyPressed(t, cmd))
+		}
+		if m.palette.IsOpen() {
+			t.Fatalf("%s: running the command left the palette open", target)
+		}
+		m.Update(keyPressed(t, cmd))
+		at := fmt.Sprintf("hover %d,%d", x, y)
+		if want := []string{at, "key a", at}; !reflect.DeepEqual(v.log, want) {
+			t.Errorf("%s: the view saw %q, want %q: the pointer must stay", target, v.log, want)
+		}
+		if !m.pointerKnown {
+			t.Errorf("%s: the command hid the pointer", target)
+		}
+	}
+}
+
+// TestHomeHintClicksReachTheRoot clicks the home screen's footer hints
+// through the root, as the user does: the command palette hint opens the
+// palette, the palette's close hint closes it, and the quit hint quits.
+func TestHomeHintClicksReachTheRoot(t *testing.T) {
+	useFreshHome(t)
+	m := newConfiguredModel(t)
+	if _, ok := m.current.(tui.Choice); !ok {
+		t.Fatalf("expected the home screen, got %T", m.current)
+	}
+	m.Update(clickHint(t, m, "ctrl+k: commands"))
+	if !m.palette.IsOpen() {
+		t.Fatal("clicking the commands hint did not open the palette")
+	}
+	press := clickHint(t, m, "esc: close")
+	if !m.palette.IsOpen() {
+		t.Fatal("the palette closed before the root handled the key")
+	}
+	m.Update(press)
+	if m.palette.IsOpen() {
+		t.Fatal("clicking the close hint did not close the palette")
+	}
+	_, cmd := m.Update(clickHint(t, m, "ctrl+c: quit"))
+	if _, quits := rawAndQuit(cmd); !quits {
+		t.Fatal("clicking the quit hint did not quit")
+	}
+}
+
+// TestPaletteHintClicksThroughTheRoot clicks the palette's key hints
+// through the root: the pointer turns into the hand over the ones that can
+// be clicked, "enter: run" runs the selected command and "esc: close"
+// closes the palette, after which the view under the pointer lights up
+// what lies under it.
+func TestPaletteHintClicksThroughTheRoot(t *testing.T) {
+	m, v := newHoverModel(t)
+	open := func() string {
+		m.palette.Open([]tui.PaletteCommand{{Title: "Only", Action: func() tea.Msg { return "ran" }}}, m.width, m.contentHeight())
+		return m.View().Content
+	}
+	frame := open()
+	x, y := cellOf(t, frame, "enter: run")
+	if raw, _ := rawAndQuit(move(m, x+1, y)); raw != ansi.SetPointerShape("pointer") {
+		t.Fatalf("pointing at the run hint wrote %q, want the hand pointer", raw)
+	}
+	x, y = cellOf(t, frame, "↑/↓: navigate")
+	if raw, _ := rawAndQuit(move(m, x+1, y)); raw != ansi.SetPointerShape("default") {
+		t.Fatalf("pointing at the navigation hint wrote %q, want the default pointer", raw)
+	}
+
+	_, cmd := m.Update(clickHint(t, m, "enter: run"))
+	if m.palette.IsOpen() {
+		t.Fatal("running the command by its hint left the palette open")
+	}
+	ran := false
+	for _, msg := range runBatch(cmd) {
+		ran = ran || msg == tea.Msg("ran")
+	}
+	if !ran {
+		t.Fatal("clicking the run hint did not run the selected command")
+	}
+
+	frame = open()
+	x, y = cellOf(t, frame, "esc: close")
+	m.Update(clickHint(t, m, "esc: close"))
+	if m.palette.IsOpen() {
+		t.Fatal("clicking the close hint did not close the palette")
+	}
+	if got := v.hovers(); len(got) == 0 || got[len(got)-1] != fmt.Sprintf("hover %d,%d", x+1, y) {
+		t.Fatalf("view hovers %q; once the palette closes it must get the resting pointer", got)
 	}
 }
 

@@ -170,7 +170,12 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseClickMsg:
 		m.pressedIn = m.paneAt(msg.X, msg.Y)
 		if m.pressedIn == replyPaneEmail {
+			// The click focuses the email pane, so a footer hint's key
+			// pressed by it comes back from the root to the email pane.
 			m.focusComposer = false
+			if m.emailHintAt(msg.X, msg.Y) {
+				return m, m.emailView.handleMouseClick(msg)
+			}
 			return m, nil
 		}
 		m.focusComposer = true
@@ -243,25 +248,53 @@ func (m *ReplySplitView) routeButton(msg tea.MouseMsg, released bool) tea.Cmd {
 // Hover passes the pointer to the composer while it is over the composer's
 // pane, which sits at the origin so its cells are the composer's own, and
 // takes the composer's hover away when it leaves; over the email pane it
-// brightens that pane's border (see Hoverer). A move without a button held
-// also proves that any press has been released.
+// brightens that pane's border and lights up the email's footer hint under
+// it (see Hoverer). A move without a button held also proves that any
+// press has been released.
 func (m *ReplySplitView) Hover(x, y int) bool {
 	m.pressedIn = replyPaneNone
 	m.pointer.set(x, y)
 	overEmail := m.pointer.inside && m.paneAt(x, y) == replyPaneEmail
 	changed := m.focusComposer && overEmail != m.emailHovered
 	m.emailHovered = overEmail
+	if m.hoverEmailHint(x, y) {
+		changed = true
+	}
 	if !m.pointer.inside || overEmail {
 		x, y = -1, -1
 	}
 	return m.composer.Hover(x, y) || changed
 }
 
-// PointerShape is the composer's shape over its pane, the default over the
-// email (see PointerShaper).
+// hoverEmailHint passes the pointer to the email view while it is over one
+// of the email's footer hints, and takes it away anywhere else: the hints
+// light up as on every footer, while the read-only email's attachments,
+// which take no clicks here, do not. It reports whether the email view's
+// drawing changed.
+func (m *ReplySplitView) hoverEmailHint(x, y int) bool {
+	relaid := m.emailView.syncLayout()
+	if !m.emailHovered || !m.emailHintAt(x, y) {
+		x, y = -1, -1
+	}
+	return m.emailView.Hover(x, y) || relaid
+}
+
+// emailHintAt reports whether screen cell (x, y) holds one of the email
+// pane's clickable footer hints ("back to reply", "toggle images"): a
+// click there presses its key like on every footer.
+func (m *ReplySplitView) emailHintAt(x, y int) bool {
+	ev := m.emailView
+	return ev.targetAt(x-ev.columnOffset, y-ev.rowOffset).kind == emailTargetHint
+}
+
+// PointerShape is the composer's shape over its pane; over the email, the
+// hand over a footer hint and the default elsewhere (see PointerShaper).
 func (m *ReplySplitView) PointerShape() string {
-	if !m.pointer.inside || m.emailHovered {
+	switch {
+	case !m.pointer.inside:
 		return ""
+	case m.emailHovered:
+		return m.emailView.PointerShape()
 	}
 	return m.composer.PointerShape()
 }

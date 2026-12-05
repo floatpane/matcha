@@ -261,3 +261,51 @@ func TestFullscreenRestoresThePointerAfterQuitting(t *testing.T) {
 		t.Fatalf("restoring the pointer wrote %q, want the default shape", out.String())
 	}
 }
+
+// keyScreen is a hoverScreen that logs the keys it gets.
+type keyScreen struct {
+	*hoverScreen
+	keys []string
+}
+
+func (s *keyScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		s.keys = append(s.keys, key.String())
+	}
+	s.hoverScreen.Update(msg)
+	return s, nil
+}
+
+// TestFullscreenHintClickPressesTheKeyAndKeepsTheHover checks that a key
+// hint clicked on a standalone screen, like the marketplace, reaches it as
+// the typed key but is no typing: the screen is hovered again where the
+// pointer rests, and the hand pointer stays.
+func TestFullscreenHintClickPressesTheKeyAndKeepsTheHover(t *testing.T) {
+	screen := &keyScreen{hoverScreen: newHoverScreen()}
+	m := newFullscreenModel(screen)
+	m.Update(motion(1, 2))
+	_, cmd := m.Update(tui.HintPressMsg{Key: tea.KeyPressMsg{Code: tea.KeyEnter}})
+	if !reflect.DeepEqual(screen.keys, []string{"enter"}) {
+		t.Fatalf("the screen got keys %q, want the hint's enter", screen.keys)
+	}
+	if want := []string{"hover 1,2", "hover 1,2"}; !reflect.DeepEqual(screen.hovers, want) {
+		t.Fatalf("hovers = %q, want %q: the pointer still rests on the hint", screen.hovers, want)
+	}
+	if raw := rawWrites(cmd); raw != "" {
+		t.Fatalf("a hint click wrote %q; the hand pointer should stay", raw)
+	}
+
+	// Typing hides the pointer; a click shows where it is again.
+	m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m.Update(tea.MouseClickMsg{X: 3, Y: 2, Button: tea.MouseLeft})
+	_, cmd = m.Update(tui.HintPressMsg{Key: tea.KeyPressMsg{Code: tea.KeyEscape}})
+	if want := []string{"enter", "j", "esc"}; !reflect.DeepEqual(screen.keys, want) {
+		t.Fatalf("the screen got keys %q, want %q", screen.keys, want)
+	}
+	if want := []string{"hover 1,2", "hover 1,2", "hover -1,-1", "hover 3,2"}; !reflect.DeepEqual(screen.hovers, want) {
+		t.Fatalf("hovers = %q, want %q: a hint click hovers where the click was", screen.hovers, want)
+	}
+	if raw := rawWrites(cmd); raw != ansi.SetPointerShape("pointer") {
+		t.Fatalf("a hint click over row 2 wrote %q, want the hand pointer back", raw)
+	}
+}

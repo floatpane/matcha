@@ -474,10 +474,7 @@ func TestLoginFooterHintClick(t *testing.T) {
 		t.Fatal("the pointer over the tab hint should light it and be a hand")
 	}
 	_, cmd := m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
-	if cmd == nil {
-		t.Fatal("clicking the tab hint pressed nothing")
-	}
-	m.Update(cmd())
+	m.Update(hintKey(t, cmd))
 	if m.focusIndex != inputProvider {
 		t.Fatalf("focus = %d after the tab hint, want the provider (%d)", m.focusIndex, inputProvider)
 	}
@@ -560,10 +557,7 @@ func TestLoginPasswordHintFollowsVisibility(t *testing.T) {
 		t.Fatalf("hidden password: hint %q, want %q", got, want)
 	}
 	cmd := clickHint(t, m.layout().screen, "ctrl+v", m.Update)
-	if cmd == nil {
-		t.Fatal("clicking the hint pressed nothing")
-	}
-	m.Update(cmd())
+	m.Update(hintKey(t, cmd))
 	if m.inputs[inputPassword].EchoMode != textinput.EchoNormal {
 		t.Fatal("clicking the hint should show the password")
 	}

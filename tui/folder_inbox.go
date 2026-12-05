@@ -491,7 +491,7 @@ func withFolderContext(cmd tea.Cmd, folder string) tea.Cmd {
 func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 	kb := config.Keybinds
 	if press := m.overlayHit.hintPress(msg); press != "" {
-		return m, inboxKeyCmd(press)
+		return m, hintPressCmd(press)
 	}
 	switch action, idx := m.overlayHit.mouse(msg, m.moveTargetIdx, len(m.moveFolderChoices())); action {
 	case overlayMouseSelect:
@@ -564,7 +564,7 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *FolderInbox) updateJumpOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 	kb := config.Keybinds
 	if press := m.overlayHit.hintPress(msg); press != "" {
-		return m, inboxKeyCmd(press)
+		return m, hintPressCmd(press)
 	}
 	switch action, idx := m.overlayHit.mouse(msg, m.jumpTargetIdx, len(m.getJumpList())); action {
 	case overlayMouseSelect:

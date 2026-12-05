@@ -156,6 +156,47 @@ func TestReplySplitViewKeepsEmailDragsFromTheComposer(t *testing.T) {
 	}
 }
 
+// The email pane's footer hints act like every footer's: the pointer over
+// one lights it up with the hand pointer, and a click focuses the email
+// pane and presses the hint's key, which the root hands back as typed, to
+// the focused email pane: "back to reply" returns to the composer. The
+// read-only email's attachments take neither the pointer nor clicks.
+func TestReplySplitViewEmailHintsPressTheirKey(t *testing.T) {
+	rs, _ := newReplySplit(config.SplitPaneHorizontal, 120, 40, 1)
+	frame := rs.View().Content
+	label := joinKeys(cancelKey(), replySplitSwitchKey) + ": back to reply"
+	x, y := cellOf(t, frame, label)
+	x++
+	rs.Hover(x, y)
+	if rs.emailView.hover.kind != emailTargetHint || rs.PointerShape() != pointerShapeHand {
+		t.Fatalf("hovering %q: email hover %+v, pointer %q; want the hint lit with the hand", label, rs.emailView.hover, rs.PointerShape())
+	}
+	if rs.View().Content == frame {
+		t.Fatalf("hovering %q did not light it up", label)
+	}
+	_, cmd := rs.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	if rs.focusComposer {
+		t.Fatal("a click on the email's hint did not focus the email pane")
+	}
+	press := hintKey(t, cmd)
+	if press.String() != cancelKey() {
+		t.Fatalf("a click on %q pressed %q, want %q", label, press.String(), cancelKey())
+	}
+	rs.Update(press)
+	if !rs.focusComposer {
+		t.Fatal("the hint's key did not return to the reply")
+	}
+
+	ax, ay := cellOf(t, frame, "image.png")
+	rs.Hover(ax, ay)
+	if rs.emailView.hover.kind != emailTargetNone || rs.PointerShape() != "" {
+		t.Fatalf("hovering an attachment: email hover %+v, pointer %q; want neither", rs.emailView.hover, rs.PointerShape())
+	}
+	if _, cmd := rs.Update(tea.MouseClickMsg{X: ax, Y: ay, Button: tea.MouseLeft}); cmd != nil || rs.emailView.focusOnAttachments {
+		t.Fatalf("a click on an attachment acted (command %v, attachments focused %v)", cmd != nil, rs.emailView.focusOnAttachments)
+	}
+}
+
 // The email is framed by a panel whose border shows focus, and the email
 // view is drawn, and its images placed, inside it.
 func TestReplySplitViewEmailPanel(t *testing.T) {

@@ -94,7 +94,9 @@
       "select": "seleccionar",
       "jump": "saltar",
       "commands": "comandos",
-      "quit": "salir"
+      "quit": "salir",
+      "run": "ejecutar",
+      "close": "cerrar"
     },
     "choice": {
       "what_to_do": "¿Qué le gustaría hacer?",
@@ -123,7 +125,7 @@
         "one": "Mover {count} correo a carpeta:",
         "other": "Mover {count} correos a carpeta:"
       },
-      "help": "{NavVim}: navegar  enter: mover  {Cancel}: cancelar",
+      "help": "{NavArrows}: navegar  enter: mover  {Cancel}: cancelar",
       "help_folders": "tab: siguiente carpeta • shift+tab: carpeta anterior • m: mover",
       "filter_placeholder": "Filtrar carpetas...",
       "no_matching_folders": "Ninguna carpeta coincide",
@@ -384,7 +386,7 @@
       "install_confirm": "¿Instalar {title}?",
       "install_author": "por {author}",
       "unverified_warning": "Autor no verificado. Instala bajo tu propia responsabilidad.",
-      "help": "{NavVim}: navegar • enter: instalar • d: eliminar • {Cancel}: atrás"
+      "help": "{NavArrows}: navegar • enter: instalar • d: eliminar • {Cancel}: atrás"
     },
     "drafts": {
       "title": "Borradores",

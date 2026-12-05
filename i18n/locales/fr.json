@@ -90,7 +90,9 @@
       "select": "sélectionner",
       "jump": "aller à",
       "commands": "commandes",
-      "quit": "quitter"
+      "quit": "quitter",
+      "run": "exécuter",
+      "close": "fermer"
     },
     "choice": {
       "what_to_do": "Que souhaitez-vous faire ?",
@@ -117,7 +119,7 @@
         "one": "Déplacer {count} e-mail vers le dossier :",
         "other": "Déplacer {count} e-mails vers le dossier :"
       },
-      "help": "{NavVim}: naviguer  entrée: déplacer  {Cancel}: annuler",
+      "help": "{NavArrows}: naviguer  entrée: déplacer  {Cancel}: annuler",
       "help_folders": "tab: dossier suivant • shift+tab: dossier précédent • m: déplacer",
       "filter_placeholder": "Filtrer les dossiers...",
       "no_matching_folders": "Aucun dossier correspondant",
@@ -376,7 +378,7 @@
       "install_confirm": "Installer {title} ?",
       "install_author": "par {author}",
       "unverified_warning": "Auteur non vérifié. Installation à vos propres risques.",
-      "help": "{NavVim}: naviguer • entrée: installer • d: supprimer • {Cancel}: retour"
+      "help": "{NavArrows}: naviguer • entrée: installer • d: supprimer • {Cancel}: retour"
     },
     "drafts": {
       "title": "Brouillons",

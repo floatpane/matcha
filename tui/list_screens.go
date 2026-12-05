@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	overlay "github.com/floatpane/bubble-overlay"
@@ -118,17 +117,6 @@ func lsButton(label string, focused, hovered bool) string {
 // lsButtonWidth is the width lsButton draws label at.
 func lsButtonWidth(label string) int {
 	return ansi.StringWidth(label) + 2
-}
-
-// lsPress returns the command a click on a key hint runs: it sends the key
-// press the hint names, which the screen then handles exactly like the key.
-// A hint that names no key does nothing.
-func lsPress(press string) tea.Cmd {
-	msg, ok := keyPressFromString(press)
-	if !ok {
-		return nil
-	}
-	return func() tea.Msg { return msg }
 }
 
 // lsWrapHints splits hints into lines of at most width cells as

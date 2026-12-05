@@ -1234,7 +1234,10 @@ func (m *Model) restoreView() {
 // Update handles all incoming Bubble Tea messages and orchestrates the TUI.
 // After every message it reconciles out-of-band images with the new screen
 // and schedules background chores that the handlers flagged. Pointer moves
-// without a button take a fast path instead (see hover).
+// without a button take a fast path instead (see hover). A key pressed by
+// clicking a key hint (tui.HintPressMsg) is handled as that key, except
+// that it leaves the pointer and the hover alone (see notePointer and
+// reconcile).
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer logPanic("update")
 	m.reuseView = false
@@ -1252,8 +1255,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // reconcile runs update and then reconciles out-of-band images with the new
-// screen and schedules the background chores the handlers flagged.
+// screen and schedules the background chores the handlers flagged. A key
+// pressed by clicking a key hint goes through update as the key itself, so
+// the root's own keys (the command palette, quitting), plugin key bindings
+// and the current view handle it exactly as typed; the pointer stayed
+// where it was, so afterwards what lies under it in the changed screen
+// lights up.
 func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
+	hint, clicked := msg.(tui.HintPressMsg)
+	if clicked {
+		msg = hint.Key
+	}
 	var pre tea.Cmd
 	switch msg := msg.(type) {
 	case tui.GraphicsPaintMsg:
@@ -1320,7 +1332,7 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		leave(previous)
 		m.rehover()
-	case m.palette.IsOpen() != paletteOpen:
+	case clicked || m.palette.IsOpen() != paletteOpen:
 		m.rehover()
 	case m.pointerOnToast() != onToast && !m.buttonHeld:
 		// A toast came or went under the pointer. Not while a button is
