@@ -1145,11 +1145,21 @@ func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, suppress boo
 		return nil
 	}
 	m.store.MarkEmailAsReadInStores(uid, accountID)
+	m.markInboxRowRead(uid, accountID)
 	account := m.config.GetAccountByID(accountID)
 	if account != nil {
 		return fetchcmd.MarkEmailAsReadCmd(account, uid, accountID, m.folderName())
 	}
 	return nil
+}
+
+// markInboxRowRead marks an opened email read in the mail screen's list as
+// well, which builds its rows from its own copy of the emails, so the row
+// stops looking unread without waiting for the folder to be fetched again.
+func (m *Model) markInboxRowRead(uid uint32, accountID string) {
+	if m.folderInbox != nil {
+		m.folderInbox.GetInbox().MarkEmailAsRead(uid, accountID)
+	}
 }
 
 func (m *Model) maybeYubiKeyNotification(accountID string, attachments []fetcher.Attachment) tea.Cmd {
@@ -2618,6 +2628,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		pluginSuppressed := m.plugins != nil && m.plugins.TakeAutoReadSuppressed()
 		if !email.IsRead && !pluginSuppressed {
 			m.store.MarkEmailAsReadInStores(msg.UID, msg.AccountID)
+			m.markInboxRowRead(msg.UID, msg.AccountID)
 			account := m.config.GetAccountByID(msg.AccountID)
 			if account != nil {
 				markReadCmd = fetchcmd.MarkEmailAsReadCmd(account, msg.UID, msg.AccountID, bodyFolder)

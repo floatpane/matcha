@@ -65,7 +65,18 @@
       "mark_read": "отметить как прочитанное",
       "mark_unread": "отметить как непрочитанное",
       "help_visual": "v: визуальный режим • d: удалить • a: архивировать",
-      "help_navigation": "j/k: навигация • enter: открыть • r: обновить"
+      "help_navigation": "j/k: навигация • enter: открыть • r: обновить",
+      "threaded": "цепочки",
+      "search_title": "Поиск писем",
+      "searching": "Поиск...",
+      "search_summary": {
+        "one": "{count} результат. Enter — применить, {Cancel} — закрыть.",
+        "few": "{count} результата. Enter — применить, {Cancel} — закрыть.",
+        "many": "{count} результатов. Enter — применить, {Cancel} — закрыть.",
+        "other": "{count} результата. Enter — применить, {Cancel} — закрыть."
+      },
+      "close_thread": "Свернуть цепочку ({count})",
+      "no_matches": "Нет подходящих писем"
     },
     "key_hints": {
       "navigate": "навигация",
@@ -104,7 +115,13 @@
         "other": "Переместить {count} письма в папку:"
       },
       "help": "{NavVim}: навигация  enter: переместить  {Cancel}: отмена",
-      "help_folders": "tab: следующая папка • shift+tab: предыдущая папка • m: переместить"
+      "help_folders": "tab: следующая папка • shift+tab: предыдущая папка • m: переместить",
+      "filter_placeholder": "Фильтр папок...",
+      "no_matching_folders": "Нет подходящих папок",
+      "hint_apply_filter": "применить фильтр",
+      "hint_filter_folders": "фильтр папок",
+      "hint_clear_filter": "сбросить фильтр",
+      "hint_cancel": "отмена"
     },
     "login": {
       "title": "Учётные Записи Электронной Почты",

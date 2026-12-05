@@ -65,7 +65,15 @@
       "mark_read": "标记为已读",
       "mark_unread": "标记为未读",
       "help_visual": "v: 视觉模式 • d: 删除 • a: 存档",
-      "help_navigation": "j/k: 导航 • enter: 打开 • r: 刷新"
+      "help_navigation": "j/k: 导航 • enter: 打开 • r: 刷新",
+      "threaded": "会话视图",
+      "search_title": "搜索邮件",
+      "searching": "正在搜索...",
+      "search_summary": {
+        "other": "{count} 个结果。按 Enter 应用，按 {Cancel} 关闭。"
+      },
+      "close_thread": "收起会话 ({count})",
+      "no_matches": "没有匹配的邮件"
     },
     "key_hints": {
       "navigate": "导航",
@@ -98,7 +106,13 @@
         "other": "将 {count} 封邮件移动到文件夹:"
       },
       "help": "{NavVim}: 导航  enter: 移动  {Cancel}: 取消",
-      "help_folders": "tab: 下一个文件夹 • shift+tab: 上一个文件夹 • m: 移动"
+      "help_folders": "tab: 下一个文件夹 • shift+tab: 上一个文件夹 • m: 移动",
+      "filter_placeholder": "筛选文件夹...",
+      "no_matching_folders": "没有匹配的文件夹",
+      "hint_apply_filter": "应用筛选",
+      "hint_filter_folders": "筛选文件夹",
+      "hint_clear_filter": "清除筛选",
+      "hint_cancel": "取消"
     },
     "login": {
       "title": "电子邮件账户",

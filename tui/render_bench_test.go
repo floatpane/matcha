@@ -35,6 +35,7 @@ func BenchmarkSearchOverlayView(b *testing.B) {
 		}
 	}
 	overlay.results = emails
+	overlay.rows = searchRows(emails)
 	overlay.done = true
 
 	b.ReportAllocs()

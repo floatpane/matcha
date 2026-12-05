@@ -174,7 +174,7 @@ func TestInboxClickSelectsRenderedRow(t *testing.T) {
 				openLayoutPreview(fi, tc.emails[0], "body")
 			}
 			content := fi.View().Content
-			row := rowOf(content, "Sender 5 ·")
+			row := rowOf(content, "Sender 5 ")
 			if row < 0 {
 				t.Fatalf("item not rendered:\n%s", ansi.Strip(content))
 			}
@@ -243,7 +243,7 @@ func TestFolderInboxMouseCmdsAreRunnable(t *testing.T) {
 			if split {
 				openLayoutPreview(fi, emails[0], "body")
 			}
-			row := rowOf(fi.View().Content, "Sender 3 ·")
+			row := rowOf(fi.View().Content, "Sender 3 ")
 			if row < 0 {
 				t.Fatalf("item not rendered:\n%s", ansi.Strip(fi.View().Content))
 			}
@@ -257,6 +257,14 @@ func TestFolderInboxMouseCmdsAreRunnable(t *testing.T) {
 				tea.MouseWheelMsg{X: 2, Y: 3, Button: tea.MouseWheelDown}, // folder sidebar
 				tea.MouseClickMsg{X: 135, Y: 10, Button: tea.MouseLeft},   // right edge (preview when split)
 				tea.MouseWheelMsg{X: 135, Y: 10, Button: tea.MouseWheelDown},
+				tea.MouseMotionMsg{X: x, Y: row},                             // hover a row
+				tea.MouseMotionMsg{X: 2, Y: 3},                               // hover the sidebar
+				tea.MouseClickMsg{X: x, Y: row, Button: tea.MouseLeft},       // press, then drag
+				tea.MouseMotionMsg{X: x, Y: row + 2, Button: tea.MouseLeft},  // drag over the list
+				tea.MouseMotionMsg{X: 2, Y: row + 3, Button: tea.MouseLeft},  // drag out of the pane
+				tea.MouseReleaseMsg{X: 2, Y: row + 3, Button: tea.MouseLeft}, // release elsewhere
+				tea.MouseReleaseMsg{X: x, Y: row, Button: tea.MouseLeft},     // release without a press
+				tea.MouseMotionMsg{X: 135, Y: 10, Button: tea.MouseRight},    // drag with another button
 			} {
 				_, cmd := fi.Update(msg)
 				runAll(t, cmd) // used to panic: wrapInboxCmd wrapped a nil Cmd

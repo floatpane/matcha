@@ -35,6 +35,10 @@ type Panel struct {
 	// Focused draws the border in the focus color and the title in the
 	// accent; Hovered brightens the border of an unfocused panel.
 	Focused, Hovered bool
+	// MutedTitle draws the title in FgMuted, neither bold nor in the accent
+	// even while focused: for a title that is content, such as the subject
+	// of the email a preview shows, rather than the panel's name.
+	MutedTitle bool
 	// Scroll, when set and needed, replaces the right border next to the
 	// content rows it spans (see ScrollTop). The panel owns the track's
 	// height: Render, HitScrollbar and ScrollTrack set Scroll.Height, so the
@@ -150,8 +154,12 @@ func (p Panel) borderColor() color.Color {
 	}
 }
 
-// titleStyle draws the title: bold, in the accent while focused.
+// titleStyle draws the title: bold, in the accent while focused, or plain
+// and muted for a MutedTitle.
 func (p Panel) titleStyle() lipgloss.Style {
+	if p.MutedTitle {
+		return lipgloss.NewStyle().Foreground(ui.FgMuted)
+	}
 	style := lipgloss.NewStyle().Bold(true)
 	if p.Focused {
 		return style.Foreground(ui.AccentStrong)

@@ -65,7 +65,15 @@
       "mark_read": "既読にする",
       "mark_unread": "未読にする",
       "help_visual": "v: ビジュアルモード • d: 削除 • a: アーカイブ",
-      "help_navigation": "j/k: 移動 • enter: 開く • r: 更新"
+      "help_navigation": "j/k: 移動 • enter: 開く • r: 更新",
+      "threaded": "スレッド表示",
+      "search_title": "メールを検索",
+      "searching": "検索中...",
+      "search_summary": {
+        "other": "{count}件の結果。Enterで適用、{Cancel}で閉じる。"
+      },
+      "close_thread": "スレッドを閉じる ({count})",
+      "no_matches": "一致するメールがありません"
     },
     "key_hints": {
       "navigate": "移動",
@@ -98,7 +106,13 @@
         "other": "{count}件のメールをフォルダに移動:"
       },
       "help": "{NavVim}: 移動  enter: 移動  {Cancel}: キャンセル",
-      "help_folders": "tab: 次のフォルダ • shift+tab: 前のフォルダ • m: 移動"
+      "help_folders": "tab: 次のフォルダ • shift+tab: 前のフォルダ • m: 移動",
+      "filter_placeholder": "フォルダを絞り込む...",
+      "no_matching_folders": "一致するフォルダがありません",
+      "hint_apply_filter": "フィルタを適用",
+      "hint_filter_folders": "フォルダを絞り込む",
+      "hint_clear_filter": "フィルタを解除",
+      "hint_cancel": "キャンセル"
     },
     "login": {
       "title": "メールアカウント",

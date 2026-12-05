@@ -65,7 +65,17 @@
       "mark_read": "позначити як прочитане",
       "mark_unread": "позначити як непрочитане",
       "help_visual": "v: візуальний режим • d: видалити • a: архівувати",
-      "help_navigation": "j/k: навігація • enter: відкрити • r: оновити"
+      "help_navigation": "j/k: навігація • enter: відкрити • r: оновити",
+      "threaded": "ланцюжки",
+      "search_title": "Пошук листів",
+      "searching": "Пошук...",
+      "search_summary": {
+        "one": "{count} результат. Enter — застосувати, {Cancel} — закрити.",
+        "few": "{count} результати. Enter — застосувати, {Cancel} — закрити.",
+        "other": "{count} результатів. Enter — застосувати, {Cancel} — закрити."
+      },
+      "close_thread": "Згорнути ланцюжок ({count})",
+      "no_matches": "Немає відповідних листів"
     },
     "key_hints": {
       "navigate": "навігація",
@@ -103,7 +113,13 @@
         "other": "Перемістити {count} листів до теки:"
       },
       "help": "{NavVim}: навігація  enter: перемістити  {Cancel}: скасувати",
-      "help_folders": "tab: наступна тека • shift+tab: попередня тека • m: перемістити"
+      "help_folders": "tab: наступна тека • shift+tab: попередня тека • m: перемістити",
+      "filter_placeholder": "Фільтр тек...",
+      "no_matching_folders": "Немає відповідних тек",
+      "hint_apply_filter": "застосувати фільтр",
+      "hint_filter_folders": "фільтр тек",
+      "hint_clear_filter": "скинути фільтр",
+      "hint_cancel": "скасувати"
     },
     "login": {
       "title": "Облікові записи електронної пошти",

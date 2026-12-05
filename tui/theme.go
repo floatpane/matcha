@@ -66,49 +66,8 @@ func RebuildStyles() {
 	attachmentStyle = lipgloss.NewStyle().PaddingLeft(4).Foreground(t.Secondary)
 	smimeToggleStyle = lipgloss.NewStyle().PaddingLeft(4).Foreground(t.Secondary)
 
-	// inbox.go
-	tabStyle = lipgloss.NewStyle().Padding(0, 2).Foreground(t.SubtleText)
-	activeTabStyle = lipgloss.NewStyle().Padding(0, 2).Foreground(t.Contrast).Background(t.Accent).Bold(true)
-	tabBarStyle = lipgloss.NewStyle().MarginBottom(1)
-	unreadEmailStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	readEmailStyle = lipgloss.NewStyle().Foreground(t.Secondary)
-	visualSelectedStyle = lipgloss.NewStyle().Background(t.AccentDark).Foreground(t.AccentText).PaddingLeft(2)
-	selectedDateStyle = lipgloss.NewStyle().Foreground(t.Accent)
-	inboxCursorStyle = lipgloss.NewStyle().Background(t.Accent).Foreground(t.Contrast).PaddingLeft(2)
-
-	// folder_inbox.go
-	sidebarStyle = lipgloss.NewStyle().
-		Width(sidebarWidth).
-		BorderStyle(lipgloss.NormalBorder()).
-		BorderForeground(t.MutedText).
-		BorderRight(true).
-		PaddingRight(1).
-		PaddingLeft(1)
-	sidebarTitleStyle = lipgloss.NewStyle().
-		Foreground(t.Accent).
-		Bold(true)
-	sidebarSubtitleStyle = lipgloss.NewStyle().Foreground(t.MutedText)
-	folderStyle = lipgloss.NewStyle().Foreground(t.SubtleText)
-	folderUnreadStyle = lipgloss.NewStyle().Bold(true)
-	folderBadgeStyle = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	activeFolderStyle = lipgloss.NewStyle().
-		Background(t.Accent).
-		Foreground(t.Contrast).
-		Bold(true)
-	moveOverlayStyle = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(t.AccentDark).
-		Padding(1, 2)
-	moveOverlayTitleStyle = lipgloss.NewStyle().
-		Foreground(t.Accent).
-		Bold(true).
-		PaddingBottom(1)
-	moveItemStyle = lipgloss.NewStyle().
-		PaddingLeft(1)
-	moveSelectedItemStyle = lipgloss.NewStyle().
-		PaddingLeft(1).
-		Foreground(t.Accent).
-		Bold(true)
+	// inbox_styles.go: the mail screen (inbox, sidebar, folder overlays).
+	rebuildInboxStyles()
 
 	// filepicker.go
 	filePickerItemStyle = lipgloss.NewStyle().PaddingLeft(2)

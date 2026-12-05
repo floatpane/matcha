@@ -65,7 +65,20 @@
       "mark_read": "وضع علامة كمقروء",
       "mark_unread": "وضع علامة كغير مقروء",
       "help_visual": "v: الوضع المرئي • d: حذف • a: أرشفة",
-      "help_navigation": "j/k: التنقل • enter: فتح • r: تحديث"
+      "help_navigation": "j/k: التنقل • enter: فتح • r: تحديث",
+      "threaded": "محادثات",
+      "search_title": "البحث في البريد",
+      "searching": "جاري البحث...",
+      "search_summary": {
+        "zero": "لا توجد نتائج. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "one": "نتيجة واحدة. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "two": "نتيجتان. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "few": "{count} نتائج. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "many": "{count} نتيجة. اضغط Enter للتطبيق و{Cancel} للإغلاق.",
+        "other": "{count} نتيجة. اضغط Enter للتطبيق و{Cancel} للإغلاق."
+      },
+      "close_thread": "إغلاق المحادثة ({count})",
+      "no_matches": "لا توجد رسائل مطابقة"
     },
     "key_hints": {
       "navigate": "التنقل",
@@ -105,7 +118,13 @@
         "other": "نقل {count} رسالة بريد إلكتروني إلى المجلد:"
       },
       "help": "{NavVim}: التنقل  enter: نقل  {Cancel}: إلغاء",
-      "help_folders": "tab: المجلد التالي • shift+tab: المجلد السابق • m: نقل"
+      "help_folders": "tab: المجلد التالي • shift+tab: المجلد السابق • m: نقل",
+      "filter_placeholder": "تصفية المجلدات...",
+      "no_matching_folders": "لا توجد مجلدات مطابقة",
+      "hint_apply_filter": "تطبيق التصفية",
+      "hint_filter_folders": "تصفية المجلدات",
+      "hint_clear_filter": "مسح التصفية",
+      "hint_cancel": "إلغاء"
     },
     "login": {
       "title": "حسابات البريد الإلكتروني",

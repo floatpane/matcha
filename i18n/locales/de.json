@@ -65,7 +65,16 @@
       "mark_read": "als gelesen markieren",
       "mark_unread": "als ungelesen markieren",
       "help_visual": "v: visueller Modus • d: löschen • a: archivieren",
-      "help_navigation": "j/k: navigieren • enter: öffnen • r: aktualisieren"
+      "help_navigation": "j/k: navigieren • enter: öffnen • r: aktualisieren",
+      "threaded": "Konversationen",
+      "search_title": "E-Mails durchsuchen",
+      "searching": "Suche läuft...",
+      "search_summary": {
+        "one": "{count} Ergebnis. Enter zum Übernehmen, {Cancel} zum Schließen.",
+        "other": "{count} Ergebnisse. Enter zum Übernehmen, {Cancel} zum Schließen."
+      },
+      "close_thread": "Konversation schließen ({count})",
+      "no_matches": "Keine passenden E-Mails"
     },
     "key_hints": {
       "navigate": "navigieren",
@@ -100,7 +109,13 @@
         "other": "{count} E-Mails in Ordner verschieben:"
       },
       "help": "{NavVim}: navigieren  enter: verschieben  {Cancel}: abbrechen",
-      "help_folders": "tab: nächster Ordner • shift+tab: vorheriger Ordner • m: verschieben"
+      "help_folders": "tab: nächster Ordner • shift+tab: vorheriger Ordner • m: verschieben",
+      "filter_placeholder": "Ordner filtern...",
+      "no_matching_folders": "Keine passenden Ordner",
+      "hint_apply_filter": "Filter anwenden",
+      "hint_filter_folders": "Ordner filtern",
+      "hint_clear_filter": "Filter löschen",
+      "hint_cancel": "abbrechen"
     },
     "login": {
       "title": "E-Mail-Konten",

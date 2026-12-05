@@ -65,7 +65,16 @@
       "mark_read": "marcar como lido",
       "mark_unread": "marcar como não lido",
       "help_visual": "v: modo visual • d: excluir • a: arquivar",
-      "help_navigation": "j/k: navegar • enter: abrir • r: atualizar"
+      "help_navigation": "j/k: navegar • enter: abrir • r: atualizar",
+      "threaded": "conversas",
+      "search_title": "Buscar e-mails",
+      "searching": "Buscando...",
+      "search_summary": {
+        "one": "{count} resultado. Pressione Enter para aplicar, {Cancel} para fechar.",
+        "other": "{count} resultados. Pressione Enter para aplicar, {Cancel} para fechar."
+      },
+      "close_thread": "Fechar conversa ({count})",
+      "no_matches": "Nenhum e-mail correspondente"
     },
     "key_hints": {
       "navigate": "navegar",
@@ -100,7 +109,13 @@
         "other": "Mover {count} e-mails para pasta:"
       },
       "help": "{NavVim}: navegar  enter: mover  {Cancel}: cancelar",
-      "help_folders": "tab: próxima pasta • shift+tab: pasta anterior • m: mover"
+      "help_folders": "tab: próxima pasta • shift+tab: pasta anterior • m: mover",
+      "filter_placeholder": "Filtrar pastas...",
+      "no_matching_folders": "Nenhuma pasta correspondente",
+      "hint_apply_filter": "aplicar filtro",
+      "hint_filter_folders": "filtrar pastas",
+      "hint_clear_filter": "limpar filtro",
+      "hint_cancel": "cancelar"
     },
     "login": {
       "title": "Contas de E-mail",

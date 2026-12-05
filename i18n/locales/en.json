@@ -70,7 +70,16 @@
       "mark_read": "mark as read",
       "mark_unread": "mark as unread",
       "help_visual": "v: visual mode • d: delete • a: archive",
-      "help_navigation": "j/k: navigate • enter: open • r: refresh"
+      "help_navigation": "j/k: navigate • enter: open • r: refresh",
+      "threaded": "threaded",
+      "search_title": "Search mail",
+      "searching": "Searching...",
+      "search_summary": {
+        "one": "{count} result. Press Enter to apply, {Cancel} to dismiss.",
+        "other": "{count} results. Press Enter to apply, {Cancel} to dismiss."
+      },
+      "close_thread": "Close thread ({count})",
+      "no_matches": "No matching emails"
     },
     "key_hints": {
       "navigate": "navigate",
@@ -109,7 +118,13 @@
         "other": "Move {count} emails to folder:"
       },
       "help": "{NavVim}: navigate  enter: move  {Cancel}: cancel",
-      "help_folders": "tab: next folder • shift+tab: prev folder • m: move"
+      "help_folders": "tab: next folder • shift+tab: prev folder • m: move",
+      "filter_placeholder": "Filter folders...",
+      "no_matching_folders": "No matching folders",
+      "hint_apply_filter": "apply filter",
+      "hint_filter_folders": "filter folders",
+      "hint_clear_filter": "clear filter",
+      "hint_cancel": "cancel"
     },
     "login": {
       "title": "Email Accounts",

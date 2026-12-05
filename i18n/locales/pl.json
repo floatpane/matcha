@@ -65,7 +65,18 @@
       "mark_read": "oznacz jako przeczytane",
       "mark_unread": "oznacz jako nieprzeczytane",
       "help_visual": "v: tryb wizualny • d: usuń • a: archiwizuj",
-      "help_navigation": "j/k: nawigacja • enter: otwórz • r: odśwież"
+      "help_navigation": "j/k: nawigacja • enter: otwórz • r: odśwież",
+      "threaded": "wątki",
+      "search_title": "Szukaj w poczcie",
+      "searching": "Wyszukiwanie...",
+      "search_summary": {
+        "one": "{count} wynik. Enter, aby zastosować, {Cancel}, aby zamknąć.",
+        "few": "{count} wyniki. Enter, aby zastosować, {Cancel}, aby zamknąć.",
+        "many": "{count} wyników. Enter, aby zastosować, {Cancel}, aby zamknąć.",
+        "other": "{count} wyniku. Enter, aby zastosować, {Cancel}, aby zamknąć."
+      },
+      "close_thread": "Zwiń wątek ({count})",
+      "no_matches": "Brak pasujących wiadomości"
     },
     "key_hints": {
       "navigate": "nawigacja",
@@ -104,7 +115,13 @@
         "other": "Przenieś {count} wiadomości do folderu:"
       },
       "help": "{NavVim}: nawigacja  enter: przenieś  {Cancel}: anuluj",
-      "help_folders": "tab: następny folder • shift+tab: poprzedni folder • m: przenieś"
+      "help_folders": "tab: następny folder • shift+tab: poprzedni folder • m: przenieś",
+      "filter_placeholder": "Filtruj foldery...",
+      "no_matching_folders": "Brak pasujących folderów",
+      "hint_apply_filter": "zastosuj filtr",
+      "hint_filter_folders": "filtruj foldery",
+      "hint_clear_filter": "wyczyść filtr",
+      "hint_cancel": "anuluj"
     },
     "login": {
       "title": "Konta E-mail",

@@ -69,7 +69,16 @@
       "mark_read": "marcar como leído",
       "mark_unread": "marcar como no leído",
       "help_visual": "v: modo visual • d: eliminar • a: archivar",
-      "help_navigation": "j/k: navegar • enter: abrir • r: actualizar"
+      "help_navigation": "j/k: navegar • enter: abrir • r: actualizar",
+      "threaded": "conversaciones",
+      "search_title": "Buscar correo",
+      "searching": "Buscando...",
+      "search_summary": {
+        "one": "{count} resultado. Enter para aplicar, {Cancel} para cerrar.",
+        "other": "{count} resultados. Enter para aplicar, {Cancel} para cerrar."
+      },
+      "close_thread": "Cerrar conversación ({count})",
+      "no_matches": "Ningún correo coincide"
     },
     "key_hints": {
       "navigate": "navegar",
@@ -106,7 +115,13 @@
         "other": "Mover {count} correos a carpeta:"
       },
       "help": "{NavVim}: navegar  enter: mover  {Cancel}: cancelar",
-      "help_folders": "tab: siguiente carpeta • shift+tab: carpeta anterior • m: mover"
+      "help_folders": "tab: siguiente carpeta • shift+tab: carpeta anterior • m: mover",
+      "filter_placeholder": "Filtrar carpetas...",
+      "no_matching_folders": "Ninguna carpeta coincide",
+      "hint_apply_filter": "aplicar filtro",
+      "hint_filter_folders": "filtrar carpetas",
+      "hint_clear_filter": "quitar filtro",
+      "hint_cancel": "cancelar"
     },
     "login": {
       "title": "Cuentas de Correo",

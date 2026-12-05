@@ -65,7 +65,16 @@
       "mark_read": "marquer comme lu",
       "mark_unread": "marquer comme non lu",
       "help_visual": "v: mode visuel • d: supprimer • a: archiver",
-      "help_navigation": "j/k: naviguer • entrée: ouvrir • r: actualiser"
+      "help_navigation": "j/k: naviguer • entrée: ouvrir • r: actualiser",
+      "threaded": "conversations",
+      "search_title": "Rechercher des e-mails",
+      "searching": "Recherche en cours...",
+      "search_summary": {
+        "one": "{count} résultat. Entrée pour appliquer, {Cancel} pour fermer.",
+        "other": "{count} résultats. Entrée pour appliquer, {Cancel} pour fermer."
+      },
+      "close_thread": "Fermer la conversation ({count})",
+      "no_matches": "Aucun e-mail correspondant"
     },
     "key_hints": {
       "navigate": "naviguer",
@@ -100,7 +109,13 @@
         "other": "Déplacer {count} e-mails vers le dossier :"
       },
       "help": "{NavVim}: naviguer  entrée: déplacer  {Cancel}: annuler",
-      "help_folders": "tab: dossier suivant • shift+tab: dossier précédent • m: déplacer"
+      "help_folders": "tab: dossier suivant • shift+tab: dossier précédent • m: déplacer",
+      "filter_placeholder": "Filtrer les dossiers...",
+      "no_matching_folders": "Aucun dossier correspondant",
+      "hint_apply_filter": "appliquer le filtre",
+      "hint_filter_folders": "filtrer les dossiers",
+      "hint_clear_filter": "effacer le filtre",
+      "hint_cancel": "annuler"
     },
     "login": {
       "title": "Comptes E-mail",
