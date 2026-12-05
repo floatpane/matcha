@@ -93,7 +93,7 @@ func (p *LogPanel) tailLines(n int) []string {
 	entries := p.logger.Tail(n)
 	lines := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		lines = append(lines, entry.Text)
+		lines = append(lines, entry.DisplayText())
 	}
 	return lines
 }
