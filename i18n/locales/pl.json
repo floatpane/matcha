@@ -335,7 +335,13 @@
       "forward": "Przekaż",
       "delete": "Usuń",
       "archive": "Archiwizuj",
-      "help": "r: odpowiedz • f: przekaż • d: usuń • a: archiwizuj • esc: wstecz"
+      "help": "r: odpowiedz • f: przekaż • d: usuń • a: archiwizuj • esc: wstecz",
+      "no_subject": "(brak tematu)",
+      "encrypted": "zaszyfrowana",
+      "verified": "zweryfikowana",
+      "untrusted": "niezaufana",
+      "unverified": "niezweryfikowana",
+      "patch": "łatka"
     },
     "calendar": {
       "title": "Kalendarz",

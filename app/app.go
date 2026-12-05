@@ -2310,6 +2310,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			emailIndex := m.store.GetEmailIndex(email.UID, email.AccountID)
 			sz := m.currentWindowSize()
 			emailView := tui.NewEmailView(email, emailIndex, sz.Width, sz.Height, mailbox, m.config.DisableImages)
+			emailView.SetDateFormat(m.config.GetDateFormat())
 			m.current = emailView
 			m.syncPluginStatus()
 			m.syncPluginKeyBindings()
@@ -2637,6 +2638,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		emailIndex := m.store.GetEmailIndex(msg.UID, msg.AccountID)
 		sz := m.currentWindowSize()
 		emailView := tui.NewEmailView(*email, emailIndex, sz.Width, sz.Height, msg.Mailbox, m.config.DisableImages)
+		emailView.SetDateFormat(m.config.GetDateFormat())
 		m.current = emailView
 		m.syncPluginStatus()
 		m.syncPluginKeyBindings()

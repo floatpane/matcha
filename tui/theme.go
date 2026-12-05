@@ -41,9 +41,6 @@ func RebuildStyles() {
 		Bold(false).
 		Align(lipgloss.Center)
 
-	// choice.go
-	itemStyle = lipgloss.NewStyle().PaddingLeft(2)
-	selectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Accent)
 	rebuildFormStyles()
 
 	// composer.go
@@ -52,6 +49,7 @@ func RebuildStyles() {
 
 	// inbox_styles.go: the mail screen (inbox, sidebar, folder overlays).
 	rebuildInboxStyles()
+	rebuildEmailViewStyles()
 
 	// list_screens.go
 	rebuildListScreenStyles()

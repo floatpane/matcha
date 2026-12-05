@@ -327,7 +327,13 @@
       "forward": "Encaminhar",
       "delete": "Excluir",
       "archive": "Arquivar",
-      "help": "r: responder • f: encaminhar • d: excluir • a: arquivar • esc: voltar"
+      "help": "r: responder • f: encaminhar • d: excluir • a: arquivar • esc: voltar",
+      "no_subject": "(sem assunto)",
+      "encrypted": "criptografado",
+      "verified": "verificado",
+      "untrusted": "não confiável",
+      "unverified": "não verificado",
+      "patch": "patch"
     },
     "calendar": {
       "title": "Calendário",

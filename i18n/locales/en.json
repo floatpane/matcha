@@ -338,7 +338,13 @@
       "forward": "Forward",
       "delete": "Delete",
       "archive": "Archive",
-      "help": "r: reply • f: forward • d: delete • a: archive • esc: back"
+      "help": "r: reply • f: forward • d: delete • a: archive • esc: back",
+      "no_subject": "(no subject)",
+      "encrypted": "encrypted",
+      "verified": "verified",
+      "untrusted": "untrusted",
+      "unverified": "unverified",
+      "patch": "patch"
     },
     "calendar": {
       "title": "Calendar",

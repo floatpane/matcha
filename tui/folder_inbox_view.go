@@ -352,6 +352,24 @@ func (m *FolderInbox) previewPanel() Panel {
 	return p
 }
 
+// previewEmailFrame is how the preview panel frames its email view.
+func (m *FolderInbox) previewEmailFrame() emailFrame {
+	return emailFrameOf(m.previewPanel())
+}
+
+// emailFrameOf is how panel p frames the email view inside it: a bordered
+// panel draws the body's scrollbar on its right border (so the panel's
+// edge is not doubled by a scrollbar column next to it), and a titled one
+// shows the subject, which the view's header then leaves out.
+func emailFrameOf(p Panel) emailFrame {
+	f := emailFrame{subjectTitled: strings.TrimSpace(p.Title) != ""}
+	if col := p.ScrollbarColumn(); col >= 0 {
+		x, _, _, _ := p.Inner()
+		f.bar = col - x
+	}
+	return f
+}
+
 // previewContentRect is where the email view is drawn, in screen cells:
 // inside the preview panel's border. The email view places its images and
 // maps its clicks with it, so it must match what renderPreviewPane draws.
@@ -362,16 +380,20 @@ func (m *FolderInbox) previewContentRect() paneRect {
 }
 
 // renderPreviewPane draws the preview panel around the email view, or
-// around a loading note while the body is on its way.
+// around a loading note while the body is on its way. The view hears how
+// the panel frames it first (a plugin may have hidden the title), and the
+// panel draws the view's scrollbar on its border.
 func (m *FolderInbox) renderPreviewPane(hovered bool) string {
 	p := m.previewPanel()
 	p.Hovered = hovered
 	_, _, w, h := p.Inner()
 	if m.previewPane == nil {
 		p.Lines = inboxCenteredLines(inboxStyles.muted.Render(inboxBusyGlyph+" "+t("common.loading")), w, h)
-	} else {
-		p.Lines = strings.Split(m.previewPane.View().Content, "\n")
+		return p.Render()
 	}
+	m.previewPane.setFrame(emailFrameOf(p))
+	p.Lines = strings.Split(m.previewPane.View().Content, "\n")
+	p.Scroll, p.ScrollTop, p.ScrollRows = m.previewPane.borderScrollbar()
 	return p.Render()
 }
 
@@ -452,7 +474,8 @@ func (m *FolderInbox) hoverInbox(x, y int) bool {
 
 // hoverPreview passes the pointer on to the email view of the preview when
 // it highlights what lies under the pointer, in screen cells (the view
-// knows where it is drawn).
+// knows where it is drawn). The whole panel counts: the view's scrollbar
+// is on its border.
 func (m *FolderInbox) hoverPreview(x, y int) bool {
 	if m.previewPane == nil {
 		return false
@@ -461,7 +484,7 @@ func (m *FolderInbox) hoverPreview(x, y int) bool {
 	if !ok {
 		return false
 	}
-	if m.movingEmail || m.jumpingToFolder || m.inbox.searchOverlay != nil || !m.previewContentRect().contains(x, y) {
+	if m.movingEmail || m.jumpingToFolder || m.inbox.searchOverlay != nil || !m.previewPaneRect().contains(x, y) {
 		return h.Hover(-1, -1)
 	}
 	return h.Hover(x, y)

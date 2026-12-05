@@ -327,7 +327,13 @@
       "forward": "Transférer",
       "delete": "Supprimer",
       "archive": "Archiver",
-      "help": "r: répondre • f: transférer • d: supprimer • a: archiver • esc: retour"
+      "help": "r: répondre • f: transférer • d: supprimer • a: archiver • esc: retour",
+      "no_subject": "(sans objet)",
+      "encrypted": "chiffré",
+      "verified": "vérifié",
+      "untrusted": "non fiable",
+      "unverified": "non vérifié",
+      "patch": "correctif"
     },
     "calendar": {
       "title": "Calendrier",

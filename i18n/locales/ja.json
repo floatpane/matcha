@@ -323,7 +323,13 @@
       "forward": "転送",
       "delete": "削除",
       "archive": "アーカイブ",
-      "help": "r: 返信 • f: 転送 • d: 削除 • a: アーカイブ • esc: 戻る"
+      "help": "r: 返信 • f: 転送 • d: 削除 • a: アーカイブ • esc: 戻る",
+      "no_subject": "(件名なし)",
+      "encrypted": "暗号化済み",
+      "verified": "検証済み",
+      "untrusted": "信頼できない",
+      "unverified": "未検証",
+      "patch": "パッチ"
     },
     "calendar": {
       "title": "カレンダー",

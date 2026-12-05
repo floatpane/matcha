@@ -44,8 +44,8 @@ var (
 		Bold(false). // Less bold
 		Align(lipgloss.Center)
 
-	BodyStyle = lipgloss.NewStyle().
-			Bold(true) // A bit bold
+	// BodyStyle draws email text, which is never bold.
+	BodyStyle = lipgloss.NewStyle()
 )
 
 var DocStyle = lipgloss.NewStyle().Margin(1, 2)

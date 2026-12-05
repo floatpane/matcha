@@ -485,8 +485,10 @@ func TestEmailViewVisibleImagesClipToViewport(t *testing.T) {
 		t.Fatalf("got %d visible images, want only the kitty image in view", len(images))
 	}
 	img := images[0]
-	if img.Row != 3+top+2 || img.Col != 7 || img.Rows != 6 || img.SrcY != 0 || img.SrcH != 96 {
-		t.Fatalf("unclipped placement = %+v", img)
+	// The body starts at the view's left padding column, so the image does
+	// too: its column is the view's offset plus bodyLeft.
+	if img.Row != 3+top+2 || img.Col != 7+ev.bodyLeft() || img.Rows != 6 || img.SrcY != 0 || img.SrcH != 96 {
+		t.Fatalf("unclipped placement = %+v, want column %d", img, 7+ev.bodyLeft())
 	}
 
 	// Scroll so the first 4 rows of the image are above the viewport.

@@ -327,7 +327,13 @@
       "forward": "Weiterleiten",
       "delete": "Löschen",
       "archive": "Archivieren",
-      "help": "r: antworten • f: weiterleiten • d: löschen • a: archivieren • esc: zurück"
+      "help": "r: antworten • f: weiterleiten • d: löschen • a: archivieren • esc: zurück",
+      "no_subject": "(kein Betreff)",
+      "encrypted": "verschlüsselt",
+      "verified": "verifiziert",
+      "untrusted": "nicht vertrauenswürdig",
+      "unverified": "nicht verifiziert",
+      "patch": "Patch"
     },
     "calendar": {
       "title": "Kalender",

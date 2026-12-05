@@ -338,7 +338,13 @@
       "forward": "إعادة توجيه",
       "delete": "حذف",
       "archive": "أرشفة",
-      "help": "r: رد • f: إعادة توجيه • d: حذف • a: أرشفة • esc: رجوع"
+      "help": "r: رد • f: إعادة توجيه • d: حذف • a: أرشفة • esc: رجوع",
+      "no_subject": "(بلا موضوع)",
+      "encrypted": "مشفّر",
+      "verified": "تم التحقق",
+      "untrusted": "غير موثوق",
+      "unverified": "لم يتم التحقق",
+      "patch": "رقعة"
     },
     "calendar": {
       "title": "التقويم",

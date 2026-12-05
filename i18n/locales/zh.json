@@ -323,7 +323,13 @@
       "forward": "转发",
       "delete": "删除",
       "archive": "存档",
-      "help": "r: 回复 • f: 转发 • d: 删除 • a: 存档 • esc: 返回"
+      "help": "r: 回复 • f: 转发 • d: 删除 • a: 存档 • esc: 返回",
+      "no_subject": "(无主题)",
+      "encrypted": "已加密",
+      "verified": "已验证",
+      "untrusted": "不受信任",
+      "unverified": "未验证",
+      "patch": "补丁"
     },
     "calendar": {
       "title": "日历",

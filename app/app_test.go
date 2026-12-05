@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/daemonrpc"
@@ -681,6 +682,30 @@ func TestPreviewBodyReachesTheViewOnceAndOnlyForItsFolder(t *testing.T) {
 	m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Body: "other", Folder: "Archive"})
 	if n := countPreviewBodies(rec); n != 1 {
 		t.Fatal("a preview body from another folder reached the view")
+	}
+}
+
+// TestFullReaderWritesTheDateInTheConfiguredFormat opens the full-screen
+// reader from the split preview: its header writes the date in the layout
+// set in the config, as the inbox does.
+func TestFullReaderWritesTheDateInTheConfiguredFormat(t *testing.T) {
+	m := newTestModel(t)
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	m.config = &config.Config{Accounts: accounts, DateFormat: config.DateFormatISO}
+	date := time.Now().Add(-3 * time.Hour)
+	fi := tui.NewFolderInbox([]string{"INBOX"}, accounts)
+	fi.SetEmails([]fetcher.Email{{UID: 1, AccountID: "a", From: "Ann <ann@example.com>", Subject: "hello", Date: date}}, accounts)
+	fi.OpenSplitPreview(1, "a", nil)
+	fi.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Body: "body", BodyMIMEType: "text/plain"})
+	m.folderInbox = fi
+	m.current = fi
+	m.Update(tui.OpenFullscreenFromSplitMsg{})
+	reader, ok := m.current.(*tui.EmailView)
+	if !ok {
+		t.Fatalf("the reader did not open: the screen is a %T", m.current)
+	}
+	if want := date.Local().Format("2006-01-02 15:04"); !strings.Contains(ansi.Strip(reader.View().Content), want) {
+		t.Errorf("the reader's header does not write the date as %q", want)
 	}
 }
 

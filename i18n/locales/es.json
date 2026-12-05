@@ -335,7 +335,13 @@
       "forward": "Reenviar",
       "delete": "Eliminar",
       "archive": "Archivar",
-      "help": "r: responder • f: reenviar • d: eliminar • a: archivar • esc: atrás"
+      "help": "r: responder • f: reenviar • d: eliminar • a: archivar • esc: atrás",
+      "no_subject": "(sin asunto)",
+      "encrypted": "cifrado",
+      "verified": "verificado",
+      "untrusted": "no confiable",
+      "unverified": "no verificado",
+      "patch": "parche"
     },
     "calendar": {
       "title": "Calendario",

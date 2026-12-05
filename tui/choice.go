@@ -16,12 +16,6 @@ import (
 	"github.com/floatpane/matcha/theme"
 )
 
-// Styles defined locally to avoid import issues.
-var (
-	itemStyle         = lipgloss.NewStyle().PaddingLeft(2)
-	selectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("42"))
-)
-
 // ASCII logo for the start screen
 const choiceLogo = `
 ███╗   ███╗ █████╗ ████████╗ ██████╗ ██╗  ██╗ █████╗

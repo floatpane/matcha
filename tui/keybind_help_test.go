@@ -31,7 +31,7 @@ func emailViewWithAttachment() *EmailView {
 
 func TestEmailHelpHidesAttachmentKeyWithoutAttachments(t *testing.T) {
 	setKeybinds(t, func(_ *config.KeybindsConfig) {})
-	if help := (&EmailView{}).renderHelp(); strings.Contains(help, "focus attachments") {
+	if help := ansi.Strip((&EmailView{}).renderHelp()); strings.Contains(help, "focus attachments") {
 		t.Errorf("help offers to focus attachments on an email without any: %q", help)
 	}
 }
@@ -44,7 +44,8 @@ func TestEmailHelpShowsCustomKeys(t *testing.T) {
 		kb.Global.Cancel = "ctrl+g"
 	})
 
-	help := emailViewWithAttachment().renderHelp()
+	// The hints are styled piece by piece; the wording is in the text.
+	help := ansi.Strip(emailViewWithAttachment().renderHelp())
 	for _, want := range []string{"q: reply", "x: delete", "g: focus attachments", "ctrl+g: back to inbox"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("email help missing %q, got %q", want, help)
@@ -64,7 +65,7 @@ func TestEmailAttachmentHelpShowsCustomKeys(t *testing.T) {
 	})
 
 	m := &EmailView{focusOnAttachments: true}
-	help := m.renderHelp()
+	help := ansi.Strip(m.renderHelp())
 	if !strings.Contains(help, "↑/↓/p/n: navigate") {
 		t.Errorf("attachment help missing remapped navigation, got %q", help)
 	}
@@ -73,7 +74,7 @@ func TestEmailAttachmentHelpShowsCustomKeys(t *testing.T) {
 func TestEmailHelpKeepsDefaultWording(t *testing.T) {
 	setKeybinds(t, func(_ *config.KeybindsConfig) {})
 
-	help := emailViewWithAttachment().renderHelp()
+	help := ansi.Strip(emailViewWithAttachment().renderHelp())
 	want := "\uf112 r: reply • \uf064 shift+r: reply all • \uf064 f: forward • \uea81 d: delete • \uea98 a: archive • \uf435 tab: focus attachments • \ueb06 esc: back to inbox"
 	if !strings.Contains(help, want) {
 		t.Errorf("default email help changed shape:\ngot:  %q\nwant: %q", help, want)

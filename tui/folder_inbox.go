@@ -151,10 +151,14 @@ func sortFolders(folders []string) []string {
 	return sorted
 }
 
-// SetDateFormat propagates the configured date layout to the inner inbox.
+// SetDateFormat propagates the configured date layout to the inner inbox
+// and the split preview's header.
 func (m *FolderInbox) SetDateFormat(layout string) {
 	if m.inbox != nil {
 		m.inbox.SetDateFormat(layout)
+	}
+	if m.previewPane != nil {
+		m.previewPane.SetDateFormat(layout)
 	}
 }
 
@@ -420,9 +424,11 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		email.BodyMIMEType = msg.BodyMIMEType
 		email.Attachments = msg.Attachments
 		// Create the preview at the exact size and screen position of the
-		// preview pane so its images line up with the text.
+		// preview pane so its images line up with the text, framed by the
+		// preview panel from its first layout.
 		r := m.previewContentRect()
-		m.previewPane = NewEmailViewPreview(*email, r.w, r.h, r.x, r.y, m.disableImages)
+		m.previewPane = newFramedPreview(*email, r, m.previewEmailFrame(), m.disableImages)
+		m.previewPane.SetDateFormat(m.inbox.dateFormat)
 		return m, nil
 	}
 
@@ -903,6 +909,7 @@ func (m *FolderInbox) layoutPanes() tea.Cmd {
 	r := m.previewContentRect()
 	m.previewPane.SetColumnOffset(r.x)
 	m.previewPane.SetRowOffset(r.y)
+	m.previewPane.setFrame(m.previewEmailFrame())
 	if r.w == m.previewPane.width && r.h == m.previewPane.height {
 		return nil
 	}
