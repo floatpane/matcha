@@ -42,7 +42,16 @@
       "draft_saved": "Черновик сохранён",
       "invalid_email": "✗ Неверный адрес электронной почты",
       "invalid_email_fields": "Одно или несколько полей электронной почты недействительны",
-      "recipient_required": "Добавьте хотя бы одного получателя"
+      "recipient_required": "Добавьте хотя бы одного получателя",
+      "from_placeholder": "Адрес электронной почты отправителя.",
+      "new_message": "Новое сообщение",
+      "switch_account": "сменить",
+      "attach": "Прикрепить",
+      "sign_with": "Подписать {method}",
+      "encrypt_with": "Зашифровать {method}",
+      "select_account": "Выберите учётную запись",
+      "wkd_missing": "Отсутствуют PGP-ключи для:",
+      "wkd_download": "Загрузить из WKD?"
     },
     "inbox": {
       "title": "Входящие",

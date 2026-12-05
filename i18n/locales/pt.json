@@ -42,7 +42,16 @@
       "draft_saved": "Rascunho salvo",
       "invalid_email": "✗ Endereço de e-mail inválido",
       "invalid_email_fields": "Um ou mais campos de e-mail são inválidos",
-      "recipient_required": "Adicione pelo menos um destinatário"
+      "recipient_required": "Adicione pelo menos um destinatário",
+      "from_placeholder": "Endereço de e-mail do remetente.",
+      "new_message": "Nova mensagem",
+      "switch_account": "trocar",
+      "attach": "Anexar",
+      "sign_with": "Assinar {method}",
+      "encrypt_with": "Criptografar {method}",
+      "select_account": "Selecionar conta",
+      "wkd_missing": "Chaves PGP ausentes para:",
+      "wkd_download": "Baixar do WKD?"
     },
     "inbox": {
       "title": "Caixa de entrada",

@@ -32,14 +32,6 @@ type inboxStyleSet struct {
 // inboxStyles are the styles the mail screen draws with.
 var inboxStyles = buildInboxStyles()
 
-// focusedBorderColor and unfocusedBorderColor color the separator between
-// the panes of a reply split view: the focused pane's border and the other
-// one's. They follow the tokens like inboxStyles.
-var (
-	focusedBorderColor   = ui.BorderFocus
-	unfocusedBorderColor = ui.Border
-)
-
 // buildInboxStyles derives the mail screen's styles from the current tokens.
 func buildInboxStyles() inboxStyleSet {
 	mark := lipgloss.NewStyle().Foreground(ui.Accent)
@@ -60,10 +52,8 @@ func buildInboxStyles() inboxStyleSet {
 	}
 }
 
-// rebuildInboxStyles rebuilds the mail screen's styles and border colors
-// from the tokens. RebuildStyles calls it once the tokens are rebuilt.
+// rebuildInboxStyles rebuilds the mail screen's styles from the tokens.
+// RebuildStyles calls it once the tokens are rebuilt.
 func rebuildInboxStyles() {
 	inboxStyles = buildInboxStyles()
-	focusedBorderColor = ui.BorderFocus
-	unfocusedBorderColor = ui.Border
 }

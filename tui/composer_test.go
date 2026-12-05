@@ -448,7 +448,7 @@ func TestFormatAttachmentNameIncludesSize(t *testing.T) {
 	}
 
 	got := formatAttachmentName(path)
-	want := "image.jpg (1.2 MB)"
+	want := "image.jpg · 1.2 MB"
 	if got != want {
 		t.Fatalf("formatAttachmentName() = %q, want %q", got, want)
 	}
@@ -801,7 +801,11 @@ func TestComposerMouseClicksFollowRenderedRows(t *testing.T) {
 	c.setFocusTo(focusTo)
 	c.suggestions = []config.Contact{{Name: "Bob", Email: "bob@example.com"}, {Name: "Bobby", Email: "bobby@example.com"}}
 	c.showSuggestions = true
-	c.Update(tea.MouseClickMsg{X: 4, Y: rowOf(c, "bobby@example.com"), Button: tea.MouseLeft})
+	// The dropdown hangs under the To input column: click the entry where
+	// it is drawn.
+	y := rowOf(c, "bobby@example.com")
+	x := columnOf(ansi.Strip(strings.Split(c.View().Content, "\n")[y]), "bobby@example.com")
+	c.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	if got, want := c.GetTo(), "Bobby <bobby@example.com>, "; got != want {
 		t.Fatalf("clicking a suggestion set To to %q, want %q", got, want)
 	}
@@ -886,15 +890,19 @@ func TestComposerEnabledEncryptionStaysVisible(t *testing.T) {
 	}
 }
 
+// The wheel over the body scrolls it at once, leaving the caret where it is.
 func TestComposerMouseWheelScrollsBody(t *testing.T) {
 	c := NewComposer("", "", "", "", false)
 	c.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	c.setFocusTo(focusBody)
 	c.SetBody(strings.Repeat("line\n", 40) + "end")
 	_ = c.View()
-	before := c.bodyInput.Line()
+	before, line, col := c.bodyScroll, c.bodyInput.Line(), c.bodyInput.Column()
 	c.Update(tea.MouseWheelMsg{X: 10, Y: c.bodyRow, Button: tea.MouseWheelUp})
-	if c.bodyInput.Line() >= before {
-		t.Fatalf("wheel up did not scroll the body (line %d -> %d)", before, c.bodyInput.Line())
+	if c.bodyScroll >= before {
+		t.Fatalf("wheel up did not scroll the body (offset %d -> %d)", before, c.bodyScroll)
+	}
+	if c.bodyInput.Line() != line || c.bodyInput.Column() != col {
+		t.Fatalf("wheel moved the caret from %d:%d to %d:%d", line, col, c.bodyInput.Line(), c.bodyInput.Column())
 	}
 }

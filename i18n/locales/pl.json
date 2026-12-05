@@ -42,7 +42,16 @@
       "draft_saved": "Szkic zapisany",
       "invalid_email": "✗ Nieprawidłowy adres e-mail",
       "invalid_email_fields": "Jedno lub więcej pól e-mail jest nieprawidłowych",
-      "recipient_required": "Dodaj co najmniej jednego odbiorcę"
+      "recipient_required": "Dodaj co najmniej jednego odbiorcę",
+      "from_placeholder": "Adres e-mail nadawcy.",
+      "new_message": "Nowa wiadomość",
+      "switch_account": "zmień",
+      "attach": "Załącz",
+      "sign_with": "Podpisz {method}",
+      "encrypt_with": "Zaszyfruj {method}",
+      "select_account": "Wybierz konto",
+      "wkd_missing": "Brak kluczy PGP dla:",
+      "wkd_download": "Pobrać z WKD?"
     },
     "inbox": {
       "title": "Skrzynka odbiorcza",

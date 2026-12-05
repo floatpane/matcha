@@ -42,7 +42,16 @@
       "draft_saved": "تم حفظ المسودة",
       "invalid_email": "✗ عنوان بريد إلكتروني غير صالح",
       "invalid_email_fields": "حقل بريد إلكتروني واحد أو أكثر غير صالح",
-      "recipient_required": "أضف مستلمًا واحدًا على الأقل"
+      "recipient_required": "أضف مستلمًا واحدًا على الأقل",
+      "from_placeholder": "عنوان البريد الإلكتروني للمرسل.",
+      "new_message": "رسالة جديدة",
+      "switch_account": "تبديل",
+      "attach": "إرفاق",
+      "sign_with": "توقيع {method}",
+      "encrypt_with": "تشفير {method}",
+      "select_account": "اختر الحساب",
+      "wkd_missing": "مفاتيح PGP مفقودة لـ:",
+      "wkd_download": "هل تريد التنزيل من WKD؟"
     },
     "inbox": {
       "title": "صندوق الوارد",

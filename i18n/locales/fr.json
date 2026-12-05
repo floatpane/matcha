@@ -42,7 +42,16 @@
       "draft_saved": "Brouillon sauvegardé",
       "invalid_email": "✗ Adresse e-mail invalide",
       "invalid_email_fields": "Un ou plusieurs champs e-mail sont invalides",
-      "recipient_required": "Ajoutez au moins un destinataire"
+      "recipient_required": "Ajoutez au moins un destinataire",
+      "from_placeholder": "Adresse e-mail de l’expéditeur.",
+      "new_message": "Nouveau message",
+      "switch_account": "changer",
+      "attach": "Joindre",
+      "sign_with": "Signer {method}",
+      "encrypt_with": "Chiffrer {method}",
+      "select_account": "Choisir un compte",
+      "wkd_missing": "Clés PGP manquantes pour :",
+      "wkd_download": "Télécharger depuis WKD ?"
     },
     "inbox": {
       "title": "Boîte de réception",

@@ -42,7 +42,16 @@
       "draft_saved": "下書きを保存しました",
       "invalid_email": "✗ 無効なメールアドレス",
       "invalid_email_fields": "1つ以上のメールフィールドが無効です",
-      "recipient_required": "少なくとも1人の宛先を追加してください"
+      "recipient_required": "少なくとも1人の宛先を追加してください",
+      "from_placeholder": "差出人のメールアドレス。",
+      "new_message": "新規メッセージ",
+      "switch_account": "切り替え",
+      "attach": "添付",
+      "sign_with": "{method} で署名",
+      "encrypt_with": "{method} で暗号化",
+      "select_account": "アカウントを選択",
+      "wkd_missing": "PGP 鍵が見つからない宛先:",
+      "wkd_download": "WKD からダウンロードしますか？"
     },
     "inbox": {
       "title": "受信トレイ",

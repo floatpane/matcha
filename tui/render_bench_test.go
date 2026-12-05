@@ -61,3 +61,21 @@ func BenchmarkInboxConstruction(b *testing.B) {
 		_ = NewInbox(emails, accounts)
 	}
 }
+
+// BenchmarkComposerHoverLongBody renders the composer as the pointer moves
+// over a reply to a 2000-line thread. The body's rendering is reused while
+// it stays as it was, so a frame should cost about what it costs with a
+// short body.
+func BenchmarkComposerHoverLongBody(b *testing.B) {
+	c := newSizedComposer(100, 40)
+	c.setFocusTo(focusBody)
+	c.SetBody(numberedLines(2000))
+	_ = c.View()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		c.Hover(i%100, i%40)
+		_ = c.View()
+	}
+}

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/floatpane/matcha/config"
@@ -26,7 +28,24 @@ type ReplySplitView struct {
 	focusComposer bool // true = composer focused (default); false = email view focused
 	orientation   string
 	width, height int
+
+	// pointer is where the mouse pointer is; emailHovered is set while it
+	// is over the email pane.
+	pointer      pointerPos
+	emailHovered bool
+	// pressedIn is the pane the mouse button went down in: its drags and
+	// its release go there, wherever the pointer is.
+	pressedIn replyPane
 }
+
+// replyPane names a pane of the ReplySplitView.
+type replyPane int
+
+const (
+	replyPaneNone replyPane = iota
+	replyPaneComposer
+	replyPaneEmail
+)
 
 // NewReplySplitView creates a split view for replying to an email.
 func NewReplySplitView(
@@ -61,7 +80,8 @@ func (m *ReplySplitView) isVertical() bool {
 	return m.orientation == config.SplitPaneVertical
 }
 
-// composerRect is the composer pane (it has no border of its own).
+// composerRect is the composer pane, at the origin: the composer's cells
+// are the screen's.
 func (m *ReplySplitView) composerRect() paneRect {
 	w, h := max(1, m.width), max(1, m.height)
 	if m.isVertical() {
@@ -70,7 +90,7 @@ func (m *ReplySplitView) composerRect() paneRect {
 	return paneRect{x: 0, y: 0, w: replySplitFirstPane(w, 40, 20), h: h}
 }
 
-// emailPaneRect is the email pane, including the separator border.
+// emailPaneRect is the email pane, including its panel's border.
 func (m *ReplySplitView) emailPaneRect() paneRect {
 	c := m.composerRect()
 	w, h := max(1, m.width), max(1, m.height)
@@ -80,15 +100,31 @@ func (m *ReplySplitView) emailPaneRect() paneRect {
 	return paneRect{x: c.w, y: 0, w: max(1, w-c.w), h: h}
 }
 
-// emailContentRect is where the email view is drawn inside its pane.
+// emailContentRect is where the email view is drawn: inside its panel.
 func (m *ReplySplitView) emailContentRect() paneRect {
 	p := m.emailPaneRect()
-	if m.isVertical() {
-		top := previewPaneVerticalStyle.GetBorderTopSize()
-		return paneRect{x: p.x, y: p.y + top, w: p.w, h: max(1, p.h-top)}
+	x, y, w, h := m.emailPanel(nil).Inner()
+	return paneRect{x: p.x + x, y: p.y + y, w: max(1, w), h: max(1, h)}
+}
+
+// emailPanel frames the email pane's lines, a column in from its sides:
+// in the focus color while the pane has focus, brightened while the
+// pointer is over it otherwise (a click there focuses it).
+func (m *ReplySplitView) emailPanel(lines []string) Panel {
+	p := m.emailPaneRect()
+	return Panel{
+		Width: p.w, Height: p.h, Lines: lines, PadX: 1,
+		Focused: !m.focusComposer,
+		Hovered: m.focusComposer && m.emailHovered,
 	}
-	left := previewPaneStyle.GetBorderLeftSize() + previewPaneStyle.GetPaddingLeft()
-	return paneRect{x: p.x + left, y: p.y, w: max(1, p.w-left), h: p.h}
+}
+
+// paneAt is the pane at (x, y).
+func (m *ReplySplitView) paneAt(x, y int) replyPane {
+	if m.emailPaneRect().contains(x, y) {
+		return replyPaneEmail
+	}
+	return replyPaneComposer
 }
 
 // replySplitFirstPane sizes the composer: 60% when vertical, 50% when
@@ -132,13 +168,20 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.MouseClickMsg:
-		if m.emailPaneRect().contains(msg.X, msg.Y) {
+		m.pressedIn = m.paneAt(msg.X, msg.Y)
+		if m.pressedIn == replyPaneEmail {
 			m.focusComposer = false
 			return m, nil
 		}
 		m.focusComposer = true
 		_, cmd := m.composer.Update(msg)
 		return m, cmd
+
+	case tea.MouseMotionMsg:
+		return m, m.routeButton(msg, false)
+
+	case tea.MouseReleaseMsg:
+		return m, m.routeButton(msg, true)
 
 	case tea.KeyPressMsg:
 		s := msg.String()
@@ -176,22 +219,62 @@ func (m *ReplySplitView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *ReplySplitView) View() tea.View {
-	emailBorderColor := unfocusedBorderColor
-	if !m.focusComposer {
-		emailBorderColor = focusedBorderColor
+// routeButton passes a drag (a move with the button held) or, when
+// released, the release to the pane the button went down in, so a drag
+// that strays over the other pane keeps going and its release always ends
+// it. Without a press seen, the pane under the pointer gets it.
+func (m *ReplySplitView) routeButton(msg tea.MouseMsg, released bool) tea.Cmd {
+	pane := m.pressedIn
+	if pane == replyPaneNone {
+		mouse := msg.Mouse()
+		pane = m.paneAt(mouse.X, mouse.Y)
 	}
+	if released {
+		m.pressedIn = replyPaneNone
+	}
+	if pane == replyPaneEmail {
+		_, cmd := m.emailView.Update(msg)
+		return cmd
+	}
+	_, cmd := m.composer.Update(msg)
+	return cmd
+}
 
+// Hover passes the pointer to the composer while it is over the composer's
+// pane, which sits at the origin so its cells are the composer's own, and
+// takes the composer's hover away when it leaves; over the email pane it
+// brightens that pane's border (see Hoverer). A move without a button held
+// also proves that any press has been released.
+func (m *ReplySplitView) Hover(x, y int) bool {
+	m.pressedIn = replyPaneNone
+	m.pointer.set(x, y)
+	overEmail := m.pointer.inside && m.paneAt(x, y) == replyPaneEmail
+	changed := m.focusComposer && overEmail != m.emailHovered
+	m.emailHovered = overEmail
+	if !m.pointer.inside || overEmail {
+		x, y = -1, -1
+	}
+	return m.composer.Hover(x, y) || changed
+}
+
+// PointerShape is the composer's shape over its pane, the default over the
+// email (see PointerShaper).
+func (m *ReplySplitView) PointerShape() string {
+	if !m.pointer.inside || m.emailHovered {
+		return ""
+	}
+	return m.composer.PointerShape()
+}
+
+// View draws the composer's pane and, beside or under it, the email in its
+// panel.
+func (m *ReplySplitView) View() tea.View {
 	c := m.composerRect()
-	r := m.emailContentRect()
 	composerPane := fitBox(m.composer.View().Content, c.w, c.h)
-	emailBody := fitBox(m.emailView.View().Content, r.w, r.h)
-
+	emailPane := m.emailPanel(strings.Split(m.emailView.View().Content, "\n")).Render()
 	if m.isVertical() {
-		emailPane := previewPaneVerticalStyle.BorderForeground(emailBorderColor).Render(emailBody)
 		return tea.NewView(lipgloss.JoinVertical(lipgloss.Left, composerPane, emailPane))
 	}
-	emailPane := previewPaneStyle.BorderForeground(emailBorderColor).Render(emailBody)
 	return tea.NewView(lipgloss.JoinHorizontal(lipgloss.Top, composerPane, emailPane))
 }
 

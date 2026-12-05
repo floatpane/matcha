@@ -9,27 +9,12 @@ import (
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 )
 
 const sidebarWidth = 25
-
-// The split preview of ReplySplitView draws its separator with these: the
-// preview pane's left (or top) border, colored by focusedBorderColor or
-// unfocusedBorderColor (see inbox_styles.go) to show which pane has focus.
-var (
-	previewPaneStyle = lipgloss.NewStyle().
-				BorderStyle(lipgloss.NormalBorder()).
-				BorderLeft(true).
-				PaddingLeft(1)
-
-	previewPaneVerticalStyle = lipgloss.NewStyle().
-					BorderStyle(lipgloss.NormalBorder()).
-					BorderTop(true)
-)
 
 type PaneType int
 

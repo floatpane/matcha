@@ -47,7 +47,16 @@
       "recipient_required": "Añade al menos un destinatario",
       "sign_smime": "Sign Email (S/MIME)",
       "sign_pgp": "Sign Email (PGP)",
-      "encrypt_pgp": "Encrypt Email (PGP)"
+      "encrypt_pgp": "Encrypt Email (PGP)",
+      "from_placeholder": "Dirección de correo del remitente.",
+      "new_message": "Nuevo mensaje",
+      "switch_account": "cambiar",
+      "attach": "Adjuntar",
+      "sign_with": "Firmar {method}",
+      "encrypt_with": "Cifrar {method}",
+      "select_account": "Seleccionar cuenta",
+      "wkd_missing": "Faltan claves PGP para:",
+      "wkd_download": "¿Descargar desde WKD?"
     },
     "inbox": {
       "title": "Bandeja de entrada",

@@ -42,7 +42,16 @@
       "draft_saved": "Entwurf gespeichert",
       "invalid_email": "✗ Ungültige E-Mail-Adresse",
       "invalid_email_fields": "Ein oder mehrere E-Mail-Felder sind ungültig",
-      "recipient_required": "Mindestens einen Empfänger hinzufügen"
+      "recipient_required": "Mindestens einen Empfänger hinzufügen",
+      "from_placeholder": "E-Mail-Adresse des Absenders.",
+      "new_message": "Neue Nachricht",
+      "switch_account": "wechseln",
+      "attach": "Anhängen",
+      "sign_with": "{method} signieren",
+      "encrypt_with": "{method} verschlüsseln",
+      "select_account": "Konto auswählen",
+      "wkd_missing": "Fehlende PGP-Schlüssel für:",
+      "wkd_download": "Von WKD herunterladen?"
     },
     "inbox": {
       "title": "Posteingang",

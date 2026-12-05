@@ -47,7 +47,16 @@
       "draft_saved": "Draft saved",
       "invalid_email": "✗ Invalid email address",
       "invalid_email_fields": "One or more email fields are invalid",
-      "recipient_required": "Add at least one recipient"
+      "recipient_required": "Add at least one recipient",
+      "from_placeholder": "Sender email address.",
+      "new_message": "New message",
+      "switch_account": "switch",
+      "attach": "Attach",
+      "sign_with": "Sign {method}",
+      "encrypt_with": "Encrypt {method}",
+      "select_account": "Select account",
+      "wkd_missing": "Missing PGP keys for:",
+      "wkd_download": "Download from WKD?"
     },
     "inbox": {
       "title": "Inbox",

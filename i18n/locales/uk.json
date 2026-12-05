@@ -42,7 +42,16 @@
       "draft_saved": "Чернетку збережено",
       "invalid_email": "✗ Недійсна електронна адреса",
       "invalid_email_fields": "Одне або кілька полів електронної пошти недійсні",
-      "recipient_required": "Додайте принаймні одного отримувача"
+      "recipient_required": "Додайте принаймні одного отримувача",
+      "from_placeholder": "Адреса електронної пошти відправника.",
+      "new_message": "Нове повідомлення",
+      "switch_account": "змінити",
+      "attach": "Прикріпити",
+      "sign_with": "Підписати {method}",
+      "encrypt_with": "Зашифрувати {method}",
+      "select_account": "Виберіть обліковий запис",
+      "wkd_missing": "Відсутні PGP-ключі для:",
+      "wkd_download": "Завантажити з WKD?"
     },
     "inbox": {
       "title": "Вхідні",

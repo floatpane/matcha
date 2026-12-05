@@ -2694,6 +2694,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			composer = tui.NewComposer("", to, subject, "", hideTips)
 		}
+		composer.SetMode(tui.ComposeReply)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
@@ -2813,6 +2814,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			composer = tui.NewComposer("", sender, subject, "", hideTips)
 		}
+		composer.SetMode(tui.ComposeReply)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
@@ -2871,6 +2873,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			composer = tui.NewComposer("", "", subject, body, hideTips)
 		}
+		composer.SetMode(tui.ComposeForward)
 		if m.config != nil {
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
