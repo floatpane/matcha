@@ -331,6 +331,7 @@ func newConfiguredModel(t *testing.T) *Model {
 	}
 	m := NewModel(cfg, nil, nil, false, nil, nil)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	waitForBackgroundWrites(t)
 	return m
 }
 
@@ -542,6 +543,17 @@ func useFreshHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	waitForBackgroundWrites(t)
+}
+
+// waitForBackgroundWrites makes t wait, once it ends, for the cache files the
+// app is still writing in the background. Cleanups run last first, so this
+// one runs before the ones registered earlier: the writes still land in the
+// test's home, and none is left to race with removing it (which fails on
+// Windows) or to write into the next test's home.
+func waitForBackgroundWrites(t *testing.T) {
+	t.Helper()
+	t.Cleanup(backgroundWrites.Wait)
 }
 
 func sendFromComposer(t *testing.T, m *Model) tea.Cmd {

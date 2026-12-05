@@ -789,7 +789,7 @@ func (m *Model) cacheEmailBody(folderName string, uid uint32, accountID, body, b
 		cachedAttachments = append(cachedAttachments, cachedAttachmentToConfig(a))
 	}
 	threshold := m.config.GetBodyCacheThreshold()
-	go func() {
+	backgroundWrites.Go(func() {
 		if err := config.SaveEmailBody(folderName, config.CachedEmailBody{
 			UID:          uid,
 			AccountID:    accountID,
@@ -799,7 +799,7 @@ func (m *Model) cacheEmailBody(folderName string, uid uint32, accountID, body, b
 		}, threshold); err != nil {
 			loglevel.Debugf("error caching email body for UID %d: %v", uid, err)
 		}
-	}()
+	})
 }
 
 func (m *Model) pluginFlagCmds() []tea.Cmd {
@@ -836,6 +836,11 @@ func (m *Model) startComposerHooks(composer *tui.Composer) {
 	m.applyPluginFields(composer)
 }
 
+// backgroundWrites tracks the cache files written in the background (email
+// bodies, folder lists, contacts and drafts), so that tests can wait for them
+// before they remove their home directory.
+var backgroundWrites sync.WaitGroup
+
 func (m *Model) saveDraftOnQuit(composer *tui.Composer) {
 	if err := config.SaveDraft(composer.ToDraft()); err != nil {
 		log.Printf("Error saving draft on quit: %v", err)
@@ -858,7 +863,7 @@ func (m *Model) finishDraftAfterSend() {
 			m.deleteDraftAfterSend(id) // the program is about to exit
 			return
 		}
-		go m.deleteDraftAfterSend(id)
+		backgroundWrites.Go(func() { m.deleteDraftAfterSend(id) })
 	}
 }
 
@@ -1779,13 +1784,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		// The folder cache is one shared file: save sequentially, never in
 		// concurrent goroutines that overwrite each other.
-		go func() {
+		backgroundWrites.Go(func() {
 			for _, af := range toSave {
 				if err := config.SaveAccountFolders(af.id, af.names, af.unread); err != nil {
 					log.Printf("could not save folder cache for %s: %v", af.id, err)
 				}
 			}
-		}()
+		})
 		if len(msg.Errors) > 0 {
 			lookup := map[string]string{}
 			for _, acc := range m.config.Accounts {
@@ -2149,11 +2154,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.current.Init()
 
 	case tui.DeleteSavedDraftMsg:
-		go func() {
+		backgroundWrites.Go(func() {
 			if err := config.DeleteDraft(msg.DraftID); err != nil {
 				log.Printf("Error deleting draft: %v", err)
 			}
-		}()
+		})
 		m.current, cmd = m.current.Update(tui.DraftDeletedMsg{DraftID: msg.DraftID})
 		return m, cmd
 
@@ -2915,7 +2920,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.pendingDraftID = draftID
 		m.current = m.newHomeMenu()
 		m.updateCurrentWindowSize()
-		go m.saveContactsAfterSend(msg)
+		backgroundWrites.Go(func() { m.saveContactsAfterSend(msg) })
 		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(composer, send.SendEmailCmd(m.sendEmailDependencies(), msg)))
 
 	case sendFinishedMsg:
