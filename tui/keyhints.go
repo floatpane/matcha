@@ -144,6 +144,26 @@ func keysOfLabel(label string) []string {
 // When the line is wider than width, whole hints are dropped from the end
 // and an ellipsis marks the cut; a width of 0 or less means unlimited.
 func renderHints(hints []keyHint, width, hovered int) (string, []hintHit) {
+	hits, _ := layoutHints(hints, width)
+	separator := lipgloss.NewStyle().Foreground(ui.Border).Render(helpSeparator)
+	var b strings.Builder
+	for i := range hits {
+		if i > 0 {
+			b.WriteString(separator)
+		}
+		b.WriteString(styleHint(hints[i], i == hovered))
+	}
+	if len(hits) < len(hints) {
+		b.WriteString(lipgloss.NewStyle().Foreground(ui.FgFaint).Render(hintTail(len(hits))))
+	}
+	return b.String(), hits
+}
+
+// layoutHints places hints on a line of width cells exactly as renderHints
+// draws them, without styling anything: the span of every hint drawn and the
+// width of the whole line, ellipsis included. Views that hit-test a footer
+// on every pointer move use it instead of rendering the footer each time.
+func layoutHints(hints []keyHint, width int) (hits []hintHit, lineWidth int) {
 	texts := make([]string, len(hints))
 	for i, h := range hints {
 		texts[i] = hintText(h)
@@ -152,30 +172,30 @@ func renderHints(hints []keyHint, width, hovered int) (string, []hintHit) {
 	if width > 0 {
 		visible = fittingHints(texts, width)
 	}
-
-	separator := lipgloss.NewStyle().Foreground(ui.Border).Render(helpSeparator)
 	separatorWidth := ansi.StringWidth(helpSeparator)
-	var b strings.Builder
-	hits := make([]hintHit, 0, visible)
+	hits = make([]hintHit, 0, visible)
 	x := 0
 	for i := range visible {
 		if i > 0 {
-			b.WriteString(separator)
 			x += separatorWidth
 		}
-		b.WriteString(styleHint(hints[i], i == hovered))
 		w := ansi.StringWidth(texts[i])
 		hits = append(hits, hintHit{X0: x, X1: x + w, Press: hints[i].Press})
 		x += w
 	}
 	if visible < len(hints) {
-		tail := hintEllipsis
-		if visible > 0 {
-			tail = " " + hintEllipsis
-		}
-		b.WriteString(lipgloss.NewStyle().Foreground(ui.FgFaint).Render(tail))
+		x += ansi.StringWidth(hintTail(visible))
 	}
-	return b.String(), hits
+	return hits, x
+}
+
+// hintTail is the ellipsis that ends a line after its first visible hints
+// when the others were dropped, a space apart from the last hint drawn.
+func hintTail(visible int) string {
+	if visible > 0 {
+		return " " + hintEllipsis
+	}
+	return hintEllipsis
 }
 
 // hintText is the plain text of a hint, worded exactly like helpEntry; a

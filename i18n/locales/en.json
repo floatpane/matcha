@@ -91,6 +91,10 @@
       "section_tools": "Tools",
       "help": "Use {NavArrows} to navigate, enter to select, and {Quit} to quit.",
       "unknown": "unknown",
+      "account_count": {
+        "one": "{count} account",
+        "other": "{count} accounts"
+      },
       "update_available": "Update available: {latest} (installed: {current}) — run `matcha update` to upgrade",
       "mouse_prompt": "Enable mouse support? (click, scroll, and select with your mouse) [y/n]",
       "mouse_help": "Press y to enable or n to disable. You can change this later in Settings."

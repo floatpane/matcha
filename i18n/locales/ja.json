@@ -84,6 +84,9 @@
       "drafts": "下書き",
       "help": "{NavArrows}で移動、Enterで選択、{Quit}で終了します。",
       "unknown": "不明",
+      "account_count": {
+        "other": "{count}個のアカウント"
+      },
       "update_available": "アップデート利用可能: {latest} (インストール済み: {current}) — `matcha update`を実行してアップグレード"
     },
     "folder_inbox": {

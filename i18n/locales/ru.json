@@ -84,6 +84,12 @@
       "drafts": "Черновики",
       "help": "Используйте {NavArrows} для навигации, enter для выбора и {Quit} для выхода.",
       "unknown": "неизвестно",
+      "account_count": {
+        "one": "{count} учётная запись",
+        "few": "{count} учётные записи",
+        "many": "{count} учётных записей",
+        "other": "{count} учётной записи"
+      },
       "update_available": "Доступно обновление: {latest} (установлено: {current}) — запустите `matcha update` для обновления"
     },
     "folder_inbox": {

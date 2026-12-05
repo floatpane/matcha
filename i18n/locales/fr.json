@@ -84,6 +84,10 @@
       "drafts": "Brouillons",
       "help": "Utilisez {NavArrows} pour naviguer, entrée pour sélectionner, et {Quit} pour quitter.",
       "unknown": "inconnu",
+      "account_count": {
+        "one": "{count} compte",
+        "other": "{count} comptes"
+      },
       "update_available": "Mise à jour disponible : {latest} (installée : {current}) — exécutez `matcha update` pour mettre à jour"
     },
     "folder_inbox": {

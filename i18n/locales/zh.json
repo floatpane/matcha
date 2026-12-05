@@ -84,6 +84,9 @@
       "drafts": "草稿",
       "help": "使用 {NavArrows} 导航,按 enter 选择,按 {Quit} 退出。",
       "unknown": "未知",
+      "account_count": {
+        "other": "{count} 个账户"
+      },
       "update_available": "可用更新: {latest} (已安装: {current}) — 运行 `matcha update` 进行升级"
     },
     "folder_inbox": {

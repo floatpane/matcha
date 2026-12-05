@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
 	"reflect"
@@ -196,6 +197,57 @@ func TestNewViewIsHoveredWhereThePointerRests(t *testing.T) {
 	m.Update(switchViewMsg{})
 	if got := third.hovers(); !reflect.DeepEqual(got, []string{"hover -1,-1"}) {
 		t.Fatalf("the new view got hovers %q while the pointer was hidden, want only a leave", got)
+	}
+}
+
+// cellOf returns the column and row where needle is first drawn in frame.
+func cellOf(t *testing.T, frame, needle string) (x, y int) {
+	t.Helper()
+	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
+		if i := strings.Index(line, needle); i >= 0 {
+			return ansi.StringWidth(line[:i]), y
+		}
+	}
+	t.Fatalf("%q is not drawn", needle)
+	return -1, -1
+}
+
+// TestHomeRebuiltWhileShowingKeepsTheHover rebuilds the home screen while it
+// is the current view (the palette's "Main menu" over it, the result of an
+// email sent from the composer arriving there): the new home screen lights
+// up the entry under the resting pointer and keeps the hand pointer, like
+// any view that becomes current, instead of waiting for the pointer to move.
+func TestHomeRebuiltWhileShowingKeepsTheHover(t *testing.T) {
+	useFreshHome(t)
+	m := newConfiguredModel(t)
+	if _, ok := m.current.(tui.Choice); !ok {
+		t.Fatalf("expected the home screen, got %T", m.current)
+	}
+	x, y := cellOf(t, m.View().Content, "Settings")
+	if raw, _ := rawAndQuit(move(m, x, y)); raw != ansi.SetPointerShape("pointer") {
+		t.Fatalf("pointing at an entry wrote %q, want the hand pointer", raw)
+	}
+	hovered := m.current.View().Content
+	steps := []struct {
+		name string
+		msg  tea.Msg
+	}{
+		{"main menu", tui.GoToChoiceMenuMsg{}},
+		{"email sent", tui.EmailResultMsg{}},
+		{"email sent with a warning", tui.EmailResultMsg{Warning: "sent late"}},
+		{"email failed", tui.EmailResultMsg{Err: errors.New("no route")}},
+	}
+	for _, step := range steps {
+		m.Update(step.msg)
+		if _, ok := m.current.(tui.Choice); !ok {
+			t.Fatalf("%s: expected the home screen, got %T", step.name, m.current)
+		}
+		if got := m.current.View().Content; got != hovered {
+			t.Errorf("%s: the new home screen does not light up the entry under the pointer", step.name)
+		}
+		if got := m.pointerShape(); got != "pointer" {
+			t.Errorf("%s: pointer shape %q over an entry, want pointer", step.name, got)
+		}
 	}
 }
 

@@ -84,6 +84,12 @@
       "drafts": "Чернетки",
       "help": "Використовуйте {NavArrows} для навігації, enter для вибору, та {Quit} щоб вийти.",
       "unknown": "невідомо",
+      "account_count": {
+        "one": "{count} обліковий запис",
+        "few": "{count} облікові записи",
+        "many": "{count} облікових записів",
+        "other": "{count} облікового запису"
+      },
       "update_available": "Доступне оновлення: {latest} (встановлено: {current}) — виконайте `matcha update` для оновлення"
     },
     "folder_inbox": {

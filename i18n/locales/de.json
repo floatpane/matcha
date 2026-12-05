@@ -84,6 +84,10 @@
       "drafts": "Entwürfe",
       "help": "Verwenden Sie {NavArrows} zum Navigieren, Enter zum Auswählen und {Quit} zum Beenden.",
       "unknown": "unbekannt",
+      "account_count": {
+        "one": "{count} Konto",
+        "other": "{count} Konten"
+      },
       "update_available": "Update verfügbar: {latest} (installiert: {current}) — führen Sie `matcha update` aus, um zu aktualisieren"
     },
     "folder_inbox": {

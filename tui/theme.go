@@ -46,10 +46,6 @@ func RebuildStyles() {
 	listHeader = lipgloss.NewStyle().Foreground(t.SubtleText).PaddingBottom(1)
 	itemStyle = lipgloss.NewStyle().PaddingLeft(2)
 	selectedItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Accent)
-	menuItemStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.SubtleText)
-	menuSelectedStyle = lipgloss.NewStyle().PaddingLeft(2).Background(t.Accent).Foreground(t.Contrast).Bold(true)
-	menuHintStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.SubtleText)
-	menuNoticeStyle = lipgloss.NewStyle().PaddingLeft(2).Foreground(t.Warning)
 
 	// settings.go
 	accountItemStyle = lipgloss.NewStyle().PaddingLeft(2)

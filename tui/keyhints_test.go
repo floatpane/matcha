@@ -98,6 +98,23 @@ func TestRenderHintsDropsWholeHintsWhenNarrow(t *testing.T) {
 	}
 }
 
+// TestLayoutHintsMatchesRenderHints checks that the unstyled layout views
+// hit-test with is exactly where renderHints draws, at every width.
+func TestLayoutHintsMatchesRenderHints(t *testing.T) {
+	hints := hintsFromEntries(sampleHelpEntries())
+	full := ansi.StringWidth(joinHelp(sampleHelpEntries()...))
+	for width := 0; width <= full+2; width++ {
+		line, want := renderHints(hints, width, -1)
+		hits, lineWidth := layoutHints(hints, width)
+		if !reflect.DeepEqual(hits, want) {
+			t.Fatalf("width %d: layout hits %+v, renderHints drew %+v", width, hits, want)
+		}
+		if w := ansi.StringWidth(line); lineWidth != w {
+			t.Fatalf("width %d: layout says the line is %d cells, renderHints drew %d", width, lineWidth, w)
+		}
+	}
+}
+
 func TestRenderHintsHighlightsHoveredHint(t *testing.T) {
 	hints := hintsFromEntries(sampleHelpEntries())
 	idle, _ := renderHints(hints, 0, -1)

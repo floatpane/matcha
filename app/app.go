@@ -216,7 +216,6 @@ func NewModel(cfg *config.Config, mailtoURL *url.URL, plugins *plugin.Manager, s
 	idleUpdates := make(chan fetcher.IdleUpdate, 16)
 	store := emailstore.NewStore()
 	m := &Model{
-		current:       tui.NewChoice(),
 		config:        cfg,
 		plugins:       plugins,
 		store:         store,
@@ -262,7 +261,7 @@ func (m *Model) updateCurrentFromConfig(cfg *config.Config, mailtoURL *url.URL) 
 	case !cfg.HasSeenSetupGuide:
 		m.current = newSetupGuide()
 	default:
-		m.current = tui.NewChoice()
+		m.current = m.newHomeMenu()
 	}
 }
 
@@ -1048,7 +1047,7 @@ func (m *Model) afterConfigSaved() {
 func (m *Model) afterLanguageChanged() {
 	switch current := m.current.(type) {
 	case *tui.Composer, *tui.Inbox, *tui.FolderInbox:
-		m.current = tui.NewChoice()
+		m.current = m.newHomeMenu()
 	case *tui.Settings:
 		// Rebuild with the new language but stay on the same page.
 		state := current.GetState()
@@ -1274,10 +1273,27 @@ func (m *Model) updateCurrentWindowSize() {
 	m.current, _ = m.current.Update(m.currentWindowSize())
 }
 
+// setChoiceMenu shows a new home screen at the current size. It is hovered
+// where the pointer rests right away: reconcile does that only for a view of
+// another type or identity (see viewChanged), and a home screen replacing the
+// one on screen (the palette's "Main menu", a send result arriving there) is
+// neither, so it would otherwise lose the hover and the hand pointer.
 func (m *Model) setChoiceMenu() tea.Cmd {
-	m.current = tui.NewChoice()
+	m.current = m.newHomeMenu()
 	m.updateCurrentWindowSize()
+	m.rehover()
 	return m.current.Init()
+}
+
+// newHomeMenu builds the home screen with the signed-in accounts under its
+// logo. Every way to the home screen goes through it, so that line is never
+// missing.
+func (m *Model) newHomeMenu() tui.Choice {
+	home := tui.NewChoice()
+	if m.config != nil {
+		home.SetAccounts(m.config.Accounts)
+	}
+	return home
 }
 
 func (m *Model) restoreView() {
@@ -1733,7 +1749,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if isEdit {
 			m.current = m.newSettings()
 		} else {
-			m.current = tui.NewChoice()
+			m.current = m.newHomeMenu()
 		}
 		m.updateCurrentWindowSize()
 		return m, m.current.Init()
@@ -2453,7 +2469,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				m.applySpellcheckOptions(composer)
 				m.current = composer
 			} else {
-				m.current = tui.NewChoice()
+				m.current = m.newHomeMenu()
 			}
 			m.updateSubordinates()
 		}
@@ -2545,6 +2561,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		}
 		m.current = tui.NewStatus("Fetching email content...")
+		m.updateCurrentWindowSize()
 		return m, tea.Batch(append(m.pluginFlagCmds(), m.current.Init(), fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, folderName, msg.Mailbox), m.pluginNotifyCmd())...)
 
 	case tui.FetchErr:
@@ -2580,6 +2597,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.pendingBodyFetchCount++
 			log.Printf("email body empty for UID %d, retrying fetch (%d/%d)", msg.UID, m.pendingBodyFetchCount, maxBodyFetchRetries)
 			m.current = tui.NewStatus("Fetching email content...")
+			m.updateCurrentWindowSize()
 			return m, tea.Batch(
 				append(m.pluginFlagCmds(), m.current.Init(), fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, bodyFolder, msg.Mailbox), m.pluginNotifyCmd())...,
 			)
@@ -2978,7 +2996,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		serviceCmd := m.ensureService()
 		m.sendNotice = m.sendEmailNotice(msg)
 		m.pendingDraftID = draftID
-		m.current = tui.NewChoice()
+		m.current = m.newHomeMenu()
 		m.updateCurrentWindowSize()
 		go m.saveContactsAfterSend(msg)
 		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(composer, send.SendEmailCmd(m.sendEmailDependencies(), msg)))
@@ -3096,9 +3114,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				return m, m.showErrorCmd(fmt.Sprintf("Failed to send: %v", msg.Err))
 			}
 			m.previousModel = nil
-			m.current = tui.NewChoice()
-			m.updateCurrentWindowSize()
-			return m, tea.Batch(m.current.Init(), m.showErrorCmd(msg.Err.Error()))
+			return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(msg.Err.Error()))
 		}
 		if m.pendingJobID == "" {
 			// Sent directly (no undo window): the draft is no longer needed.
@@ -3107,15 +3123,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		if msg.Warning != "" {
 			log.Printf("Email send warning: %s", msg.Warning)
-			m.current = tui.NewChoice()
-			m.updateCurrentWindowSize()
-			return m, tea.Batch(m.current.Init(), m.showInfoCmd(msg.Warning))
+			return m, tea.Batch(m.setChoiceMenu(), m.showInfoCmd(msg.Warning))
 		}
 		if m.plugins != nil {
 			m.plugins.CallHook(plugin.HookEmailSendAfter)
-		}
-		if _, onMenu := m.current.(*tui.Choice); onMenu {
-			return m, nil
 		}
 		return m, m.setChoiceMenu()
 
@@ -3166,6 +3177,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case tui.SendPatchMsg:
 		m.previousModel = m.current
 		m.current = tui.NewStatus("Generating and sending patch...")
+		m.updateCurrentWindowSize()
 		return m, tea.Batch(m.current.Init(), send.SendPatchCmd(m.sendEmailDependencies(), msg))
 
 	case tui.PatchGeneratedMsg:
