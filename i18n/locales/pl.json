@@ -31,6 +31,8 @@
       "enter_to_add": "Enter aby dodać",
       "attachment_failed": "nie udało się wczytać",
       "attachment_failed_remove": "Załącznik z przekazanej wiadomości nie wczytał się. Usuń go przed wysłaniem.",
+      "forwarding_note": "Przekazujesz „{subject}” od {from}. Zostanie dodana pod Twoim tekstem przy wysyłaniu.",
+      "forwarding_no_subject": "(brak tematu)",
       "encrypt_smime": "Zaszyfruj Wiadomość (S/MIME)",
       "send": "Wyślij",
       "switchable": "przełączalny",

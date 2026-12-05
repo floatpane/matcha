@@ -294,8 +294,9 @@ func (m *Composer) renderFormFrame() string {
 	m.sizeInputs(l)
 	envelope, toEnd := m.envelopeRows(l)
 	extras := m.extraRows(l)
+	forwarded := m.forwardedRows(l)
 	sigOpen := m.focusIndex == focusSignature
-	plan := l.plan(len(envelope.lines)+len(extras.lines), sigOpen)
+	plan := l.plan(len(envelope.lines)+len(forwarded.lines)+len(extras.lines), sigOpen)
 	if l.sized() {
 		m.sizeBody(plan.bodyH)
 		if sigOpen {
@@ -311,6 +312,7 @@ func (m *Composer) renderFormFrame() string {
 	m.bodyRow, m.bodyX = l.innerY+len(fr.lines), l.innerX+1
 	fr.addFrame(m.bodyRows(l))
 	fr.addFrame(m.signatureRows(l, sigOpen))
+	fr.addFrame(forwarded)
 	if plan.dividers {
 		fr.addDivider()
 	}
@@ -628,4 +630,36 @@ func (l composerLayout) signatureSummaryRoom() int {
 // composerMinValueWidth cells beside it.
 func (l composerLayout) signatureLinkShown() bool {
 	return !l.sized() || l.signatureSummaryRoom() >= composerMinValueWidth
+}
+
+// forwardedRows tells, in a row below the signature, that a forward carries
+// the original message: matcha adds it below the user's text when sending,
+// out of the editor, so this row is where the user sees what goes with it.
+// It is empty when the composer is not forwarding.
+func (m *Composer) forwardedRows(l composerLayout) composerFrame {
+	var fr composerFrame
+	if m.forwarded == nil {
+		return fr
+	}
+	subject := forwardedHeaderField(m.forwarded.HeaderText, "Subject")
+	if subject == "" {
+		subject = t("composer.forwarding_no_subject")
+	}
+	note := tpl("composer.forwarding_note", map[string]interface{}{
+		"subject": subject,
+		"from":    forwardedHeaderField(m.forwarded.HeaderText, "From"),
+	})
+	fr.add(l.fitRow(composerStyles.faint.Render(" ↪ " + note)))
+	return fr
+}
+
+// forwardedHeaderField returns the value of the "name: value" line in the
+// text header of a forwarded message, or "" when it has none.
+func forwardedHeaderField(header, name string) string {
+	for _, line := range strings.Split(header, "\n") {
+		if value, ok := strings.CutPrefix(line, name+": "); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }

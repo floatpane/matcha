@@ -950,3 +950,49 @@ func TestComposerForwardSurvivesDraftAndDelete(t *testing.T) {
 	}
 }
 
+// A forwarded attachment that loaded empty blocks sending like one that
+// failed to load, so its chip must say it failed: otherwise the user is told
+// to remove a failed attachment that the list does not show.
+func TestComposerMarksEmptyForwardedAttachmentAsFailed(tt *testing.T) {
+	accounts := []config.Account{{ID: "account-1", Email: "me@example.com"}}
+	c := NewComposerWithAccounts(accounts, "account-1", "you@example.com", "s", "", false)
+	c.SetForwarded(&config.ForwardedMessage{HTML: "x", Attachments: []config.ForwardedAttachment{
+		{Filename: "ok.pdf", Data: []byte("data")},
+		{Filename: "empty.pdf"},
+	}})
+	failed := " · " + t("composer.attachment_failed")
+	if _, size := c.attachmentLabelParts(0); size == failed {
+		tt.Fatalf("a loaded attachment is marked as failed")
+	}
+	if _, size := c.attachmentLabelParts(1); size != failed {
+		tt.Fatalf("an empty attachment is labelled %q, want %q", size, failed)
+	}
+	if cmd := c.sendCmd(); cmd == nil {
+		tt.Fatal("sending was not blocked by the empty attachment")
+	} else if msg, ok := cmd().(NotifyMsg); !ok || msg.Message != t("composer.attachment_failed_remove") {
+		tt.Fatalf("expected the remove-it notice, got %#v", cmd())
+	}
+	c.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if view := ansi.Strip(c.View().Content); !strings.Contains(view, "empty.pdf") || !strings.Contains(view, t("composer.attachment_failed")) {
+		tt.Fatalf("the composer does not show the empty attachment as failed:\n%s", view)
+	}
+}
+
+// The forwarded message is sent below the user's text but kept out of the
+// editor, so the composer names it, and shows nothing when not forwarding.
+func TestComposerShowsWhatItForwards(t *testing.T) {
+	accounts := []config.Account{{ID: "account-1", Email: "me@example.com"}}
+	c := NewComposerWithAccounts(accounts, "account-1", "", "Fwd: Plans", "", false)
+	c.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if view := ansi.Strip(c.View().Content); strings.Contains(view, "↪") {
+		t.Fatalf("a new email shows a forward note:\n%s", view)
+	}
+	c.SetForwarded(&config.ForwardedMessage{
+		HeaderText: "\n\n---------- Forwarded message ----------\nFrom: Ann <ann@example.com>\nSubject: Plans\n",
+		HTML:       "<p>o</p>", Text: "o",
+	})
+	view := ansi.Strip(c.View().Content)
+	if !strings.Contains(view, "Plans") || !strings.Contains(view, "Ann <ann@example.com>") || !strings.Contains(view, "↪") {
+		t.Fatalf("the composer does not say what it forwards:\n%s", view)
+	}
+}

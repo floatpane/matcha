@@ -31,6 +31,8 @@
       "enter_to_add": "Enter для добавления",
       "attachment_failed": "не удалось загрузить",
       "attachment_failed_remove": "Не удалось загрузить вложение из пересланного письма. Удалите его перед отправкой.",
+      "forwarding_note": "Пересылка «{subject}» от {from}. Письмо добавится под вашим текстом при отправке.",
+      "forwarding_no_subject": "(без темы)",
       "encrypt_smime": "Зашифровать Письмо (S/MIME)",
       "send": "Отправить",
       "switchable": "переключаемый",

@@ -31,6 +31,8 @@
       "enter_to_add": "Enter para adicionar",
       "attachment_failed": "falha ao carregar",
       "attachment_failed_remove": "Um anexo encaminhado não pôde ser carregado. Remova-o antes de enviar.",
+      "forwarding_note": "Encaminhando “{subject}” de {from}. Ela é adicionada abaixo do seu texto ao enviar.",
+      "forwarding_no_subject": "(sem assunto)",
       "encrypt_smime": "Criptografar E-mail (S/MIME)",
       "send": "Enviar",
       "switchable": "alterável",

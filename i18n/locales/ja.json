@@ -31,6 +31,8 @@
       "enter_to_add": "Enterで追加",
       "attachment_failed": "読み込み失敗",
       "attachment_failed_remove": "転送メールの添付ファイルを読み込めませんでした。送信前に削除してください。",
+      "forwarding_note": "{from} からの「{subject}」を転送します。送信時に本文の下に追加されます。",
+      "forwarding_no_subject": "(件名なし)",
       "encrypt_smime": "メールを暗号化 (S/MIME)",
       "send": "送信",
       "switchable": "切替可能",

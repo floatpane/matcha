@@ -184,12 +184,12 @@ func (m *Composer) attachmentChips(room int) []chip {
 
 // attachmentLabelParts splits the label of attachment i (see
 // formatAttachmentName) into the file name and what follows it: " · " and
-// the size, when the size is known. A forwarded attachment that failed to
-// load says so in place of its size.
+// the size, when the size is known. A forwarded attachment that cannot be
+// sent says so in place of its size.
 func (m *Composer) attachmentLabelParts(i int) (name, size string) {
 	if i >= len(m.attachmentPaths) {
 		att := m.forwardedAttachments()[i-len(m.attachmentPaths)]
-		if att.Err != "" {
+		if forwardedAttachmentFailed(att) {
 			return att.Filename, " · " + t("composer.attachment_failed")
 		}
 		return att.Filename, " · " + tfs(int64(len(att.Data)))
