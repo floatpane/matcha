@@ -16,6 +16,7 @@ import (
 // skipping the image sync, the plugin hooks and the render. Only the pointer
 // shape may still change.
 func (m *Model) hover(x, y int) tea.Cmd {
+	m.buttonHeld = false // the move proves the button is up
 	m.trackPointer(x, y)
 	if !m.routeHover(m.pointerX, m.pointerY) {
 		m.reuseView = true
@@ -33,30 +34,44 @@ func (m *Model) trackPointer(x, y int) {
 }
 
 // notePointer keeps the pointer state current for the messages that take
-// the full update path: mouse events tell where the pointer is, and a key
-// press clears hover until the pointer moves again, the way terminals hide
-// the pointer while typing.
+// the full update path: mouse events tell where the pointer is and whether
+// a button is held, and a key press clears hover until the pointer moves
+// again, the way terminals hide the pointer while typing.
 func (m *Model) notePointer(msg tea.Msg) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		m.hidePointer()
+	case tea.MouseClickMsg:
+		m.trackPointer(msg.X, msg.Y)
+		// A press on a toast stays there; any other may start a drag.
+		m.buttonHeld = !m.pointerOnToast()
+	case tea.MouseReleaseMsg:
+		m.trackPointer(msg.X, msg.Y)
+		m.buttonHeld = false
 	case tea.MouseMsg:
 		mouse := msg.Mouse()
 		m.trackPointer(mouse.X, mouse.Y)
 	}
 }
 
-// routeHover sends the pointer position to whatever is on top: the command
-// palette while it is open (it is modal), else the current view when it
-// shows hover. It reports whether the screen changed.
+// routeHover sends the pointer position to whatever is on top: the toasts,
+// drawn over everything (they light the hint under the pointer), then the
+// command palette while it is open (it is modal), else the current view
+// when it shows hover. Over a toast the pointer has left what lies under
+// it. It reports whether the screen changed.
 func (m *Model) routeHover(x, y int) bool {
+	hint, onToast := m.toastHintAt(x, y)
+	changed := hint != m.toastHover
+	if onToast {
+		x, y = -1, -1
+	}
 	if m.palette.IsOpen() {
-		return m.palette.Hover(x, y)
+		return m.palette.Hover(x, y) || changed
 	}
 	if h, ok := m.current.(tui.Hoverer); ok {
-		return h.Hover(x, y)
+		return h.Hover(x, y) || changed
 	}
-	return false
+	return changed
 }
 
 // hidePointer clears hover on the palette and the view and forgets the
@@ -84,12 +99,12 @@ func leave(view tea.Model) {
 }
 
 // rehover tells the current view where the pointer rests after it became
-// current or the palette over it opened or closed: what lies under the
-// pointer lights up without waiting for it to move, and a view the pointer
-// is not over (it is hidden, or the open palette covers the view) drops
-// any hover it kept from before.
+// current or the palette or a toast over it came or went: what lies under
+// the pointer lights up without waiting for it to move, and a view the
+// pointer is not over (it is hidden, or the open palette or a toast covers
+// the view there) drops any hover it kept from before.
 func (m *Model) rehover() {
-	if !m.pointerKnown || m.palette.IsOpen() {
+	if !m.pointerKnown || m.palette.IsOpen() || m.pointerOnToast() {
 		leave(m.current)
 		return
 	}
@@ -99,9 +114,16 @@ func (m *Model) rehover() {
 }
 
 // pointerShape is the pointer shape asked for by whatever is on top; "" is
-// the terminal's default, which a hidden pointer gets too.
+// the terminal's default, which a hidden pointer gets too. Over a toast it
+// is the hand on a hint, which is clickable, and the default elsewhere.
 func (m *Model) pointerShape() string {
 	if !m.pointerKnown {
+		return ""
+	}
+	if hint, onToast := m.toastHintAt(m.pointerX, m.pointerY); onToast {
+		if hint.on {
+			return "pointer"
+		}
 		return ""
 	}
 	if m.palette.IsOpen() {

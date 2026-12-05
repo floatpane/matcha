@@ -439,6 +439,12 @@
       "in_day": {
         "other": "{count}日後"
       }
+    },
+    "toast": {
+      "warning": "警告",
+      "info": "お知らせ",
+      "close": "閉じる",
+      "undo": "元に戻す"
     }
   }
 }

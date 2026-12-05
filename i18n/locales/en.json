@@ -463,6 +463,12 @@
         "one": "in 1 day",
         "other": "in {count} days"
       }
+    },
+    "toast": {
+      "warning": "Warning",
+      "info": "Info",
+      "close": "close",
+      "undo": "undo"
     }
   }
 }

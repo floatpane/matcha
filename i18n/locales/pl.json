@@ -478,6 +478,12 @@
         "many": "za {count} dni",
         "other": "za {count} dnia"
       }
+    },
+    "toast": {
+      "warning": "Ostrzeżenie",
+      "info": "Informacja",
+      "close": "zamknij",
+      "undo": "cofnij"
     }
   }
 }

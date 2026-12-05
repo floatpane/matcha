@@ -439,6 +439,12 @@
       "in_day": {
         "other": "{count} 天后"
       }
+    },
+    "toast": {
+      "warning": "警告",
+      "info": "提示",
+      "close": "关闭",
+      "undo": "撤销"
     }
   }
 }

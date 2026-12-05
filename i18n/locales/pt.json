@@ -452,6 +452,12 @@
         "one": "em 1 dia",
         "other": "em {count} dias"
       }
+    },
+    "toast": {
+      "warning": "Aviso",
+      "info": "Informação",
+      "close": "fechar",
+      "undo": "desfazer"
     }
   }
 }

@@ -18,7 +18,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	overlay "github.com/floatpane/bubble-overlay"
 	"github.com/floatpane/matcha/backend"
 	_ "github.com/floatpane/matcha/backend/imap"    // register the IMAP backend
 	_ "github.com/floatpane/matcha/backend/jmap"    // register the JMAP backend
@@ -138,13 +137,23 @@ type Model struct {
 	actionManager *emailactions.Manager
 	pluginBridge  *pluginbridge.Manager
 
-	errorNotification overlay.Notification
-	showErrorNotif    bool
-	errorNotifGen     int
+	// The toasts (see toasts.go): the root's own error/info toast and a
+	// plugin's, each shown until its timer (by generation) or a dismissal
+	// hides it.
+	errorToast     tui.Toast
+	showErrorNotif bool
+	errorNotifGen  int
 
-	pluginNotification overlay.Notification
-	showPluginNotif    bool
-	pluginNotifGen     int
+	pluginToast     tui.Toast
+	showPluginNotif bool
+	pluginNotifGen  int
+
+	// toastHover is the toast hint the last frame drew under the pointer.
+	toastHover toastHint
+	// buttonHeld is set from a press the toasts do not take until the
+	// button is up: the view may be dragging, which hover would end, so a
+	// toast coming or going under the pointer leaves it alone meanwhile.
+	buttonHeld bool
 
 	// Pointer hover (see pointer.go): the pointer's last cell, (-1, -1)
 	// when it is off the views' area. pointerKnown is false until the
@@ -500,73 +509,6 @@ func (m *Model) logPanelHeight() int {
 	return 7
 }
 
-// notificationWidth is the width of toast notifications, border included.
-const notificationWidth = 42
-
-// notificationOptions positions a toast in the top-right corner and keeps it
-// inside the screen on narrow terminals.
-func (m *Model) notificationOptions(opts ...overlay.Option) []overlay.Option {
-	width := notificationWidth
-	if m.width > 0 && m.width < width+2 {
-		width = max(10, m.width-2)
-	}
-	col := max(0, m.width-width-2)
-	return append([]overlay.Option{
-		overlay.WithPosition(0, col),
-		overlay.WithWidth(width),
-	}, opts...)
-}
-
-func (m *Model) showErrorCmd(msg string) tea.Cmd {
-	m.errorNotification = overlay.NewError(m.notificationOptions(
-		overlay.WithMessage(msg),
-		overlay.WithKey(config.Keybinds.Global.DismissNotification),
-	)...)
-	return m.armErrorNotif(8 * time.Second)
-}
-
-func (m *Model) showInfoCmd(msg string) tea.Cmd {
-	m.errorNotification = overlay.NewInfo(m.notificationOptions(
-		overlay.WithMessage(msg),
-		overlay.WithKey(config.Keybinds.Global.DismissNotification),
-	)...)
-	return m.armErrorNotif(4 * time.Second)
-}
-
-// armErrorNotif shows the error/info toast and schedules its removal.
-func (m *Model) armErrorNotif(d time.Duration) tea.Cmd {
-	m.showErrorNotif = true
-	m.errorNotifGen++
-	gen := m.errorNotifGen
-	return tea.Tick(d, func(time.Time) tea.Msg { return clearErrorNotifMsg{gen: gen} })
-}
-
-// notificationRects returns the screen areas covered by toasts, so images
-// drawn out-of-band can be kept from covering them.
-func (m *Model) notificationRects() [][4]int {
-	var rects [][4]int
-	add := func(box string) {
-		if box == "" {
-			return
-		}
-		w, h := lipgloss.Width(box), lipgloss.Height(box)
-		rects = append(rects, [4]int{0, max(0, m.width-w-2), h, w + 2})
-	}
-	if m.showErrorNotif {
-		add(m.errorNotification.Render())
-	}
-	if m.showPluginNotif {
-		add(m.pluginNotification.Render())
-	}
-	if m.sendNotice != "" {
-		add(m.noticeBox(m.sendNotice))
-	}
-	if m.actionManager.ActionNotice != "" {
-		add(m.noticeBox(m.actionManager.ActionNotice))
-	}
-	return rects
-}
-
 // visibleImages returns the out-of-band images the current screen should
 // show. Images are hidden behind modal overlays and under toasts.
 func (m *Model) visibleImages() []tui.ScreenImage {
@@ -616,30 +558,6 @@ func (m *Model) syncUnreadBadgeCmd() tea.Cmd {
 	m.badgeGen++
 	gen := m.badgeGen
 	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return badgeSyncMsg{gen: gen} })
-}
-
-// noticeBox renders a small bordered notice that fits the screen width.
-func (m *Model) noticeBox(text string) string {
-	style := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(theme.ActiveTheme.Accent).
-		Padding(0, 1)
-	if m.width > 0 && lipgloss.Width(style.Render(text)) > m.width {
-		style = style.Width(m.width)
-	}
-	return style.Render(text)
-}
-
-func (m *Model) renderSendNoticeOverlay(content string) string {
-	lines := strings.Split(m.noticeBox(m.sendNotice), "\n")
-	col := max(0, m.width-lipgloss.Width(lines[0]))
-	return overlay.Block(content, lines, 0, col)
-}
-
-func (m *Model) renderActionNoticeOverlay(content string) string {
-	lines := strings.Split(m.noticeBox(m.actionManager.ActionNotice), "\n")
-	col := max(0, m.width-lipgloss.Width(lines[0]))
-	return overlay.Block(content, lines, 0, col)
 }
 
 func (m *Model) folderName() string {
@@ -1386,7 +1304,7 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		pre = m.graphics.Reset(true)
 	}
 
-	previous, paletteOpen := m.current, m.palette.IsOpen()
+	previous, paletteOpen, onToast := m.current, m.palette.IsOpen(), m.pointerOnToast()
 	model, cmd := m.update(msg)
 
 	cmds := []tea.Cmd{pre, cmd}
@@ -1403,6 +1321,11 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		leave(previous)
 		m.rehover()
 	case m.palette.IsOpen() != paletteOpen:
+		m.rehover()
+	case m.pointerOnToast() != onToast && !m.buttonHeld:
+		// A toast came or went under the pointer. Not while a button is
+		// held: hover would end the view's drag, and the next move with
+		// the button up hovers the view anyway.
 		m.rehover()
 	}
 	if m.badgeDirty {
@@ -1551,24 +1474,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, waitForLogEntry(m.logCh)
 	}
 
-	// Drive the plugin notification's countdown (its progress bar).
-	if m.showPluginNotif {
-		if _, isKey := msg.(tea.KeyPressMsg); !isKey {
-			if updated, notifCmd := m.pluginNotification.Update(msg); notifCmd != nil {
-				if n, ok := updated.(overlay.Notification); ok {
-					m.pluginNotification = n
-					if n.Done() {
-						m.showPluginNotif = false
-						return m, nil
-					}
-					return m, notifCmd
-				}
-			} else if n, ok := updated.(overlay.Notification); ok {
-				m.pluginNotification = n
-				if n.Done() {
-					m.showPluginNotif = false
-				}
-			}
+	// Toasts are drawn over everything, the palette included: a click on
+	// one is theirs.
+	if click, ok := msg.(tea.MouseClickMsg); ok {
+		if toastCmd, onToast := m.clickToast(click); onToast {
+			return m, toastCmd
 		}
 	}
 
@@ -1671,18 +1581,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				return m, tea.Batch(cmds...)
 			}
 			if m.pendingJobID != "" {
-				jobID := m.pendingJobID
-				svc := m.service // read on the UI goroutine; shutdownService may nil it
-				m.pendingJobID = ""
-				if svc == nil {
-					return m, m.showErrorCmd("Could not undo: not connected to the mail service")
-				}
-				return m, func() tea.Msg {
-					if err := svc.CancelEmail(jobID); err != nil {
-						return tui.EmailResultMsg{Err: fmt.Errorf("could not undo: email may have already been sent")}
-					}
-					return tui.UndoSendMsg{JobID: jobID}
-				}
+				return m, m.undoSendCmd()
 			}
 		}
 		if isQuitKey(msg.String(), quitScreenOK) {
@@ -1916,44 +1815,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, tea.Batch(watchCmd, m.fetchCurrentFolderEmails(msg.FolderName))
 
 	case tui.PluginNotifyMsg:
-		// Build a non-blocking overlay notification instead of swapping the
-		// full-screen view. The notification is composited on top of the
-		// current view via PlaceOn() in View().
+		// A toast over the current view (see toasts.go), not a screen of
+		// its own; its timer hides it.
 		dur := time.Duration(msg.Duration * float64(time.Second))
 		if dur <= 0 {
 			dur = 2 * time.Second
 		}
-		opts := m.notificationOptions(
-			overlay.WithMessage(msg.Message),
-			overlay.WithDuration(dur),
-		)
-		if msg.Title != "" {
-			opts = append(opts, overlay.WithTitle(msg.Title))
-		}
-		if msg.Closable {
-			opts = append(opts,
-				overlay.WithKey(config.Keybinds.Global.DismissNotification),
-				overlay.WithDismissMode(overlay.DismissEither),
-			)
-		} else {
-			opts = append(opts, overlay.WithDismissMode(overlay.DismissAfterTimer))
-		}
-		switch msg.Kind {
-		case "warning":
-			m.pluginNotification = overlay.NewWarning(opts...)
-		case "error":
-			m.pluginNotification = overlay.NewError(opts...)
-		default:
-			m.pluginNotification = overlay.NewInfo(opts...)
-		}
+		m.pluginToast = pluginToast(msg)
 		m.showPluginNotif = true
 		m.pluginNotifGen++
 		gen := m.pluginNotifGen
-		// Init starts the notification's own countdown so its progress bar moves.
-		return m, tea.Batch(
-			m.pluginNotification.Init(),
-			tea.Tick(dur, func(time.Time) tea.Msg { return clearPluginNotifMsg{gen: gen} }),
-		)
+		return m, tea.Tick(dur, func(time.Time) tea.Msg { return clearPluginNotifMsg{gen: gen} })
 
 	case tui.PluginPromptSubmitMsg:
 		if m.pendingPrompt != nil {
@@ -3089,11 +2961,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if dur <= 0 {
 			dur = 2 * time.Second
 		}
-		m.errorNotification = overlay.NewInfo(m.notificationOptions(
-			overlay.WithMessage(msg.Message),
-			overlay.WithKey(config.Keybinds.Global.DismissNotification),
-		)...)
-		return m, m.armErrorNotif(dur)
+		return m, m.showToastCmd(tui.ToastInfo, msg.Message, dur)
 
 	case tui.NotifyMsg:
 		return m, m.showErrorCmd(msg.Message)
@@ -3395,18 +3263,7 @@ func (m *Model) render() tea.View {
 	if m.palette.IsOpen() && m.palette.CommandPalette != nil {
 		v.Content = m.palette.Render(v.Content, m.width, m.contentHeight())
 	}
-	if m.sendNotice != "" {
-		v.Content = m.renderSendNoticeOverlay(v.Content)
-	}
-	if m.actionManager.ActionNotice != "" {
-		v.Content = m.renderActionNoticeOverlay(v.Content)
-	}
-	if m.showErrorNotif {
-		v.Content = m.errorNotification.PlaceOn(v.Content)
-	}
-	if m.showPluginNotif {
-		v.Content = m.pluginNotification.PlaceOn(v.Content)
-	}
+	v.Content = m.renderToasts(v.Content)
 	v.AltScreen = true
 	// Inside tmux, focus-in tells that a terminal attached (see reconcile).
 	v.ReportFocus = os.Getenv("TMUX") != ""

@@ -452,6 +452,12 @@
         "one": "dans 1 jour",
         "other": "dans {count} jours"
       }
+    },
+    "toast": {
+      "warning": "Avertissement",
+      "info": "Information",
+      "close": "fermer",
+      "undo": "annuler"
     }
   }
 }

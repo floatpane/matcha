@@ -460,6 +460,12 @@
         "one": "en 1 día",
         "other": "en {count} días"
       }
+    },
+    "toast": {
+      "warning": "Advertencia",
+      "info": "Información",
+      "close": "cerrar",
+      "undo": "deshacer"
     }
   }
 }
