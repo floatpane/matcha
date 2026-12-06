@@ -50,6 +50,18 @@
     "file": "empty_body_guard.lua"
   },
   {
+    "name": "follow_up",
+    "title": "Follow Up",
+    "description": "Press F on any email to set a follow-up reminder. A corner badge counts what's due, matcha lists overdue items at startup, and replying to the thread clears it automatically.",
+    "file": "follow_up.lua"
+  },
+  {
+    "name": "link_guard",
+    "title": "Link Guard",
+    "description": "Adds a link report under every email and warns about phishing tricks: links that show one site but open another, raw IP addresses, look-alike domains, shorteners, and unencrypted links.",
+    "file": "link_guard.lua"
+  },
+  {
     "name": "link_summary",
     "title": "Link Summary",
     "description": "Parses the raw body, extracts every URL, and prepends a numbered link summary to the displayed email. Demo of full body manipulation via the email_body_render hook.",
@@ -98,16 +110,34 @@
     "file": "keyword_highlighter.lua"
   },
   {
+    "name": "meeting_join",
+    "title": "Meeting Join",
+    "description": "Pins a Join card with the call link, meeting ID, and passcode at the top of invites for Zoom, Google Meet, Teams, Webex, Whereby, and Jitsi.",
+    "file": "meeting_join.lua"
+  },
+  {
     "name": "notify_github",
     "title": "Notify GitHub",
     "description": "Shows a notification when emails from GitHub arrive.",
     "file": "notify_github.lua"
   },
   {
+    "name": "otp_code",
+    "title": "OTP Code",
+    "description": "Finds one-time verification codes and shows them in a card at the top of the email, plus a notification when a code arrives in the subject line.",
+    "file": "otp_code.lua"
+  },
+  {
     "name": "quick_label",
     "title": "Quick Label",
     "description": "Demonstrates custom keyboard shortcuts with matcha.bind_key(). Press ctrl+i in the inbox to show the selected email's subject.",
     "file": "quick_label.lua"
+  },
+  {
+    "name": "quote_fold",
+    "title": "Quote Fold",
+    "description": "Folds the quoted reply history at the bottom of emails into a single line so long threads only show what's new.",
+    "file": "quote_fold.lua"
   },
   {
     "name": "reading_time",
@@ -126,6 +156,12 @@
     "title": "Read Tracker",
     "description": "Displays a running count of emails you've read this session.",
     "file": "read_tracker.lua"
+  },
+  {
+    "name": "snippets",
+    "title": "Snippets",
+    "description": "Reusable text snippets in the composer. Press ctrl+t, type a name, and the snippet is added, with {first}, {date}, and {time} filled in. Save your own with +name text.",
+    "file": "snippets.lua"
   },
   {
     "name": "toggle_read",
