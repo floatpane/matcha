@@ -1,6 +1,9 @@
 package logging
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestBufferStoresLines(t *testing.T) {
 	buffer := NewBuffer(DefaultMaxEntries)
@@ -15,6 +18,24 @@ func TestBufferStoresLines(t *testing.T) {
 	}
 	if got[0].Text != "first" || got[1].Text != "second" {
 		t.Fatalf("unexpected entries: %+v", got)
+	}
+	for _, entry := range got {
+		if entry.Timestamp.IsZero() {
+			t.Fatalf("entry %q has no timestamp", entry.Text)
+		}
+	}
+}
+
+func TestEntryDisplayText(t *testing.T) {
+	timestamp := time.Date(2026, 6, 21, 14, 5, 9, 0, time.Local)
+	entry := Entry{Text: "message", Timestamp: timestamp}
+	if got, want := entry.DisplayText(), "14:05:09 message"; got != want {
+		t.Fatalf("DisplayText = %q, want %q", got, want)
+	}
+
+	undated := Entry{Text: "message"}
+	if got := undated.DisplayText(); got != "message" {
+		t.Fatalf("DisplayText without timestamp = %q, want original text", got)
 	}
 }
 

@@ -3,6 +3,7 @@ package logging
 import (
 	"strings"
 	"sync"
+	"time"
 )
 
 type Buffer struct {
@@ -24,11 +25,12 @@ func (b *Buffer) MaxEntries() int {
 }
 
 func (b *Buffer) Write(p []byte) (int, error) {
+	timestamp := time.Now()
 	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
-		b.append(Entry{Text: line})
+		b.append(Entry{Text: line, Timestamp: timestamp})
 	}
 	return len(p), nil
 }
