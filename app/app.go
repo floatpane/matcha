@@ -1732,8 +1732,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		seen := make(map[string]bool)
 		var cachedFolders []string
 		unread := make(map[string]int)
+		accountFolders := make(map[string][]string)
 		for _, acc := range m.config.Accounts {
 			folders, counters := config.GetCachedFolders(acc.ID)
+			if folders != nil {
+				accountFolders[acc.ID] = folders
+			}
 			for _, f := range folders {
 				if !seen[f] {
 					seen[f] = true
@@ -1748,6 +1752,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			cachedFolders = append([]string{emailstore.FolderInbox}, cachedFolders...)
 		}
 		m.folderInbox = tui.NewFolderInbox(cachedFolders, m.config.Accounts)
+		for accID, folders := range accountFolders {
+			m.folderInbox.SetAccountFolders(accID, folders)
+		}
 		m.folderInbox.SetUnreadCounts(unread)
 		m.setFolderInboxDefaults()
 		m.loadFolderInboxCache(emailstore.FolderInbox)
@@ -1821,6 +1828,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				}
 			}
 			toSave = append(toSave, af)
+			m.folderInbox.SetAccountFolders(accID, af.names)
 		}
 		// The folder cache is one shared file: save sequentially, never in
 		// concurrent goroutines that overwrite each other.

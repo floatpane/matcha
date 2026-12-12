@@ -2,11 +2,14 @@ package fetchcmd
 
 import (
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/testhome"
 	"github.com/floatpane/matcha/tui"
 )
 
@@ -89,6 +92,42 @@ func TestFetchFolderEmailsReportsErrors(t *testing.T) {
 	ok := FetchFolderEmailsCmd(testConfig("up"), "INBOX")().(tui.FolderEmailsFetchedMsg)
 	if ok.Errors != nil {
 		t.Fatalf("Errors should be nil when every account succeeds, got %v", ok.Errors)
+	}
+}
+
+// A folder only some accounts have is not fetched from the others, which
+// would fail to find it (issue #1801).
+func TestFetchFolderEmailsSkipsAccountsWithoutFolder(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	if err := config.SaveAccountFolders("a", []string{"INBOX", "Folder A"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.SaveAccountFolders("b", []string{"INBOX"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stubFolderSync(t)
+	var mu sync.Mutex
+	var fetched []string
+	fetchFolderEmails = func(acc *config.Account, _ string, _, _ uint32) ([]fetcher.Email, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		fetched = append(fetched, acc.ID)
+		return nil, nil
+	}
+
+	msg := FetchFolderEmailsCmd(testConfig("a", "b", "uncached"), "Folder A")().(tui.FolderEmailsFetchedMsg)
+	slices.Sort(fetched)
+	if want := []string{"a", "uncached"}; !slices.Equal(fetched, want) {
+		t.Fatalf("fetched Folder A from %v, want %v", fetched, want)
+	}
+	if msg.Errors != nil {
+		t.Fatalf("Errors = %v, want none", msg.Errors)
+	}
+
+	fetched = nil
+	FetchFolderEmailsCmd(testConfig("a", "b"), "INBOX")()
+	if len(fetched) != 2 {
+		t.Fatalf("fetched INBOX from %v, want every account", fetched)
 	}
 }
 
