@@ -327,7 +327,7 @@ const INSTALL_TABS = {
   snap: { plat: "Ubuntu · Linux", cmd: "$ sudo snap install matcha\n$ matcha" },
   flatpak: {
     plat: "Linux",
-    cmd: "$ flatpak install https://matcha.email/matcha.flatpakref\n$ matcha",
+    cmd: "$ flatpak install https://matcha.email/matcha.flatpakref\n$ flatpak run com.floatpane.matcha",
   },
   aur: { plat: "Arch Linux", cmd: "$ yay -S matcha-client-bin\n$ matcha" },
   nix: {
