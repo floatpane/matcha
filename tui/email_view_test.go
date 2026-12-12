@@ -100,7 +100,7 @@ func TestRemoteImageResultReachesNestedViews(t *testing.T) {
 	preview := NewEmailView(email, 0, 80, 24, MailboxInbox, false)
 	preview.remoteImagesLoading = true
 	preview.remoteLoadID = 42
-	folder := &FolderInbox{previewPane: preview, movingEmail: true}
+	folder := &FolderInbox{previewPane: preview, movingEmail: true, inbox: NewInbox(nil, nil)}
 	folder.Update(remoteImagesLoadedMsg{requestID: 42, body: &view.RenderedBody{Text: "loaded"}})
 	if !preview.showRemoteImages || preview.remoteImagesLoading {
 		t.Fatal("folder preview did not receive the remote image result")
@@ -350,7 +350,7 @@ func TestLoadingRemoteImagesOfEmailWithoutAnySaysSo(t *testing.T) {
 func TestLoadRemoteImagesMsgReachesSplitPreview(t *testing.T) {
 	t.Setenv("TERM", "xterm-kitty")
 	preview := NewEmailView(fetcher.Email{Body: "x", BodyMIMEType: "text/plain"}, 0, 80, 24, MailboxInbox, false)
-	folder := &FolderInbox{previewPane: preview}
+	folder := &FolderInbox{previewPane: preview, inbox: NewInbox(nil, nil)}
 	if _, cmd := folder.Update(LoadRemoteImagesMsg{}); cmd == nil || !preview.remoteImagesLoading {
 		t.Fatal("the split preview did not start loading remote images")
 	}

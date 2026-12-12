@@ -13,6 +13,7 @@ import (
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/emailstore"
 	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/tui"
 )
@@ -251,6 +252,9 @@ func FetchFolderEmailsCmd(cfg *config.Config, folderName string) tea.Cmd {
 			wg.Add(1)
 			go func(acc config.Account) {
 				defer wg.Done()
+				if !hasFolder(acc.ID, folderName) {
+					return
+				}
 				// The whole folder, synced incrementally rather than refetched.
 				emails, err := syncFolderEmails(&acc, folderName)
 				mu.Lock()
@@ -280,6 +284,16 @@ func FetchFolderEmailsCmd(cfg *config.Config, folderName string) tea.Cmd {
 			Errors:     errs,
 		}
 	}
+}
+
+// hasFolder reports whether the account has folder as far as its cached
+// folder list tells: INBOX always, any folder while none is cached.
+func hasFolder(accountID, folder string) bool {
+	if folder == emailstore.FolderInbox {
+		return true
+	}
+	folders, _ := config.GetCachedFolders(accountID)
+	return folders == nil || slices.Contains(folders, folder)
 }
 
 // FetchFolderEmailsPaginatedCmd fetches the next page of folder emails for a single account.

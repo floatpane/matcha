@@ -24,7 +24,11 @@ const (
 
 // FolderInbox combines a folder sidebar with an email list.
 type FolderInbox struct {
+	// folders is what the sidebar lists: allFolders on the ALL tab, the
+	// account's own on an account tab (see showFolders).
 	folders         []string
+	allFolders      []string
+	accountFolders  map[string][]string
 	unread          map[string]int
 	activeFolderIdx int
 	currentFolder   string
@@ -210,6 +214,7 @@ func NewFolderInbox(folders []string, accounts []config.Account) *FolderInbox {
 
 	fi := &FolderInbox{
 		folders:         folders,
+		allFolders:      folders,
 		activeFolderIdx: 0,
 		currentFolder:   currentFolder,
 		inbox:           inbox,
@@ -226,7 +231,11 @@ func (m *FolderInbox) Init() tea.Cmd {
 
 // Update handles msg, and sends along the command of a relayout View made.
 func (m *FolderInbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	account := m.inbox.currentAccountID
 	model, cmd := m.update(msg)
+	if m.inbox.currentAccountID != account {
+		cmd = tea.Batch(cmd, m.followAccountTab())
+	}
 	if m.layoutCmd != nil {
 		cmd, m.layoutCmd = tea.Batch(m.layoutCmd, cmd), nil
 	}
@@ -746,8 +755,41 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 	return nil
 }
 
-// SetFolders updates the folder list.
+// followAccountTab lists the folders of the newly selected account tab and,
+// when the current folder is not among them, opens the first one.
+func (m *FolderInbox) followAccountTab() tea.Cmd {
+	folder := m.currentFolder
+	m.showFolders()
+	if m.currentFolder == folder {
+		return nil
+	}
+	m.currentFolder = folder
+	return m.switchFolder()
+}
+
+// SetFolders updates the folders of all accounts together.
 func (m *FolderInbox) SetFolders(folders []string) {
+	m.allFolders = folders
+	m.showFolders()
+}
+
+// SetAccountFolders updates the folders of one account, which its tab
+// lists instead of those of all accounts.
+func (m *FolderInbox) SetAccountFolders(accountID string, folders []string) {
+	if m.accountFolders == nil {
+		m.accountFolders = make(map[string][]string)
+	}
+	m.accountFolders[accountID] = folders
+	m.showFolders()
+}
+
+// showFolders lists the selected account tab's folders, or all accounts'
+// on the ALL tab and for an account whose folders are not known yet.
+func (m *FolderInbox) showFolders() {
+	folders, ok := m.accountFolders[m.inbox.currentAccountID]
+	if !ok {
+		folders = m.allFolders
+	}
 	m.folders = sortFolders(folders)
 	// Keep current folder if it still exists (search sorted list)
 	found := false

@@ -694,3 +694,49 @@ func TestFolderInboxOverlayHitsOnlyDrawnRows(t *testing.T) {
 		t.Fatalf("got %#v, want a move to Archive", cmd())
 	}
 }
+
+// TestFolderInboxSidebarListsSelectedAccountFolders covers issue #1801: the
+// ALL tab lists every account's folders, but an account tab lists only its
+// own, and leaving a folder the account lacks opens its INBOX instead.
+func TestFolderInboxSidebarListsSelectedAccountFolders(t *testing.T) {
+	accounts := []config.Account{
+		{ID: "a", Email: "a@example.com"},
+		{ID: "b", Email: "b@example.com"},
+	}
+	all := []string{keyINBOX, "Folder A", "Folder B"}
+	fi := NewFolderInbox(all, accounts)
+	fi.SetAccountFolders("a", all)
+	fi.SetAccountFolders("b", []string{keyINBOX})
+	fi.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
+	fi.activeFolderIdx = 1
+	fi.switchFolder()
+	right := tea.KeyPressMsg{Code: tea.KeyRight}
+
+	if got := fi.GetFolders(); !slices.Equal(got, all) {
+		t.Fatalf("ALL tab folders = %v, want %v", got, all)
+	}
+
+	fi.Update(right)
+	if got := fi.GetFolders(); !slices.Equal(got, all) {
+		t.Fatalf("account a folders = %v, want %v", got, all)
+	}
+
+	_, cmd := fi.Update(right)
+	if got, want := fi.GetFolders(), []string{keyINBOX}; !slices.Equal(got, want) {
+		t.Fatalf("account b folders = %v, want %v", got, want)
+	}
+	if fi.GetCurrentFolder() != keyINBOX {
+		t.Fatalf("current folder = %q, want %q", fi.GetCurrentFolder(), keyINBOX)
+	}
+	if cmd == nil {
+		t.Fatal("leaving a folder account b lacks should open its INBOX")
+	}
+	if msg, ok := cmd().(SwitchFolderMsg); !ok || msg.FolderName != keyINBOX || msg.PreviousFolder != "Folder A" {
+		t.Fatalf("switch command sent %#v, want INBOX from Folder A", msg)
+	}
+
+	fi.Update(right)
+	if got := fi.GetFolders(); !slices.Equal(got, all) {
+		t.Fatalf("ALL tab folders after switching back = %v, want %v", got, all)
+	}
+}
