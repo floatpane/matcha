@@ -71,6 +71,12 @@ You can install Matcha via Flatpak using the following command:
 flatpak install https://matcha.email/matcha.flatpakref
 ```
 
+Flatpak apps are not added to your `PATH`, so start Matcha with:
+
+```bash
+flatpak run com.floatpane.matcha
+```
+
 ### AUR (Arch Linux) (unofficial)
 
 ::: info This is an unofficial package, not maintained by the Matcha team. Use
