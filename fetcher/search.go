@@ -29,7 +29,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close() //nolint:errcheck
+	defer func() { _ = c.Close() }()
 
 	if _, err := c.Select(folder, nil).Wait(); err != nil {
 		return nil, err
@@ -66,11 +66,11 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		uidSet.AddNum(uid)
 	}
 
-	msgs, err := c.Fetch(uidSet, &imap.FetchOptions{
+	msgs, err := fetchEnvelopes(&c, account, folder, uidSet, &imap.FetchOptions{
 		Envelope: true,
 		UID:      true,
 		Flags:    true,
-	}).Collect()
+	})
 	if err != nil {
 		return nil, fmt.Errorf("imap search fetch: %w", err)
 	}

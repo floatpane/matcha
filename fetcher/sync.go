@@ -76,7 +76,7 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
 	}
-	defer c.Close() //nolint:errcheck
+	defer func() { _ = c.Close() }()
 
 	caps := c.Caps()
 	condStore := caps.Has(imap.CapCondStore)
@@ -98,7 +98,7 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	}
 
 	if needsFullSync(prev, hasPrev, sel, condStore, state.Filter, now) {
-		emails, skipped, err := fetchSelectedEmails(c, account, mailbox, sel.NumMessages, 0, 0)
+		emails, skipped, err := fetchSelectedEmails(&c, account, mailbox, sel.NumMessages, 0, 0)
 		if err != nil {
 			return nil, config.FolderSyncState{}, err
 		}
@@ -141,12 +141,8 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	}
 	slices.Sort(newUIDs)
 
-	fresh, skipped, err := fetchEmailsByUID(c, account, mailbox, newUIDs)
-	if err != nil {
-		return nil, config.FolderSyncState{}, err
-	}
-	state.Skipped = append(state.Skipped, skipped...)
-
+	// Read flags come first: fetchEmailsByUID may replace c with a
+	// connection that has no CONDSTORE select.
 	var readFlags map[uint32]bool
 	if sel.HighestModSeq > prev.HighestModSeq {
 		readFlags, err = fetchChangedReadFlags(c, prev.HighestModSeq)
@@ -154,6 +150,12 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 			return nil, config.FolderSyncState{}, err
 		}
 	}
+
+	fresh, skipped, err := fetchEmailsByUID(&c, account, mailbox, newUIDs)
+	if err != nil {
+		return nil, config.FolderSyncState{}, err
+	}
+	state.Skipped = append(state.Skipped, skipped...)
 
 	return mergeSync(known, present, readFlags, fresh), state, nil
 }
@@ -177,16 +179,16 @@ func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectDa
 }
 
 // fetchEmailsByUID fetches headers of the given UIDs in chunks.
-func fetchEmailsByUID(c *imapclient.Client, account *config.Account, mailbox string, uids []uint32) ([]Email, []uint32, error) {
+func fetchEmailsByUID(c **imapclient.Client, account *config.Account, mailbox string, uids []uint32) ([]Email, []uint32, error) {
 	if len(uids) == 0 {
 		return nil, nil, nil
 	}
-	filter := newHeaderFilter(c, account, mailbox)
+	filter := newHeaderFilter(*c, account, mailbox)
 	var emails []Email
 	var skipped []uint32
 	for start := 0; start < len(uids); start += syncChunkSize {
 		chunk := uids[start:min(start+syncChunkSize, len(uids))]
-		msgs, err := c.Fetch(uidsToUIDSet(chunk), filter.fetchOptions()).Collect()
+		msgs, err := fetchEnvelopes(c, account, mailbox, uidsToUIDSet(chunk), filter.fetchOptions())
 		if err != nil {
 			return nil, nil, err
 		}

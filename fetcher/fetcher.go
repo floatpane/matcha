@@ -575,13 +575,13 @@ func fetchIMAPEmails(account *config.Account, mailbox string, limit, offset uint
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close() //nolint:errcheck
+	defer func() { _ = c.Close() }()
 
 	selectData, err := c.Select(mailbox, nil).Wait()
 	if err != nil {
 		return nil, err
 	}
-	emails, _, err := fetchSelectedEmails(c, account, mailbox, selectData.NumMessages, limit, offset)
+	emails, _, err := fetchSelectedEmails(&c, account, mailbox, selectData.NumMessages, limit, offset)
 	return emails, err
 }
 
@@ -633,13 +633,13 @@ func (f *headerFilter) build(msgs []*imapclient.FetchMessageBuffer) (kept []Emai
 
 // fetchSelectedEmails fetches headers of the selected mailbox newest first,
 // in chunks. It also returns the UIDs fetched but left out by the filter.
-func fetchSelectedEmails(c *imapclient.Client, account *config.Account, mailbox string, numMessages, limit, offset uint32) ([]Email, []uint32, error) {
+func fetchSelectedEmails(c **imapclient.Client, account *config.Account, mailbox string, numMessages, limit, offset uint32) ([]Email, []uint32, error) {
 	if numMessages == 0 || numMessages <= offset {
 		return []Email{}, nil, nil
 	}
 
 	cursor := numMessages - offset
-	filter := newHeaderFilter(c, account, mailbox)
+	filter := newHeaderFilter(*c, account, mailbox)
 	chunkSize := determineChunkSize(limit)
 	fetchAll := limit == 0
 
@@ -654,7 +654,7 @@ func fetchSelectedEmails(c *imapclient.Client, account *config.Account, mailbox 
 		var seqset imap.SeqSet
 		seqset.AddRange(from, cursor)
 
-		batchMsgs, err := c.Fetch(seqset, filter.fetchOptions()).Collect()
+		batchMsgs, err := fetchEnvelopes(c, account, mailbox, seqset, filter.fetchOptions())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1915,7 +1915,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close() //nolint:errcheck
+	defer func() { _ = c.Close() }()
 
 	// Try to find archive by attribute first (Gmail uses \All)
 	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
@@ -1953,13 +1953,12 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 		Peek:         true,
 	}
 
-	fetchCmd := c.Fetch(seqset, &imap.FetchOptions{
+	msgs, err := fetchEnvelopes(&c, account, archiveMailbox, seqset, &imap.FetchOptions{
 		Envelope:    true,
 		UID:         true,
 		Flags:       true,
 		BodySection: []*imap.FetchItemBodySection{deliveryHeaderSection},
 	})
-	msgs, err := fetchCmd.Collect()
 	if err != nil {
 		return nil, err
 	}
