@@ -66,13 +66,13 @@ func Dial() (*Client, error) {
 
 // Call makes a synchronous RPC call to the daemon, giving up after the
 // method's callTimeout.
-func (c *Client) Call(method string, params interface{}, result interface{}) error {
+func (c *Client) Call(method string, params any, result any) error {
 	return c.CallTimeout(method, params, result, callTimeout(method))
 }
 
 // CallTimeout is Call with an explicit timeout (<= 0 waits indefinitely).
 // A timed-out call is not retried: the daemon may still execute it.
-func (c *Client) CallTimeout(method string, params interface{}, result interface{}, timeout time.Duration) error {
+func (c *Client) CallTimeout(method string, params any, result any, timeout time.Duration) error {
 	id := c.nextID.Add(1)
 
 	// Marshal params.

@@ -1,6 +1,7 @@
 package emailactions
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/floatpane/matcha/config"
@@ -47,9 +48,7 @@ func (f *fakeFolderInbox) GetFolders() []string {
 
 func (f *fakeFolderInbox) GetUnreadCountsCopy() map[string]int {
 	cp := make(map[string]int, len(f.unread))
-	for k, v := range f.unread {
-		cp[k] = v
-	}
+	maps.Copy(cp, f.unread)
 	return cp
 }
 

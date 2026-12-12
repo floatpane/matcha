@@ -365,15 +365,15 @@ func extractSignedPartsRaw(t *testing.T, signedMsg []byte) (signedPart, sigData 
 
 	// Locate Content-Type header to retrieve the boundary.
 	// Unfold RFC 2822 header continuation lines (CRLF followed by WSP).
-	headerEnd := strings.Index(s, "\r\n\r\n")
-	if headerEnd < 0 {
+	header, body, ok := strings.Cut(s, "\r\n\r\n")
+	if !ok {
 		t.Fatal("extractSignedPartsRaw: no header/body separator")
 	}
-	unfolded := strings.ReplaceAll(s[:headerEnd], "\r\n\t", " ")
+	unfolded := strings.ReplaceAll(header, "\r\n\t", " ")
 	unfolded = strings.ReplaceAll(unfolded, "\r\n ", " ")
 
 	var boundary string
-	for _, line := range strings.Split(unfolded, "\r\n") {
+	for line := range strings.SplitSeq(unfolded, "\r\n") {
 		if strings.HasPrefix(strings.ToUpper(line), "CONTENT-TYPE:") {
 			ct := strings.TrimSpace(line[len("Content-Type:"):])
 			_, params, _ := mime.ParseMediaType(ct)
@@ -383,8 +383,6 @@ func extractSignedPartsRaw(t *testing.T, signedMsg []byte) (signedPart, sigData 
 	if boundary == "" {
 		t.Fatal("extractSignedPartsRaw: no boundary in Content-Type")
 	}
-
-	body := s[headerEnd+4:]
 
 	delim1 := "--" + boundary + "\r\n"     // start of each part
 	delim2 := "\r\n--" + boundary + "\r\n" // separator between parts
@@ -416,8 +414,8 @@ func extractSignedPartsRaw(t *testing.T, signedMsg []byte) (signedPart, sigData 
 	part2Raw := body[part2Start : part2Start+idx3]
 
 	// Strip the part 2 Content-Type header to get the bare signature block.
-	if hi := strings.Index(part2Raw, "\r\n\r\n"); hi >= 0 {
-		sigData = []byte(part2Raw[hi+4:])
+	if _, after, ok := strings.Cut(part2Raw, "\r\n\r\n"); ok {
+		sigData = []byte(after)
 	} else {
 		sigData = []byte(part2Raw)
 	}

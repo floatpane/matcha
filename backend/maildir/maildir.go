@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -231,11 +232,8 @@ func (p *Provider) readHeader(msg *emaildir.Message) (backend.Email, error) {
 
 	email := headerToEmail(&entity.Header, msg.Key(), p.account.ID)
 
-	for _, fl := range msg.Flags() {
-		if fl == emaildir.FlagSeen {
-			email.IsRead = true
-			break
-		}
+	if slices.Contains(msg.Flags(), emaildir.FlagSeen) {
+		email.IsRead = true
 	}
 
 	return email, nil
@@ -293,10 +291,8 @@ func (p *Provider) MarkAsRead(_ context.Context, folder string, uid uint32) erro
 		return err
 	}
 	flags := msg.Flags()
-	for _, fl := range flags {
-		if fl == emaildir.FlagSeen {
-			return nil
-		}
+	if slices.Contains(flags, emaildir.FlagSeen) {
+		return nil
 	}
 	return msg.SetFlags(append(flags, emaildir.FlagSeen))
 }
@@ -428,11 +424,8 @@ func (p *Provider) matchOpen(msg *emaildir.Message) (backend.Email, string, erro
 	}
 	email := headerToEmail(&entity.Header, msg.Key(), p.account.ID)
 
-	for _, fl := range msg.Flags() {
-		if fl == emaildir.FlagSeen {
-			email.IsRead = true
-			break
-		}
+	if slices.Contains(msg.Flags(), emaildir.FlagSeen) {
+		email.IsRead = true
 	}
 
 	// Lightweight body read: only needed if query asks for it.

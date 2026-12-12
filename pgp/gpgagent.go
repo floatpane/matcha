@@ -102,7 +102,7 @@ func ensureAllowPresetPassphrase() {
 		loglevel.Debugf("pgp: read gpg-agent.conf: %v", err)
 		return
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "allow-preset-passphrase") {
 			return // already enabled
 		}
@@ -212,7 +212,7 @@ func extractArmoredFromMIME(payload []byte) ([]byte, error) {
 	unfolded = strings.ReplaceAll(unfolded, "\n ", " ")
 
 	var contentType string
-	for _, line := range strings.Split(unfolded, "\n") {
+	for line := range strings.SplitSeq(unfolded, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if strings.HasPrefix(strings.ToUpper(line), "CONTENT-TYPE:") {
 			contentType = strings.TrimSpace(line[len("Content-Type:"):])

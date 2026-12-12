@@ -76,11 +76,9 @@ func (w *IdleWatcher) Watch(account *config.Account, folder string) {
 		done:    make(chan struct{}),
 	}
 	w.watchers[acct.ID] = a
-	w.wg.Add(1)
-	go func() {
-		defer w.wg.Done()
+	w.wg.Go(func() {
 		a.run()
-	}()
+	})
 }
 
 // Stop stops the IDLE watcher for a specific account.

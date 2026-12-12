@@ -269,7 +269,9 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 
 	// Metadata bar
 	buf.WriteString(`<div class="meta-bar">` + "\n")
-	buf.WriteString("<h1>" + html.EscapeString(meta.Subject) + "</h1>\n")
+	buf.WriteString("<h1>")
+	buf.WriteString(html.EscapeString(meta.Subject))
+	buf.WriteString("</h1>\n")
 	buf.WriteString(`<table class="meta-table">` + "\n")
 
 	writeMetaRow := func(label, value string) {
@@ -312,7 +314,9 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 	// Full headers in a collapsible section
 	if len(meta.RawHeaders) > 0 {
 		buf.WriteString(`<details class="headers-details">` + "\n")
-		buf.WriteString("<summary>All Headers (" + fmt.Sprintf("%d)", len(meta.RawHeaders)) + "</summary>\n")
+		buf.WriteString("<summary>All Headers (")
+		fmt.Fprintf(&buf, "%d)", len(meta.RawHeaders))
+		buf.WriteString("</summary>\n")
 		buf.WriteString("<pre>")
 		for _, h := range meta.RawHeaders {
 			buf.WriteString(html.EscapeString(h.Key + ": " + h.Value + "\n"))
@@ -332,10 +336,13 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 			buf.WriteString("  <li>")
 			buf.WriteString(html.EscapeString(att.Filename))
 			if att.MIMEType != "" {
-				buf.WriteString(" <em>(" + html.EscapeString(att.MIMEType) + ")</em>")
+				buf.WriteString(" <em>(")
+				buf.WriteString(html.EscapeString(att.MIMEType))
+				buf.WriteString(")</em>")
 			}
 			if size != "" {
-				buf.WriteString(" &mdash; " + size)
+				buf.WriteString(" &mdash; ")
+				buf.WriteString(size)
 			}
 			buf.WriteString("</li>\n")
 		}
@@ -372,7 +379,9 @@ func EmailToMarkdown(rawMsg []byte, email fetcher.Email) ([]byte, error) {
 
 	var buf bytes.Buffer
 
-	buf.WriteString("# " + meta.Subject + "\n\n")
+	buf.WriteString("# ")
+	buf.WriteString(meta.Subject)
+	buf.WriteString("\n\n")
 
 	buf.WriteString("| Field | Value |\n")
 	buf.WriteString("|-------|-------|\n")
@@ -383,7 +392,11 @@ func EmailToMarkdown(rawMsg []byte, email fetcher.Email) ([]byte, error) {
 		// Escape pipe characters in markdown table cells
 		value = strings.ReplaceAll(value, "|", "\\|")
 		value = strings.ReplaceAll(value, "\n", " ")
-		buf.WriteString("| " + label + " | " + value + " |\n")
+		buf.WriteString("| ")
+		buf.WriteString(label)
+		buf.WriteString(" | ")
+		buf.WriteString(value)
+		buf.WriteString(" |\n")
 	}
 
 	writeMDRow("From", meta.From)
@@ -417,7 +430,10 @@ func EmailToMarkdown(rawMsg []byte, email fetcher.Email) ([]byte, error) {
 		buf.WriteString("<details>\n<summary>All Headers</summary>\n\n")
 		buf.WriteString("```\n")
 		for _, h := range meta.RawHeaders {
-			buf.WriteString(h.Key + ": " + h.Value + "\n")
+			buf.WriteString(h.Key)
+			buf.WriteString(": ")
+			buf.WriteString(h.Value)
+			buf.WriteString("\n")
 		}
 		buf.WriteString("```\n\n")
 		buf.WriteString("</details>\n\n")
@@ -435,7 +451,8 @@ func EmailToMarkdown(rawMsg []byte, email fetcher.Email) ([]byte, error) {
 			if size != "" {
 				line += " — " + size
 			}
-			buf.WriteString(line + "\n")
+			buf.WriteString(line)
+			buf.WriteString("\n")
 		}
 		buf.WriteString("\n")
 	}

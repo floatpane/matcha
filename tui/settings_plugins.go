@@ -210,7 +210,7 @@ func (m *Settings) pluginsPage() settingsPage {
 
 // pluginValue draws a plugin setting's value: a switch for a boolean, else
 // its text in muted.
-func pluginValue(typ plugin.SettingType, v interface{}) string {
+func pluginValue(typ plugin.SettingType, v any) string {
 	if typ == plugin.SettingBool {
 		on, _ := v.(bool)
 		return lsSwitch(on)
@@ -222,7 +222,7 @@ func pluginValue(typ plugin.SettingType, v interface{}) string {
 	return lsStyles.muted.Render(text)
 }
 
-func formatSettingValue(v interface{}) string {
+func formatSettingValue(v any) string {
 	switch x := v.(type) {
 	case bool:
 		if x {

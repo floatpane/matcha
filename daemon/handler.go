@@ -8,10 +8,10 @@ import (
 	"log"
 	"os"
 	"time"
+	"uuid"
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/daemonrpc"
-	"github.com/google/uuid"
 )
 
 // Per-handler timeouts. fetchTimeout covers reads against the upstream IMAP

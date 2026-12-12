@@ -341,12 +341,12 @@ func TestInboxTabClickSwitchesAccount(t *testing.T) {
 		{ID: "a2", Email: "you@example.com"},
 	}
 	fi := newLayoutFolderInbox(t, []string{"INBOX"}, two, append(layoutTestEmails(3, "a1"), layoutTestEmails(3, "a2")...), 120, 30)
-	line := strings.Split(ansi.Strip(fi.View().Content), "\n")[0]
-	col := strings.Index(line, "you@example.com")
-	if col < 0 {
+	line, _, _ := strings.Cut(ansi.Strip(fi.View().Content), "\n")
+	before, _, ok := strings.Cut(line, "you@example.com")
+	if !ok {
 		t.Fatalf("tab not rendered: %q", line)
 	}
-	fi.Update(tea.MouseClickMsg{X: ansi.StringWidth(line[:col]) + 2, Y: 0, Button: tea.MouseLeft})
+	fi.Update(tea.MouseClickMsg{X: ansi.StringWidth(before) + 2, Y: 0, Button: tea.MouseLeft})
 	if got := fi.inbox.GetCurrentAccountID(); got != "a2" {
 		t.Fatalf("tab click selected account %q, want a2", got)
 	}
@@ -621,8 +621,8 @@ func TestFolderInboxMoveOverlayMouse(t *testing.T) {
 	// lists it too, so look right of the sidebar).
 	row, col := -1, -1
 	for i, line := range strings.Split(ansi.Strip(content), "\n") {
-		if idx := strings.LastIndex(line, "Receipts"); idx >= 0 {
-			if c := ansi.StringWidth(line[:idx]); c > sidebarWidth {
+		if before, _, ok := strings.CutLast(line, "Receipts"); ok {
+			if c := ansi.StringWidth(before); c > sidebarWidth {
 				row, col = i, c
 				break
 			}

@@ -35,7 +35,7 @@ func inboxRowText(t *testing.T, fi *FolderInbox, needle string) string {
 	t.Helper()
 	in := fi.inboxPaneRect()
 	x, _, w, _ := fi.inbox.listPanel().Inner()
-	for _, line := range strings.Split(ansi.Strip(fi.View().Content), "\n") {
+	for line := range strings.SplitSeq(ansi.Strip(fi.View().Content), "\n") {
 		if row := ansi.Cut(line, in.x+x, in.x+x+w); strings.Contains(row, needle) {
 			return row
 		}
@@ -198,7 +198,7 @@ func TestInboxCompactDateColumnStays(t *testing.T) {
 	// drawn now.
 	cut := func(subject string) int {
 		t.Helper()
-		for _, line := range strings.Split(ansi.Strip(inbox.View().Content), "\n") {
+		for line := range strings.SplitSeq(ansi.Strip(inbox.View().Content), "\n") {
 			if strings.Contains(line, subject) {
 				head, _, _ := strings.Cut(line, "…")
 				return ansi.StringWidth(head)

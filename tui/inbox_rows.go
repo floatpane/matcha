@@ -230,7 +230,7 @@ func inboxSubjectText(i item) string {
 	subject := i.title
 	switch {
 	case i.threadHeader:
-		subject = inboxCloseThreadGlyph + tpl("inbox.close_thread", map[string]interface{}{keyCount: i.threadCount})
+		subject = inboxCloseThreadGlyph + tpl("inbox.close_thread", map[string]any{keyCount: i.threadCount})
 	case i.threadRoot && i.threadCount > 1:
 		subject = inboxThreadGlyph + fmt.Sprintf("%s (%d)", subject, i.threadCount)
 	case i.threadChild:

@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"maps"
 	"sort"
 
 	lua "github.com/yuin/gopher-lua"
@@ -19,7 +20,7 @@ const (
 type SettingDef struct {
 	Key         string
 	Type        SettingType
-	Default     interface{}
+	Default     any
 	Label       string
 	Description string
 }
@@ -108,7 +109,7 @@ func (m *Manager) declareSettings(L *lua.LState, spec *lua.LTable) int { //nolin
 
 	m.pluginSchemas[plugin] = defs
 	if _, ok := m.pluginValues[plugin]; !ok {
-		m.pluginValues[plugin] = map[string]interface{}{}
+		m.pluginValues[plugin] = map[string]any{}
 	}
 
 	proxy := L.NewTable()
@@ -168,7 +169,7 @@ func (m *Manager) findDef(plugin, key string) (SettingDef, bool) {
 	return SettingDef{}, false
 }
 
-func (m *Manager) lookupValue(plugin, key string, def SettingDef) interface{} {
+func (m *Manager) lookupValue(plugin, key string, def SettingDef) any {
 	if vals, ok := m.pluginValues[plugin]; ok {
 		if v, ok := vals[key]; ok {
 			return v
@@ -177,7 +178,7 @@ func (m *Manager) lookupValue(plugin, key string, def SettingDef) interface{} {
 	return def.Default
 }
 
-func toLuaValue(_ *lua.LState, v interface{}) lua.LValue {
+func toLuaValue(_ *lua.LState, v any) lua.LValue {
 	switch x := v.(type) {
 	case bool:
 		return lua.LBool(x)
@@ -213,7 +214,7 @@ func (m *Manager) Schema(plugin string) []SettingDef {
 }
 
 // GetSettingValue returns the current value (or default) for a plugin setting.
-func (m *Manager) GetSettingValue(plugin, key string) (interface{}, bool) {
+func (m *Manager) GetSettingValue(plugin, key string) (any, bool) {
 	def, ok := m.findDef(plugin, key)
 	if !ok {
 		return nil, false
@@ -223,14 +224,14 @@ func (m *Manager) GetSettingValue(plugin, key string) (interface{}, bool) {
 
 // SetSettingValue updates a plugin setting in-memory. Coerces value to the
 // declared type. Returns false if the plugin/key is unknown.
-func (m *Manager) SetSettingValue(plugin, key string, val interface{}) bool {
+func (m *Manager) SetSettingValue(plugin, key string, val any) bool {
 	def, ok := m.findDef(plugin, key)
 	if !ok {
 		return false
 	}
 
 	if _, ok := m.pluginValues[plugin]; !ok {
-		m.pluginValues[plugin] = map[string]interface{}{}
+		m.pluginValues[plugin] = map[string]any{}
 	}
 	m.pluginValues[plugin][key] = coerceValue(def.Type, val)
 	return true
@@ -239,13 +240,13 @@ func (m *Manager) SetSettingValue(plugin, key string, val interface{}) bool {
 // LoadSettingValues replaces in-memory values with the given snapshot. Values
 // for unknown plugins/keys are kept as-is so freshly-disabled plugins don't
 // lose their saved settings on next launch.
-func (m *Manager) LoadSettingValues(values map[string]map[string]interface{}) {
+func (m *Manager) LoadSettingValues(values map[string]map[string]any) {
 	if values == nil {
 		return
 	}
 	for plugin, vals := range values {
 		if _, ok := m.pluginValues[plugin]; !ok {
-			m.pluginValues[plugin] = map[string]interface{}{}
+			m.pluginValues[plugin] = map[string]any{}
 		}
 		for k, v := range vals {
 			if def, ok := m.findDef(plugin, k); ok {
@@ -258,19 +259,17 @@ func (m *Manager) LoadSettingValues(values map[string]map[string]interface{}) {
 }
 
 // AllSettingValues returns a deep copy of all plugin setting values.
-func (m *Manager) AllSettingValues() map[string]map[string]interface{} {
-	out := make(map[string]map[string]interface{}, len(m.pluginValues))
+func (m *Manager) AllSettingValues() map[string]map[string]any {
+	out := make(map[string]map[string]any, len(m.pluginValues))
 	for p, vals := range m.pluginValues {
-		inner := make(map[string]interface{}, len(vals))
-		for k, v := range vals {
-			inner[k] = v
-		}
+		inner := make(map[string]any, len(vals))
+		maps.Copy(inner, vals)
 		out[p] = inner
 	}
 	return out
 }
 
-func coerceValue(t SettingType, v interface{}) interface{} {
+func coerceValue(t SettingType, v any) any {
 	switch t {
 	case SettingBool:
 		switch x := v.(type) {

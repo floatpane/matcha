@@ -109,7 +109,7 @@ func TestPlaceholderImagesAreDrawnAsText(t *testing.T) {
 
 	// The image itself is text: rows of placeholder cells.
 	var rows []string
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.ContainsRune(line, kitty.Placeholder) {
 			rows = append(rows, line)
 		}

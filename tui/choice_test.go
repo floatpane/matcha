@@ -64,8 +64,8 @@ func blankMargins(row string) (left, right int) {
 func lastCellOf(content, needle string) (row, col int) {
 	row, col = -1, -1
 	for i, line := range strippedRows(content) {
-		if j := strings.Index(line, needle); j >= 0 {
-			row, col = i, ansi.StringWidth(line[:j])
+		if before, _, ok := strings.Cut(line, needle); ok {
+			row, col = i, ansi.StringWidth(before)
 		}
 	}
 	return row, col

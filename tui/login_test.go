@@ -199,7 +199,7 @@ func TestLoginOAuthStatusWraps(t *testing.T) {
 	// The progress is drawn in a box inside the card: join the rows' text
 	// without the borders around it.
 	var flat strings.Builder
-	for _, row := range strings.Split(ansi.Strip(view), "\n") {
+	for row := range strings.SplitSeq(ansi.Strip(view), "\n") {
 		flat.WriteString(strings.Trim(row, " │┃"))
 	}
 	if !strings.Contains(flat.String(), url) {

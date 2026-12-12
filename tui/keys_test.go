@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -42,10 +43,8 @@ func quits(cmd tea.Cmd) bool {
 		case tea.QuitMsg:
 			return true
 		case tea.BatchMsg:
-			for _, c := range v {
-				if quits(c) {
-					return true
-				}
+			if slices.ContainsFunc(v, quits) {
+				return true
 			}
 		}
 	case <-time.After(200 * time.Millisecond):

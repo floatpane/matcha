@@ -600,10 +600,7 @@ func (dv *DiffView) String() string {
 	dv.beforeDigits, dv.afterDigits = dv.lineNumberDigits()
 	// Format: " {before}  {after} " (each column: leading space, digits, trailing space)
 	dv.numWidth = (dv.beforeDigits + 2) + (dv.afterDigits + 2)
-	dv.contentWidth = totalWidth - dv.numWidth
-	if dv.contentWidth < 20 {
-		dv.contentWidth = 20
-	}
+	dv.contentWidth = max(totalWidth-dv.numWidth, 20)
 
 	var b strings.Builder
 	printedLines := 0

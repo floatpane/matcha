@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"uuid"
 
 	tea "charm.land/bubbletea/v2"
 	calendar "github.com/floatpane/go-icalendar"
@@ -25,7 +26,6 @@ import (
 	"github.com/floatpane/matcha/gitmail"
 	"github.com/floatpane/matcha/sender"
 	"github.com/floatpane/matcha/tui"
-	"github.com/google/uuid"
 )
 
 // Dependencies groups the runtime services and configuration needed by
@@ -123,7 +123,7 @@ func ExtractInlineImages(body string) (string, InlineImages) {
 			log.Printf("Could not read image file %s: %v", imgPath, err)
 			continue
 		}
-		cid := fmt.Sprintf("%s%s@%s", uuid.NewString(), filepath.Ext(imgPath), "matcha")
+		cid := fmt.Sprintf("%s%s@%s", uuid.New().String(), filepath.Ext(imgPath), "matcha")
 		images[cid] = imgData
 		body = strings.Replace(body, imgPath, "cid:"+cid, 1)
 	}
@@ -534,7 +534,7 @@ func stripPatchPrefix(subject string) string {
 		return subject
 	}
 	inner := subject[1:end]
-	for _, t := range strings.Fields(inner) {
+	for t := range strings.FieldsSeq(inner) {
 		if t == "PATCH" || t == "RFC" {
 			return strings.TrimSpace(subject[end+1:])
 		}

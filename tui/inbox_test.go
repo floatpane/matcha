@@ -1157,11 +1157,11 @@ func TestInboxFooterHintClickPressesKey(t *testing.T) {
 	inbox := newScrollInbox(t, 20)
 	lines := strings.Split(ansi.Strip(inbox.View().Content), "\n")
 	footer := lines[len(lines)-1]
-	col := strings.Index(footer, "f: filter")
-	if col < 0 {
+	before, _, ok := strings.Cut(footer, "f: filter")
+	if !ok {
 		t.Fatalf("filter hint not in the footer %q", footer)
 	}
-	x := ansi.StringWidth(footer[:col])
+	x := ansi.StringWidth(before)
 	if inbox.Hover(x, len(lines)-1); inbox.hoverTarget().kind != inboxTargetHint {
 		t.Fatalf("hover over the hint: target %+v", inbox.hoverTarget())
 	}
@@ -1225,15 +1225,15 @@ func TestInboxTabsHoverAndUnreadCounts(t *testing.T) {
 	emails[0].IsRead = true
 	inbox := NewInbox(emails, accounts)
 	inbox.SetSize(100, 20)
-	tabs := strings.Split(ansi.Strip(inbox.View().Content), "\n")[0]
+	tabs, _, _ := strings.Cut(ansi.Strip(inbox.View().Content), "\n")
 	for _, want := range []string{"All Accounts 4", "me@example.com 2", "you@example.com 2"} {
 		if !strings.Contains(tabs, want) {
 			t.Fatalf("tab row %q lacks %q", tabs, want)
 		}
 	}
 
-	col := strings.Index(tabs, "you@example.com")
-	x := ansi.StringWidth(tabs[:col])
+	before, _, _ := strings.Cut(tabs, "you@example.com")
+	x := ansi.StringWidth(before)
 	if !inbox.Hover(x, 0) {
 		t.Fatal("hover over a tab reported no change")
 	}
@@ -1246,7 +1246,7 @@ func TestInboxTabsHoverAndUnreadCounts(t *testing.T) {
 
 	// 50 cells fit the three labels whole, but not with their counts.
 	inbox.SetSize(50, 20)
-	narrow := strings.Split(ansi.Strip(inbox.View().Content), "\n")[0]
+	narrow, _, _ := strings.Cut(ansi.Strip(inbox.View().Content), "\n")
 	if strings.Contains(narrow, "All Accounts 4") || !strings.Contains(narrow, "you@example.com") {
 		t.Fatalf("narrow tab row %q kept the counts or cut the addresses", narrow)
 	}
@@ -1305,7 +1305,7 @@ func TestInboxFilterInputShownWithoutHeader(t *testing.T) {
 	if !inbox.IsFiltering() {
 		t.Fatal("f did not start the filter")
 	}
-	top := strings.Split(ansi.Strip(inbox.View().Content), "\n")[0]
+	top, _, _ := strings.Cut(ansi.Strip(inbox.View().Content), "\n")
 	if !strings.Contains(top, inboxFilterGlyph+" Sub") {
 		t.Fatalf("the filter being typed is not drawn: top row %q", top)
 	}
@@ -1374,13 +1374,13 @@ func TestInboxColumnsStayWhileScrolling(t *testing.T) {
 	// cut (its ellipsis) on the row of subject, in the frame drawn now.
 	columns := func(subject string) (start, cut int) {
 		t.Helper()
-		for _, line := range strings.Split(ansi.Strip(inbox.View().Content), "\n") {
-			if i := strings.Index(line, subject); i >= 0 {
+		for line := range strings.SplitSeq(ansi.Strip(inbox.View().Content), "\n") {
+			if before, _, ok := strings.Cut(line, subject); ok {
 				head, _, cut := strings.Cut(line, "…")
 				if !cut {
 					t.Fatalf("the row of %q is not cut:\n%s", subject, line)
 				}
-				return ansi.StringWidth(line[:i]), ansi.StringWidth(head)
+				return ansi.StringWidth(before), ansi.StringWidth(head)
 			}
 		}
 		t.Fatalf("%q is not on screen", subject)

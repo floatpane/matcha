@@ -268,12 +268,12 @@ func (d *Daemon) closeProviders() {
 }
 
 // broadcastEvent sends an event to all connected clients.
-func (d *Daemon) broadcastEvent(eventType string, data interface{}) {
+func (d *Daemon) broadcastEvent(eventType string, data any) {
 	d.server.Broadcast(eventType, data)
 }
 
 // broadcastToSubscribers sends an event only to clients subscribed to the given account+folder.
-func (d *Daemon) broadcastToSubscribers(accountID, folder, eventType string, data interface{}) {
+func (d *Daemon) broadcastToSubscribers(accountID, folder, eventType string, data any) {
 	key := accountID + ":" + folder
 	d.server.BroadcastFunc(eventType, data, func(conn *daemonrpc.Conn) bool {
 		d.subMu.RLock()

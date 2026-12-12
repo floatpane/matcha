@@ -3,6 +3,7 @@ package tui
 import (
 	"image/color"
 	"math"
+	"slices"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
@@ -95,10 +96,5 @@ func pickEntry(first, last int, want, bg color.Color, used []color.Color, gap fu
 
 // containsColor reports whether c is one of colors.
 func containsColor(colors []color.Color, c color.Color) bool {
-	for _, other := range colors {
-		if other == c {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(colors, c)
 }

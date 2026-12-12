@@ -18,11 +18,11 @@ func composerRows(t *testing.T, c *Composer) []string {
 // columnOf returns the column of the first cell of needle in a plain row,
 // or -1 when the row does not hold it.
 func columnOf(row, needle string) int {
-	i := strings.Index(row, needle)
-	if i < 0 {
+	before, _, ok := strings.Cut(row, needle)
+	if !ok {
 		return -1
 	}
-	return ansi.StringWidth(row[:i])
+	return ansi.StringWidth(before)
 }
 
 // rowWith returns the index of the first row holding needle.

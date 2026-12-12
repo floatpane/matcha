@@ -103,7 +103,7 @@ end)`); err != nil {
 	m.currentPlugin = ""
 
 	start := time.Now()
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		m.CallHook(HookEmailReceived, m.EmailToTable(uint32(i), "a@b", nil, "s", time.Now(), false, "acct", "INBOX"))
 	}
 	elapsed := time.Since(start)
@@ -154,7 +154,7 @@ matcha.on("composer_updated", function(state) error("boom") end)`); err != nil {
 		t.Fatal(err)
 	}
 	m.currentPlugin = ""
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		m.CallComposerHook(HookComposerUpdated, "b", "s", "t", "", "")
 	}
 	n, ok := m.TakePendingNotification()

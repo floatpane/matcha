@@ -7,7 +7,7 @@ import (
 
 // Interpolate replaces placeholders in a template string with values from data.
 // Supports {key} syntax for variable interpolation.
-func Interpolate(template string, data map[string]interface{}) string {
+func Interpolate(template string, data map[string]any) string {
 	if len(data) == 0 {
 		return template
 	}
@@ -23,7 +23,7 @@ func Interpolate(template string, data map[string]interface{}) string {
 }
 
 // formatValue converts a value to its string representation.
-func formatValue(v interface{}) string {
+func formatValue(v any) string {
 	if v == nil {
 		return ""
 	}

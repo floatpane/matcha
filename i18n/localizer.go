@@ -46,7 +46,7 @@ func (l *Localizer) Localize(messageID string) string {
 }
 
 // LocalizePlural translates a message with plural support.
-func (l *Localizer) LocalizePlural(messageID string, count int, data map[string]interface{}) string {
+func (l *Localizer) LocalizePlural(messageID string, count int, data map[string]any) string {
 	// Try fallback chain
 	msg, _, err := l.fallback.Resolve(l.bundle, messageID)
 	if err != nil {
@@ -71,7 +71,7 @@ func (l *Localizer) LocalizePlural(messageID string, count int, data map[string]
 }
 
 // LocalizeTemplate translates a message and applies template data.
-func (l *Localizer) LocalizeTemplate(messageID string, data map[string]interface{}) string {
+func (l *Localizer) LocalizeTemplate(messageID string, data map[string]any) string {
 	// Try fallback chain
 	msg, _, err := l.fallback.Resolve(l.bundle, messageID)
 	if err != nil {

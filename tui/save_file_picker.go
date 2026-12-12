@@ -210,7 +210,7 @@ func (m *SaveFilePicker) help() string {
 	if m.editingFilename {
 		return t("filepicker.save_editing_help")
 	}
-	return tpl("filepicker.save_help", map[string]interface{}{"hidden": hiddenToggleLabel(m.showHidden)})
+	return tpl("filepicker.save_help", map[string]any{"hidden": hiddenToggleLabel(m.showHidden)})
 }
 
 // frame lays the picker out at its current size.

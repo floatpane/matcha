@@ -216,7 +216,7 @@ func TestSettingsViewFitsScreen(t *testing.T) {
 	testhome.Use(t, t.TempDir())
 	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 20}} {
 		w, h := size[0], size[1]
-		for cat := 0; cat < settingsCategoryCount; cat++ {
+		for cat := range settingsCategoryCount {
 			s := NewSettings(testSettingsConfig())
 			s.Update(tea.WindowSizeMsg{Width: w, Height: h})
 			s.menuCursor, s.activeCategory = cat, SettingsCategory(cat)

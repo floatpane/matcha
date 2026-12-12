@@ -64,7 +64,8 @@ func paintColors(s string, fg, bg color.Color) string {
 
 	var b strings.Builder
 	b.Grow(len(s) + 2*(len(fgOn)+len(bgOn)))
-	b.WriteString(fgOn + bgOn)
+	b.WriteString(fgOn)
+	b.WriteString(bgOn)
 	var state byte
 	for len(s) > 0 {
 		seq, _, n, newState := ansi.DecodeSequence(s, state, nil)

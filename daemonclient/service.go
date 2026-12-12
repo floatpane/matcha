@@ -82,7 +82,7 @@ func NewCLIClient(cfg *config.Config, autoStart bool) Service {
 	}
 
 	// Wait briefly for daemon to become ready, then connect.
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		time.Sleep(100 * time.Millisecond)
 		if svc := tryConnectWithConfig(cfg); svc != nil {
 			loglevel.Debugf("service: connected to auto-started daemon")

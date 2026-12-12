@@ -92,7 +92,7 @@ func (m *Settings) mailingListsPage() settingsPage {
 			if i == len(lists) {
 				return settingsAddRow(t("settings_mailing_lists.add_list"), i == selected)
 			}
-			addrCount := tn("settings_mailing_lists.address_count", len(lists[i].Addresses), map[string]interface{}{
+			addrCount := tn("settings_mailing_lists.address_count", len(lists[i].Addresses), map[string]any{
 				keyCount: len(lists[i].Addresses),
 			})
 			rest := " " + lsStyles.muted.Render("- "+addrCount)

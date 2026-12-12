@@ -398,7 +398,7 @@ func (m *ContactEditor) View() tea.View {
 			box.Lines = append(box.Lines, paintRow(row, l.rowsW, selected, i == hover.suggestion))
 		}
 		indent := strings.Repeat(" ", l.boxX-l.innerX)
-		for _, line := range strings.Split(box.Render(), "\n") {
+		for line := range strings.SplitSeq(box.Render(), "\n") {
 			rows = append(rows, indent+line)
 		}
 	}

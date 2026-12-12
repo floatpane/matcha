@@ -86,8 +86,8 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 // variable so tests can swap it with a deterministic or failing reader. By
 // default it is crypto/rand.Reader.
 var (
-	randReader io.Reader = rand.Reader
-	osHostname           = os.Hostname
+	randReader = rand.Reader
+	osHostname = os.Hostname
 )
 
 // smimeOuterBoundary returns a fresh, high-entropy MIME boundary for an S/MIME
@@ -1095,12 +1095,9 @@ func signEmailPGP(payload []byte, account *config.Account) ([]byte, error) {
 	// Content headers (Content-Type, etc.) stay with the body as the signed part.
 	var header messagetextproto.Header
 	var bodyPayload []byte
-	if idx := bytes.Index(payload, []byte("\r\n\r\n")); idx >= 0 {
-		headerBytes := payload[:idx]
-		rawBody := payload[idx+4:]
-
+	if headerBytes, rawBody, ok := bytes.Cut(payload, []byte("\r\n\r\n")); ok {
 		var contentHeaders bytes.Buffer
-		for _, line := range bytes.Split(headerBytes, []byte("\r\n")) {
+		for line := range bytes.SplitSeq(headerBytes, []byte("\r\n")) {
 			if len(line) == 0 {
 				continue
 			}
@@ -1250,12 +1247,9 @@ func encryptEmailPGP(payload []byte, recipients []string, account *config.Accoun
 	// are encrypted.
 	var header messagetextproto.Header
 	var bodyPayload []byte
-	if idx := bytes.Index(payload, []byte("\r\n\r\n")); idx >= 0 {
-		headerBytes := payload[:idx]
-		rawBody := payload[idx+4:]
-
+	if headerBytes, rawBody, ok := bytes.Cut(payload, []byte("\r\n\r\n")); ok {
 		var contentHeaders bytes.Buffer
-		for _, line := range bytes.Split(headerBytes, []byte("\r\n")) {
+		for line := range bytes.SplitSeq(headerBytes, []byte("\r\n")) {
 			if len(line) == 0 {
 				continue
 			}

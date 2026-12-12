@@ -39,7 +39,7 @@ func HTMLToElements(doc string) ([]HTMLElement, bool) {
 	// Access the C array via pointer arithmetic.
 	cElems := (*[1 << 20]C.HTMLElement)(unsafe.Pointer(result.elements))[:count:count]
 
-	for i := 0; i < count; i++ {
+	for i := range count {
 		ce := &cElems[i]
 		elements[i] = HTMLElement{
 			Type:  int(ce._type),

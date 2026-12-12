@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -191,9 +192,7 @@ func (lru *LRU) LoadFromDisk() error {
 		return ti.After(tj)
 	})
 
-	for i := len(allBodies) - 1; i >= 0; i-- {
-		item := allBodies[i]
-
+	for _, item := range slices.Backward(allBodies) {
 		if item.body.SizeBytes > lru.threshold {
 			continue
 		}

@@ -224,13 +224,7 @@ func subsequenceMatch(haystack, query string) bool {
 
 // boxWidth returns the inner width available for command rows.
 func (p *CommandPalette) boxWidth() int {
-	w := p.width - 8
-	if w > 64 {
-		w = 64
-	}
-	if w < 32 {
-		w = 32
-	}
+	w := max(min(p.width-8, 64), 32)
 	return w
 }
 

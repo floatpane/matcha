@@ -44,7 +44,7 @@ func TestLogPanelRuleUsesBorderColor(t *testing.T) {
 	RebuildStyles()
 	panel := NewLogPanel(&snapshotLogger{})
 	panel.SetSize(40, 5)
-	rule := strings.Split(panel.View(), "\n")[0]
+	rule, _, _ := strings.Cut(panel.View(), "\n")
 	if ansi.Strip(rule) != strings.Repeat("─", 40) {
 		t.Fatalf("first row = %q, want the rule", ansi.Strip(rule))
 	}

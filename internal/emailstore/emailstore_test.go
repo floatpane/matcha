@@ -13,7 +13,7 @@ import (
 func mkEmails(n int, accounts ...string) []fetcher.Email {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	out := make([]fetcher.Email, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, fetcher.Email{
 			UID:       uint32(i),
 			AccountID: accounts[i%len(accounts)],
@@ -31,7 +31,7 @@ func mkEmails(n int, accounts ...string) []fetcher.Email {
 func TestSetFolderSortsLargeFoldersQuickly(t *testing.T) {
 	measure := func(n int) time.Duration {
 		best := time.Duration(1<<63 - 1)
-		for r := 0; r < 3; r++ {
+		for range 3 {
 			emails := mkEmails(n, "a", "b")
 			s := NewStore()
 			start := time.Now()
