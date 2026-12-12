@@ -1173,3 +1173,29 @@ func TestFocusIsReportedOnlyInsideTmux(t *testing.T) {
 		t.Fatal("focus reporting is off inside tmux")
 	}
 }
+
+// Editing an account saves the SMTP username typed into the form, clearing
+// it when left blank, and keeps the stored SMTP password unless a new one is
+// typed, as the account password does.
+func TestEditAccountSavesSMTPCredentials(t *testing.T) {
+	cfg := &config.Config{Accounts: []config.Account{{
+		ID: "acc", Email: "me@example.com", ServiceProvider: "custom",
+		Password: "main", SMTPUsername: "old", SMTPPassword: "stored",
+	}}}
+	m := NewModel(cfg, nil, nil, false, nil, nil)
+	m.Update(tui.GoToEditAccountMsg{AccountID: "acc", Provider: "custom", Email: "me@example.com", SMTPUsername: "old"})
+
+	edit := tui.Credentials{Provider: "custom", Host: "me@example.com", SMTPUsername: "jdoe"}
+	m.updateConfigFromCredentials(edit)
+	acc := m.config.Accounts[0]
+	if acc.SMTPUsername != "jdoe" || acc.SMTPPassword != "stored" || acc.Password != "main" {
+		t.Fatalf("blank SMTP password: got username %q, SMTP password %q, password %q", acc.SMTPUsername, acc.SMTPPassword, acc.Password)
+	}
+
+	edit.SMTPUsername, edit.SMTPPassword = "", "new"
+	m.updateConfigFromCredentials(edit)
+	acc = m.config.Accounts[0]
+	if acc.SMTPUsername != "" || acc.SMTPPassword != "new" {
+		t.Fatalf("new SMTP password: got username %q, SMTP password %q", acc.SMTPUsername, acc.SMTPPassword)
+	}
+}

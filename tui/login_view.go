@@ -45,6 +45,8 @@ var loginLabelKeys = [inputCount]string{
 	inputIMAPPort:     "login.port_label",
 	inputSMTPServer:   "login.smtp_server_label",
 	inputSMTPPort:     "login.port_label",
+	inputSMTPUsername: "login.smtp_username_label",
+	inputSMTPPassword: "login.smtp_password_label",
 	inputInsecure:     "login.insecure_label",
 	inputCatchAll:     "login.catch_all_label",
 	inputJMAPEndpoint: "login.jmap_endpoint_label",
@@ -281,6 +283,8 @@ func protocolLines(s loginShape, inner int) []loginLine {
 			loginBlank,
 			loginField(inputSMTPServer),
 			loginField(inputSMTPPort),
+			loginField(inputSMTPUsername),
+			loginField(inputSMTPPassword),
 			loginField(inputInsecure),
 		)
 	case protocolMaildir:
@@ -310,6 +314,8 @@ func imapLines(common []loginLine, s loginShape, inner int) []loginLine {
 			loginField(inputIMAPPort),
 			loginField(inputSMTPServer),
 			loginField(inputSMTPPort),
+			loginField(inputSMTPUsername),
+			loginField(inputSMTPPassword),
 			loginField(inputInsecure),
 		)
 	}
@@ -450,8 +456,8 @@ func (m *Login) fieldKey() [2]string {
 	switch m.focusIndex {
 	case inputProtocol:
 		return loginProtocolKey()
-	case inputPassword:
-		return loginPasswordKey(m.inputs[inputPassword].EchoMode != textinput.EchoPassword)
+	case inputPassword, inputSMTPPassword:
+		return loginPasswordKey(m.inputs[m.focusIndex].EchoMode != textinput.EchoPassword)
 	}
 	return [2]string{}
 }

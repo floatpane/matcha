@@ -60,6 +60,7 @@ func (m *Settings) updateAccounts(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					IMAPPort:     acc.IMAPPort,
 					SMTPServer:   acc.SMTPServer,
 					SMTPPort:     acc.SMTPPort,
+					SMTPUsername: acc.SMTPUsername,
 					Insecure:     acc.Insecure,
 					Protocol:     acc.Protocol,
 					JMAPEndpoint: acc.JMAPEndpoint,

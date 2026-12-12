@@ -86,6 +86,8 @@ type Credentials struct {
 	IMAPPort     int
 	SMTPServer   string
 	SMTPPort     int
+	SMTPUsername string // Optional SMTP login. If empty, sending authenticates as Host.
+	SMTPPassword string // Optional SMTP password. If empty, a stored one is kept, else Password is used.
 	Insecure     bool
 	AuthMethod   string // "password" or "oauth2"
 	Protocol     string // "imap" (default), "jmap", or "pop3"
@@ -477,6 +479,7 @@ type GoToEditAccountMsg struct {
 	IMAPPort     int
 	SMTPServer   string
 	SMTPPort     int
+	SMTPUsername string
 	Insecure     bool
 	Protocol     string
 	JMAPEndpoint string

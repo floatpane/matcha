@@ -701,3 +701,38 @@ func TestLoginFooterStaysPut(t *testing.T) {
 		}
 	}
 }
+
+// The SMTP username and password sit with the SMTP server where one is set,
+// the password masked, and are submitted with the form; editing an account
+// fills in its SMTP username.
+func TestLoginSMTPCredentials(t *testing.T) {
+	m := NewLogin(true)
+	m.inputs[inputProvider].SetValue("gmail")
+	m.updateFlags()
+	if slices.Contains(m.visibleFields(), inputSMTPUsername) || slices.Contains(m.visibleFields(), inputSMTPPassword) {
+		t.Fatal("SMTP credentials shown for a provider without custom servers")
+	}
+
+	m.SetEditMode("acc", protocolIMAP, "custom", "Me", "me@example.com", "", "", "imap.example.com", 993, "smtp.example.com", 587, false, "", "", 0, false, "")
+	m.SetSMTPUsername("jdoe")
+	m.updateFlags()
+	for _, f := range []int{inputSMTPUsername, inputSMTPPassword} {
+		if !slices.Contains(m.visibleFields(), f) {
+			t.Fatalf("field %d hidden for a custom provider", f)
+		}
+	}
+	if m.inputs[inputSMTPPassword].EchoMode != textinput.EchoPassword {
+		t.Fatal("SMTP password is not masked")
+	}
+	m.inputs[inputSMTPPassword].SetValue("secret")
+	msg := m.submitForm()().(Credentials)
+	if msg.SMTPUsername != "jdoe" || msg.SMTPPassword != "secret" {
+		t.Fatalf("submitted SMTP username %q, password %q", msg.SMTPUsername, msg.SMTPPassword)
+	}
+
+	m.inputs[inputProtocol].SetValue(protocolPOP3)
+	m.updateFlags()
+	if !slices.Contains(m.visibleFields(), inputSMTPUsername) {
+		t.Fatal("SMTP username hidden for POP3")
+	}
+}
