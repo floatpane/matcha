@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -46,12 +47,7 @@ func (r *recordingView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (r *recordingView) View() tea.View { return tea.NewView("recording") }
 
 func (r *recordingView) received(match func(tea.Msg) bool) bool {
-	for _, msg := range r.msgs {
-		if match(msg) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(r.msgs, match)
 }
 
 func newTestModel(t *testing.T) *Model {
@@ -100,7 +96,7 @@ func TestUnlockAppliesTheSavedSettings(t *testing.T) {
 		HasSeenSetupGuide: true,
 		Language:          "en",
 		MouseEnabled:      &on,
-		PluginSettings:    map[string]map[string]interface{}{"demo": {"greeting": "hello"}},
+		PluginSettings:    map[string]map[string]any{"demo": {"greeting": "hello"}},
 	}
 	if err := config.SaveConfig(saved); err != nil {
 		t.Fatal(err)
@@ -368,7 +364,7 @@ func nestedCmds(msg tea.Msg) ([]tea.Cmd, bool) {
 		return batch, true
 	}
 	v := reflect.ValueOf(msg)
-	if !v.IsValid() || v.Kind() != reflect.Slice || v.Type().Elem() != reflect.TypeOf(tea.Cmd(nil)) {
+	if !v.IsValid() || v.Kind() != reflect.Slice || v.Type().Elem() != reflect.TypeFor[tea.Cmd]() {
 		return nil, false
 	}
 	cmds := make([]tea.Cmd, v.Len())
@@ -651,7 +647,7 @@ func TestSendingAfterLeavingTheInboxDoesNotWatchIt(t *testing.T) {
 
 	msgs := startCmds(sendFromComposer(t, m))
 	releases[1]()
-	ready := awaitMsg[serviceReadyMsg](t, msgs, func(r serviceReadyMsg) bool { return r.svc == m.service })
+	ready := awaitMsg(t, msgs, func(r serviceReadyMsg) bool { return r.svc == m.service })
 	_, cmd := m.Update(ready)
 	runBatch(cmd)
 	if subs, _, _ := second.snapshot(); len(subs) != 0 {

@@ -129,7 +129,9 @@ func (m *EmailView) addressLine(width int) string {
 	var b strings.Builder
 	switch name, addr := splitAddress(m.email.From); {
 	case name != "" && addr != "":
-		b.WriteString(st.sender.Render(name) + " " + st.address.Render("<"+addr+">"))
+		b.WriteString(st.sender.Render(name))
+		b.WriteString(" ")
+		b.WriteString(st.address.Render("<" + addr + ">"))
 	case name != "" || addr != "":
 		b.WriteString(st.sender.Render(firstNonEmpty(name, addr)))
 	}
@@ -284,7 +286,7 @@ func emailRelativeDate(ts, now time.Time) string {
 
 // relativeCount translates one of the time.*_ago messages for n.
 func relativeCount(key string, n int) string {
-	return tn(key, n, map[string]interface{}{keyCount: n})
+	return tn(key, n, map[string]any{keyCount: n})
 }
 
 // splitAddress splits "Name <address>" into its name (without quotes) and

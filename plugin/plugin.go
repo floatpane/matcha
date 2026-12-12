@@ -67,7 +67,7 @@ type Manager struct {
 	// pluginSchemas holds settings declarations per plugin.
 	pluginSchemas map[string][]SettingDef
 	// pluginValues holds current setting values per plugin.
-	pluginValues map[string]map[string]interface{}
+	pluginValues map[string]map[string]any
 
 	// ui holds all plugin-driven UI customization state: text overrides,
 	// component visibility toggles, custom injected components, and the
@@ -99,7 +99,7 @@ func NewManager() *Manager {
 		statuses:      make(map[string]string),
 		pendingFields: make(map[string]string),
 		pluginSchemas: make(map[string][]SettingDef),
-		pluginValues:  make(map[string]map[string]interface{}),
+		pluginValues:  make(map[string]map[string]any),
 	}
 	m.initUI()
 
@@ -206,9 +206,8 @@ func (m *Manager) LoadPlugins() {
 			if _, err := os.Stat(initPath); err == nil {
 				m.loadPlugin(entry.Name(), initPath)
 			}
-		} else if strings.HasSuffix(entry.Name(), ".lua") {
+		} else if name, ok := strings.CutSuffix(entry.Name(), ".lua"); ok {
 			// Single-file plugin
-			name := strings.TrimSuffix(entry.Name(), ".lua")
 			m.loadPlugin(name, path)
 		}
 	}

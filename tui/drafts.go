@@ -103,7 +103,7 @@ func draftMeta(d config.Draft) string {
 	if to == "" {
 		to = t("drafts.no_recipient")
 	}
-	meta := tpl("drafts.to", map[string]interface{}{"to": to})
+	meta := tpl("drafts.to", map[string]any{"to": to})
 	if age := formatInboxDate(d.UpdatedAt, "", false); age != "" {
 		meta += draftsMetaSeparator + age
 	}

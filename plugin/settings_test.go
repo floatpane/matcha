@@ -91,7 +91,7 @@ func TestPluginSettingsLoadValues(t *testing.T) {
 
 	// Simulate loading values from config (JSON unmarshals booleans as bool,
 	// numbers as float64).
-	m.LoadSettingValues(map[string]map[string]interface{}{
+	m.LoadSettingValues(map[string]map[string]any{
 		"demo": {
 			"enabled": false,
 			"limit":   float64(99),
@@ -153,7 +153,7 @@ func TestPluginSettingsCoercion(t *testing.T) {
 	`)
 
 	// Strings from a JSON file or older config should coerce.
-	m.LoadSettingValues(map[string]map[string]interface{}{
+	m.LoadSettingValues(map[string]map[string]any{
 		"demo": {
 			"flag": "true",
 			"n":    "ignored",

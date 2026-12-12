@@ -132,10 +132,15 @@ func RunOAuth2Flow(email, provider, clientID, clientSecret string, onOutput func
 	scanner := bufio.NewScanner(stderr)
 	for scanner.Scan() {
 		line := scanner.Text()
-		stderrBuf.WriteString(line + "\n")
+		stderrBuf.WriteString(line)
+		stderrBuf.WriteString("\n")
 		if onOutput != nil {
 			onOutput(line)
 		}
+	}
+	if scanner.Err() != nil {
+		// Drain the rest so the script never blocks on a full stderr pipe.
+		_, _ = io.Copy(&stderrBuf, stderr)
 	}
 	if err := cmd.Wait(); err != nil {
 		if stderrBuf.Len() > 0 {

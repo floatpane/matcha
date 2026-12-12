@@ -27,7 +27,7 @@ func TestConcurrentContactWritesKeepEverything(t *testing.T) {
 	isolateHome(t)
 
 	cache := &ContactsCache{}
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		cache.Contacts = append(cache.Contacts, Contact{
 			Name:  fmt.Sprintf("Person %d", i),
 			Email: fmt.Sprintf("p%d@example.com", i),
@@ -39,11 +39,11 @@ func TestConcurrentContactWritesKeepEverything(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
+	for g := range 4 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 25; i++ {
+			for i := range 25 {
 				if err := AddContactForAccount("", fmt.Sprintf("g%d-%d@example.com", g, i), "a"); err != nil {
 					t.Errorf("AddContactForAccount: %v", err)
 				}
@@ -69,27 +69,25 @@ func TestConcurrentFolderCacheWritesKeepEverything(t *testing.T) {
 
 	var wg sync.WaitGroup
 	const accounts = 6
-	for i := 0; i < accounts; i++ {
+	for i := range accounts {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			id := fmt.Sprintf("acct-%d", i)
-			for r := 0; r < 10; r++ {
+			for range 10 {
 				if err := SaveAccountFolders(id, []string{"INBOX", "Sent"}, map[string]int{"INBOX": i}); err != nil {
 					t.Errorf("SaveAccountFolders: %v", err)
 				}
 			}
 		}(i)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for r := 0; r < 10; r++ {
+	wg.Go(func() {
+		for range 10 {
 			if err := SetFolderThreaded("Work", true); err != nil {
 				t.Errorf("SetFolderThreaded: %v", err)
 			}
 		}
-	}()
+	})
 	wg.Wait()
 
 	cache, err := LoadFolderCache()
@@ -102,7 +100,7 @@ func TestConcurrentFolderCacheWritesKeepEverything(t *testing.T) {
 	if !cache.ThreadedFolders["Work"] {
 		t.Fatal("threading override lost")
 	}
-	for i := 0; i < accounts; i++ {
+	for i := range accounts {
 		folders, _ := GetCachedFolders(fmt.Sprintf("acct-%d", i))
 		if len(folders) != 2 {
 			t.Fatalf("acct-%d folders = %v", i, folders)
@@ -242,7 +240,7 @@ func TestGetCachedEmailBodyDoesNotWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if GetCachedEmailBody("INBOX", 1, "a", th) == nil {
 			t.Fatal("miss")
 		}
@@ -266,11 +264,11 @@ func TestConcurrentBodyCacheUse(t *testing.T) {
 	isolateHome(t)
 	const th = 100 * 1024 * 1024
 	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
+	for g := range 4 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 20; i++ {
+			for i := range 20 {
 				uid := uint32(g*100 + i)
 				_ = SaveEmailBody("INBOX", CachedEmailBody{UID: uid, AccountID: "a", Body: "b"}, th)
 				_ = GetCachedEmailBody("INBOX", uid, "a", th)

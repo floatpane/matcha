@@ -11,14 +11,14 @@ import (
 
 func BenchmarkLogPanelView(b *testing.B) {
 	logger := &snapshotLogger{}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		logger.Write([]byte("benchmark log line " + strings.Repeat("x", 40) + "\n"))
 	}
 	panel := NewLogPanel(logger)
 	panel.SetSize(80, 12)
 
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = panel.View()
 	}
 }
@@ -39,7 +39,7 @@ func BenchmarkSearchOverlayView(b *testing.B) {
 	overlay.done = true
 
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = overlay.View()
 	}
 }
@@ -57,7 +57,7 @@ func BenchmarkInboxConstruction(b *testing.B) {
 		}
 	}
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = NewInbox(emails, accounts)
 	}
 }
@@ -73,8 +73,7 @@ func BenchmarkComposerHoverLongBody(b *testing.B) {
 	_ = c.View()
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		c.Hover(i%100, i%40)
 		_ = c.View()
 	}

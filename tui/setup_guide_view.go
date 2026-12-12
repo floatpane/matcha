@@ -201,7 +201,7 @@ func (m *SetupGuide) stepBody(inner int) setupText {
 		// The settings page that turns it on and off, named as the
 		// settings screen titles itself and its menu entry.
 		path := t("settings.title") + " → " + t("settings.category_general")
-		b.para(st.muted, tpl("setup.mouse_later", map[string]interface{}{"path": path}), inner)
+		b.para(st.muted, tpl("setup.mouse_later", map[string]any{"path": path}), inner)
 		b.blank()
 	case setupStepDone:
 		b.line(lipgloss.NewStyle().Foreground(ui.Accent), "🍵")
@@ -220,7 +220,7 @@ func (m *SetupGuide) helperStatusRows(b *setupText, st setupStyles, inner int) {
 	case setupStatusDone:
 		b.para(st.ok, "✓ "+t("setup.helper_installed"), inner)
 	case setupStatusError:
-		b.para(st.err, "✗ "+tpl("setup.install_failed", map[string]interface{}{"error": m.helperErr}), inner)
+		b.para(st.err, "✗ "+tpl("setup.install_failed", map[string]any{"error": m.helperErr}), inner)
 	case setupStatusSkipped:
 		b.para(st.muted, t("setup.helper_skipped"), inner)
 	default:
@@ -239,7 +239,7 @@ func (m *SetupGuide) mailtoStatusRows(b *setupText, st setupStyles, inner int) {
 			b.para(st.warn, "→ "+t("setup.mailto_mail_app"), inner)
 		}
 	case setupStatusError:
-		b.para(st.err, "✗ "+tpl("setup.setup_failed", map[string]interface{}{"error": m.mailtoErr}), inner)
+		b.para(st.err, "✗ "+tpl("setup.setup_failed", map[string]any{"error": m.mailtoErr}), inner)
 	case setupStatusSkipped:
 		b.para(st.muted, t("setup.mailto_skipped"), inner)
 	default:

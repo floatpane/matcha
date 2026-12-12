@@ -51,15 +51,15 @@ func fillAll(t *testing.T, v reflect.Value) {
 			b := true
 			f.Set(reflect.ValueOf(&b))
 		case reflect.Slice:
-			if f.Type() != reflect.TypeOf([]MailingList{}) {
+			if f.Type() != reflect.TypeFor[[]MailingList]() {
 				t.Fatalf("fillAll: unsupported slice field %s", name)
 			}
 			f.Set(reflect.ValueOf([]MailingList{{Name: "team", Addresses: []string{"a@example.com"}}}))
 		case reflect.Map:
-			if f.Type() != reflect.TypeOf(map[string]map[string]interface{}{}) {
+			if f.Type() != reflect.TypeFor[map[string]map[string]any]() {
 				t.Fatalf("fillAll: unsupported map field %s", name)
 			}
-			f.Set(reflect.ValueOf(map[string]map[string]interface{}{"p": {"k": "v"}}))
+			f.Set(reflect.ValueOf(map[string]map[string]any{"p": {"k": "v"}}))
 		default:
 			t.Fatalf("fillAll: unsupported field %s of kind %s; extend the test", name, f.Kind())
 		}

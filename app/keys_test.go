@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -201,10 +202,8 @@ func producesQuit(cmd tea.Cmd) bool {
 		case tea.QuitMsg:
 			return true
 		case tea.BatchMsg:
-			for _, c := range v {
-				if producesQuit(c) {
-					return true
-				}
+			if slices.ContainsFunc(v, producesQuit) {
+				return true
 			}
 		}
 	case <-time.After(200 * time.Millisecond):

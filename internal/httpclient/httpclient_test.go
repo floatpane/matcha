@@ -46,8 +46,8 @@ func TestNewWithRedirectCap_AppliesTimeoutAndRedirects(t *testing.T) {
 	// Build a stubbed redirect chain and verify the cap fires at the
 	// configured maxRedirects.
 	req, _ := http.NewRequest(http.MethodGet, "http://example.invalid/", nil)
-	via := []*http.Request{}
-	for i := 0; i < 3; i++ {
+	via := make([]*http.Request, 0, 3)
+	for i := range 3 {
 		if err := c.CheckRedirect(req, via); err != nil {
 			t.Fatalf("CheckRedirect rejected %d-redirect chain: %v", i, err)
 		}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"uuid"
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
@@ -18,7 +19,6 @@ import (
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/pgp"
 	"github.com/floatpane/matcha/spellcheck"
-	"github.com/google/uuid"
 )
 
 // spellcheckReadyMsg is delivered when the background spellcheck loader
@@ -457,7 +457,7 @@ func (m *Composer) signSMIMEEnabled() bool {
 func (m *Composer) pgpRecipients() []string {
 	var recipients []string
 	for _, s := range []string{m.toInput.Value(), m.ccInput.Value(), m.bccInput.Value()} {
-		for _, r := range strings.Split(s, ",") {
+		for r := range strings.SplitSeq(s, ",") {
 			if email := strings.TrimSpace(r); email != "" {
 				recipients = append(recipients, email)
 			}
@@ -543,7 +543,7 @@ func (m *Composer) lookupPGPKeyCmd(email string) tea.Cmd {
 type pgpKeyFoundMsg struct {
 	email  string
 	source string
-	entity interface{}
+	entity any
 }
 
 // pgpKeyInstalledMsg reports the outcome of a confirmed WKD key download.
@@ -933,7 +933,7 @@ func (m *Composer) acceptEmojiSuggestion() {
 
 	// Delete the colon plus the typed shortcode characters.
 	codeRuneLen := len([]rune(m.emojiShortcode)) + 1
-	for i := 0; i < codeRuneLen; i++ {
+	for range codeRuneLen {
 		m.bodyInput, _ = m.bodyInput.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
 	m.bodyInput.InsertString(emoji)
@@ -977,7 +977,7 @@ func (m *Composer) acceptSpellSuggestion() {
 	}
 
 	wordRuneLen := len([]rune(m.spellWord))
-	for i := 0; i < wordRuneLen; i++ {
+	for range wordRuneLen {
 		m.bodyInput, _ = m.bodyInput.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	}
 	m.bodyInput.InsertString(suggestion)
@@ -1707,7 +1707,7 @@ func (m *Composer) tipText() string {
 	case focusBody:
 		if m.spellShow && len(m.spellSuggestions) > 0 {
 			sk := config.Keybinds.Composer
-			return tpl("composer.tip_spelling", map[string]interface{}{
+			return tpl("composer.tip_spelling", map[string]any{
 				"accept": sk.SpellAccept, "next": sk.SpellNext, "prev": sk.SpellPrev, "dismiss": sk.SpellDismiss,
 			})
 		}
@@ -1715,7 +1715,7 @@ func (m *Composer) tipText() string {
 	case focusSignature:
 		return t("composer.tip_signature")
 	case focusAttachment:
-		return tpl("composer.tip_attachments", map[string]interface{}{"remove": config.Keybinds.Composer.Delete})
+		return tpl("composer.tip_attachments", map[string]any{"remove": config.Keybinds.Composer.Delete})
 	case focusEncryptSMIME:
 		return t("composer.tip_encrypt_smime")
 	case focusSignSMIME:

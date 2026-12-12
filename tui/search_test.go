@@ -409,7 +409,7 @@ func TestSearchOverlayColumnsStayWhileScrolling(t *testing.T) {
 	// (its ellipsis), in the box drawn now.
 	cut := func(subject string) int {
 		t.Helper()
-		for _, line := range strings.Split(ansi.Strip(o.View()), "\n") {
+		for line := range strings.SplitSeq(ansi.Strip(o.View()), "\n") {
 			if strings.Contains(line, subject) {
 				head, _, cut := strings.Cut(line, "…")
 				if !cut {

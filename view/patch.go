@@ -199,22 +199,33 @@ func RenderPatchBody(rawBody, mimeType, subject, from string, availableWidth int
 	var banner strings.Builder
 	banner.WriteString("📮 Git Patch\n")
 	if info.Subject != "" {
-		banner.WriteString("  Subject: " + info.Subject + "\n")
+		banner.WriteString("  Subject: ")
+		banner.WriteString(info.Subject)
+		banner.WriteString("\n")
 	}
 	if info.Author != "" {
-		banner.WriteString("  Author:  " + info.Author + "\n")
+		banner.WriteString("  Author:  ")
+		banner.WriteString(info.Author)
+		banner.WriteString("\n")
 	}
 	if info.SeriesTotal > 0 {
 		version := ""
 		if info.SeriesVersion > 1 {
 			version = " v" + intToString(info.SeriesVersion)
 		}
-		banner.WriteString("  Series:  " + intToString(info.SeriesIndex) + "/" + intToString(info.SeriesTotal) + version + "\n")
+		banner.WriteString("  Series:  ")
+		banner.WriteString(intToString(info.SeriesIndex))
+		banner.WriteString("/")
+		banner.WriteString(intToString(info.SeriesTotal))
+		banner.WriteString(version)
+		banner.WriteString("\n")
 	}
 	if info.HasDiff && info.Stat.FilesChanged > 0 {
 		statText := fmt.Sprintf("Files:   %d changed, %d insertions(+), %d deletions(-)",
 			info.Stat.FilesChanged, info.Stat.Additions, info.Stat.Deletions)
-		banner.WriteString("  " + highlightDiffStat(statText) + "\n")
+		banner.WriteString("  ")
+		banner.WriteString(highlightDiffStat(statText))
+		banner.WriteString("\n")
 	}
 	if info.IsCoverLetter {
 		banner.WriteString("  (Cover letter — no diff to apply)\n")
@@ -260,10 +271,7 @@ func renderDiffSection(diffText string, availableWidth int) string {
 	}
 
 	// Account for the code box border and padding (4 chars total: 2 border + 2 padding)
-	innerWidth := availableWidth - 4
-	if innerWidth < 20 {
-		innerWidth = 20
-	}
+	innerWidth := max(availableWidth-4, 20)
 
 	rendered := diffview.RenderUnified(files, innerWidth)
 

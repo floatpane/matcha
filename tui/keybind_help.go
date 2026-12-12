@@ -94,9 +94,9 @@ func cancelKey() string {
 
 // keybindHelpData exposes the active keybinds as template variables, letting
 // translated help strings show the user's own keys instead of the defaults.
-func keybindHelpData() map[string]interface{} {
+func keybindHelpData() map[string]any {
 	kb := config.Keybinds
-	return map[string]interface{}{
+	return map[string]any{
 		"NavArrows":   navArrowsLabel(),
 		"NavVim":      navVimLabel(),
 		"Cancel":      kbKey(kb.Global.Cancel, "esc"),

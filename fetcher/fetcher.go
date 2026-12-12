@@ -87,18 +87,18 @@ type Attachment struct {
 	Filename         string
 	PartID           string // Keep PartID to fetch on demand
 	Data             []byte
-	Encoding         string      // Store encoding for proper decoding
-	MIMEType         string      // Full MIME type (e.g., image/png)
-	ContentID        string      // Content-ID for inline assets (e.g., cid: references)
-	Inline           bool        // True when the part is meant to be displayed inline
-	IsSMIMESignature bool        // True if this attachment is an S/MIME signature
-	SMIMEVerified    bool        // True if the S/MIME signature was verified successfully
-	IsSMIMEEncrypted bool        // True if the S/MIME content was successfully decrypted
-	IsPGPSignature   bool        // True if this attachment is a PGP signature
-	PGPVerified      bool        // True if the PGP signature was verified successfully
-	IsPGPEncrypted   bool        // True if the PGP content was successfully decrypted
-	IsCalendarInvite bool        // True if this attachment is a calendar invite (.ics)
-	CalendarEvent    interface{} // Parsed calendar event (calendar.Event pointer)
+	Encoding         string // Store encoding for proper decoding
+	MIMEType         string // Full MIME type (e.g., image/png)
+	ContentID        string // Content-ID for inline assets (e.g., cid: references)
+	Inline           bool   // True when the part is meant to be displayed inline
+	IsSMIMESignature bool   // True if this attachment is an S/MIME signature
+	SMIMEVerified    bool   // True if the S/MIME signature was verified successfully
+	IsSMIMEEncrypted bool   // True if the S/MIME content was successfully decrypted
+	IsPGPSignature   bool   // True if this attachment is a PGP signature
+	PGPVerified      bool   // True if the PGP signature was verified successfully
+	IsPGPEncrypted   bool   // True if the PGP content was successfully decrypted
+	IsCalendarInvite bool   // True if this attachment is a calendar invite (.ics)
+	CalendarEvent    any    // Parsed calendar event (calendar.Event pointer)
 }
 
 type Email struct {
@@ -212,7 +212,7 @@ func headerMessageIDs(data []byte, key string) []string {
 	for _, value := range headers.Values(key) {
 		matches := headerMessageIDRE.FindAllString(value, -1)
 		if len(matches) == 0 {
-			for _, field := range strings.Fields(value) {
+			for field := range strings.FieldsSeq(value) {
 				ids = append(ids, strings.TrimSpace(field))
 			}
 			continue
@@ -272,7 +272,7 @@ func lookupCharsetEncoding(charset string) encoding.Encoding {
 }
 
 func bestEffortCharset(contentType string) string {
-	for _, param := range strings.Split(contentType, ";") {
+	for param := range strings.SplitSeq(contentType, ";") {
 		key, value, found := strings.Cut(param, "=")
 		if !found || !strings.EqualFold(strings.TrimSpace(key), "charset") {
 			continue
@@ -364,7 +364,7 @@ func parsePartID(partID string) []int {
 		return nil
 	}
 	var parts []int
-	for _, s := range strings.Split(partID, ".") {
+	for s := range strings.SplitSeq(partID, ".") {
 		n := 0
 		for _, c := range s {
 			if c >= '0' && c <= '9' {
@@ -523,11 +523,8 @@ func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr) (string, erro
 		if data == nil {
 			break
 		}
-		for _, a := range data.Attrs {
-			if a == attr {
-				foundMailbox = data.Mailbox
-				break
-			}
+		if slices.Contains(data.Attrs, attr) {
+			foundMailbox = data.Mailbox
 		}
 	}
 
@@ -2566,13 +2563,21 @@ func verifyWithKeyringLocal(signedContent, signatureData []byte, keyring openpgp
 
 	boundary := "pgp-verify-boundary"
 	var msg bytes.Buffer
-	msg.WriteString("Content-Type: multipart/signed; boundary=\"" + boundary + "\"; micalg=pgp-sha256; protocol=\"application/pgp-signature\"\r\n\r\n")
-	msg.WriteString("--" + boundary + "\r\n")
+	msg.WriteString("Content-Type: multipart/signed; boundary=\"")
+	msg.WriteString(boundary)
+	msg.WriteString("\"; micalg=pgp-sha256; protocol=\"application/pgp-signature\"\r\n\r\n")
+	msg.WriteString("--")
+	msg.WriteString(boundary)
+	msg.WriteString("\r\n")
 	msg.Write(signedContent)
-	msg.WriteString("\r\n--" + boundary + "\r\n")
+	msg.WriteString("\r\n--")
+	msg.WriteString(boundary)
+	msg.WriteString("\r\n")
 	msg.WriteString("Content-Type: application/pgp-signature\r\n\r\n")
 	msg.Write(signatureData)
-	msg.WriteString("\r\n--" + boundary + "--\r\n")
+	msg.WriteString("\r\n--")
+	msg.WriteString(boundary)
+	msg.WriteString("--\r\n")
 
 	mr, err := pgpmail.Read(&msg, keyring, nil, nil)
 	if err != nil {

@@ -23,7 +23,7 @@ func NewTemplate(s string) *Template {
 }
 
 // Execute applies data to the template and returns the result.
-func (t *Template) Execute(data map[string]interface{}) string {
+func (t *Template) Execute(data map[string]any) string {
 	if len(t.parts) == 0 {
 		return t.raw
 	}

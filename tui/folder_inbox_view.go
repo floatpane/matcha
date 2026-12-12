@@ -295,7 +295,8 @@ func (m *FolderInbox) renderFolderRow(folder string, width int, active, hovered 
 	b.WriteString(nameStyle.Render(icon + " " + name))
 	b.WriteString(strings.Repeat(" ", max(0, room-ansi.StringWidth(name))))
 	if count != "" {
-		b.WriteString(" " + countStyle.Render(count))
+		b.WriteString(" ")
+		b.WriteString(countStyle.Render(count))
 	}
 	b.WriteByte(' ')
 	return paintRow(b.String(), width, active, hovered)
@@ -887,7 +888,7 @@ func (m *FolderInbox) renderWithMoveOverlay(content string) string {
 	}
 	title := t("folder_inbox.move_to_folder")
 	if len(m.moveUIDs) > 1 {
-		title = tn("folder_inbox.move_multiple", len(m.moveUIDs), map[string]interface{}{
+		title = tn("folder_inbox.move_multiple", len(m.moveUIDs), map[string]any{
 			keyCount: len(m.moveUIDs),
 		})
 	}

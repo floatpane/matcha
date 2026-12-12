@@ -102,7 +102,7 @@ func TestCommandPaletteBlanksImagesDrawnAsText(t *testing.T) {
 	if strings.ContainsRune(frame, kitty.Placeholder) {
 		t.Error("the image's cells are still drawn behind the palette, in another color")
 	}
-	first := strings.Split(frame, "\n")[0]
+	first, _, _ := strings.Cut(frame, "\n")
 	if want := lipgloss.NewStyle().Foreground(ui.FgFaint).Render(strings.Repeat(" ", cols) + text); first != want {
 		t.Errorf("the first row behind the palette is %q, want the image blanked: %q", first, want)
 	}
@@ -147,8 +147,8 @@ func paletteCommands(n int) []PaletteCommand {
 func cellOf(t *testing.T, frame, text string) (x, y int) {
 	t.Helper()
 	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
-		if i := strings.Index(line, text); i >= 0 {
-			return ansi.StringWidth(line[:i]), y
+		if before, _, ok := strings.Cut(line, text); ok {
+			return ansi.StringWidth(before), y
 		}
 	}
 	t.Fatalf("%q is not on screen", text)

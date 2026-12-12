@@ -391,9 +391,11 @@ func HighlightDiff(diff string) string {
 		case strings.HasPrefix(line, "@@"):
 			b.WriteString(hunkStyle.Render(line))
 		case strings.HasPrefix(line, "+"):
-			b.WriteString(addSymStyle.Render("+") + addStyle.Render(line[1:]))
+			b.WriteString(addSymStyle.Render("+"))
+			b.WriteString(addStyle.Render(line[1:]))
 		case strings.HasPrefix(line, "-"):
-			b.WriteString(delSymStyle.Render("-") + delStyle.Render(line[1:]))
+			b.WriteString(delSymStyle.Render("-"))
+			b.WriteString(delStyle.Render(line[1:]))
 		case strings.HasPrefix(line, "\\"):
 			b.WriteString(noNewlineStyle.Render(line))
 		default:

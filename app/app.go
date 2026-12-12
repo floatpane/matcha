@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -47,7 +48,6 @@ import (
 	"github.com/floatpane/matcha/theme"
 	"github.com/floatpane/matcha/tui"
 	"github.com/floatpane/matcha/view"
-	"github.com/google/uuid"
 )
 
 // goosDarwin is the runtime.GOOS value for macOS.
@@ -877,7 +877,7 @@ func (m *Model) saveContactsAfterSend(msg tui.SendEmailMsg) {
 	if msg.To == "" {
 		return
 	}
-	for _, r := range strings.Split(msg.To, ",") {
+	for r := range strings.SplitSeq(msg.To, ",") {
 		r = strings.TrimSpace(r)
 		if r == "" {
 			continue
@@ -1108,7 +1108,7 @@ func (m *Model) updateConfigFromCredentials(msg tui.Credentials) {
 	fetchEmails := []string{""}
 	if msg.FetchEmail != "" {
 		fetchEmails = fetchEmails[:0]
-		for _, fe := range strings.Split(msg.FetchEmail, ",") {
+		for fe := range strings.SplitSeq(msg.FetchEmail, ",") {
 			if trimmed := strings.TrimSpace(fe); trimmed != "" {
 				fetchEmails = append(fetchEmails, trimmed)
 			}
@@ -2333,7 +2333,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case tui.SaveMailingListMsg:
 		if m.config != nil {
 			var addrs []string
-			for _, part := range strings.Split(msg.Addresses, ",") {
+			for part := range strings.SplitSeq(msg.Addresses, ",") {
 				if trimmed := strings.TrimSpace(part); trimmed != "" {
 					addrs = append(addrs, trimmed)
 				}

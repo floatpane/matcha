@@ -14,10 +14,7 @@ func WrapBase64(data string) string {
 	}
 	var result strings.Builder
 	for i := 0; i < len(data); i += lineLength {
-		end := i + lineLength
-		if end > len(data) {
-			end = len(data)
-		}
+		end := min(i+lineLength, len(data))
 		result.WriteString(data[i:end])
 		if end < len(data) {
 			result.WriteString("\r\n")

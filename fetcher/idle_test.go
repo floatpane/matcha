@@ -15,13 +15,11 @@ func TestIdleWatcher_StopAllAndWait_TracksReplacedGoroutines(t *testing.T) {
 	doneCh := make(chan struct{})
 	var exits atomic.Int64
 
-	w.wg.Add(1)
-	go func() {
-		defer w.wg.Done()
+	w.wg.Go(func() {
 		defer close(doneCh)
 		<-stopCh
 		exits.Add(1)
-	}()
+	})
 
 	w.watchers["acct"] = &accountIdle{
 		account: &config.Account{ID: "acct"},
@@ -44,13 +42,11 @@ func TestIdleWatcher_StopAllAndWaitTimeout_ReturnsOnSlowExit(t *testing.T) {
 	release := make(chan struct{})
 	exited := make(chan struct{})
 
-	w.wg.Add(1)
-	go func() {
-		defer w.wg.Done()
+	w.wg.Go(func() {
 		defer close(doneCh)
 		defer close(exited)
 		<-release
-	}()
+	})
 
 	w.watchers["acct"] = &accountIdle{
 		account: &config.Account{ID: "acct"},

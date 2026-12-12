@@ -102,7 +102,7 @@ func TestRunRead(t *testing.T) {
 			t.Error("FetchEmailBody should have been called")
 		}
 
-		var bodyData map[string]interface{}
+		var bodyData map[string]any
 		if err := json.Unmarshal(buf.Bytes(), &bodyData); err != nil {
 			t.Fatalf("output should be valid JSON: %v", err)
 		}
@@ -112,14 +112,14 @@ func TestRunRead(t *testing.T) {
 		if bodyData["mime_type"] != "text/plain" {
 			t.Errorf("mime_type = %v", bodyData["mime_type"])
 		}
-		attachments, ok := bodyData["attachments"].([]interface{})
+		attachments, ok := bodyData["attachments"].([]any)
 		if !ok {
 			t.Fatalf("attachments not an array: %v", bodyData["attachments"])
 		}
 		if len(attachments) != 1 {
 			t.Fatalf("got %d attachments, want 1", len(attachments))
 		}
-		att, ok := attachments[0].(map[string]interface{})
+		att, ok := attachments[0].(map[string]any)
 		if !ok {
 			t.Fatalf("attachment not an object: %v", attachments[0])
 		}
@@ -178,7 +178,7 @@ func TestRunRead(t *testing.T) {
 			t.Error("FetchEmailBody should have been called")
 		}
 
-		var bodyData map[string]interface{}
+		var bodyData map[string]any
 		if err := json.Unmarshal(buf.Bytes(), &bodyData); err != nil {
 			t.Fatalf("output should be valid JSON: %v", err)
 		}

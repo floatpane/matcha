@@ -245,7 +245,10 @@ func (p Panel) topBorder(border lipgloss.Style) string {
 	b.WriteString(border.Render("╭"))
 	used := 0
 	if title != "" {
-		b.WriteString(border.Render("─") + " " + p.titleStyle().Render(title) + " ")
+		b.WriteString(border.Render("─"))
+		b.WriteString(" ")
+		b.WriteString(p.titleStyle().Render(title))
+		b.WriteString(" ")
 		used += 3 + ansi.StringWidth(title)
 	}
 	if info != "" {
@@ -254,7 +257,10 @@ func (p Panel) topBorder(border lipgloss.Style) string {
 	b.WriteString(border.Render(strings.Repeat("─", p.Width-2-used)))
 	if info != "" {
 		faint := lipgloss.NewStyle().Foreground(ui.FgFaint)
-		b.WriteString(" " + faint.Render(info) + " " + border.Render("─"))
+		b.WriteString(" ")
+		b.WriteString(faint.Render(info))
+		b.WriteString(" ")
+		b.WriteString(border.Render("─"))
 	}
 	b.WriteString(border.Render("╮"))
 	return b.String()

@@ -34,8 +34,7 @@ func SaveFilePicker(initialPath string, suggestedFilename string) (string, error
 	}
 	out, err := exec.Command(binFile, args...).Output() //nolint:noctx
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
 			// Exit code non-zero usually means user cancelled
 			return "", nil
 		}

@@ -350,12 +350,12 @@ func splitTransportHeaders(payload []byte) (textproto.Header, []byte) {
 	var header textproto.Header
 	var contentPart bytes.Buffer
 
-	idx := bytes.Index(payload, []byte("\r\n\r\n"))
-	if idx < 0 {
+	before, after, ok := bytes.Cut(payload, []byte("\r\n\r\n"))
+	if !ok {
 		return header, payload
 	}
 
-	for _, line := range bytes.Split(payload[:idx], []byte("\r\n")) {
+	for line := range bytes.SplitSeq(before, []byte("\r\n")) {
 		if len(line) == 0 {
 			continue
 		}
@@ -374,7 +374,7 @@ func splitTransportHeaders(payload []byte) (textproto.Header, []byte) {
 	}
 
 	contentPart.WriteString("\r\n")
-	contentPart.Write(payload[idx+4:])
+	contentPart.Write(after)
 	return header, contentPart.Bytes()
 }
 

@@ -111,7 +111,7 @@ func TestSetupGuideDrawsTranslatedText(t *testing.T) {
 		}
 	}
 	page := overriddenT("settings.title") + " → " + overriddenT("settings.category_general")
-	if want := tpl("setup.mouse_later", map[string]interface{}{"path": page}); !strings.Contains(drawn, want) {
+	if want := tpl("setup.mouse_later", map[string]any{"path": page}); !strings.Contains(drawn, want) {
 		t.Errorf("the mouse step should say %q:\n%s", want, drawn)
 	}
 	if sidebar := ansi.Strip(m.viewTourSidebar(24, 10)); !strings.Contains(sidebar, overriddenT("inbox.title")) {

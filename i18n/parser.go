@@ -7,8 +7,8 @@ import (
 
 // TranslationFile represents the structure of a JSON translation file.
 type TranslationFile struct {
-	Language string                 `json:"language"`
-	Messages map[string]interface{} `json:"messages"`
+	Language string         `json:"language"`
+	Messages map[string]any `json:"messages"`
 }
 
 // ParseJSON parses a JSON translation file and returns a MessageMap.
@@ -26,7 +26,7 @@ func ParseJSON(data []byte) (MessageMap, error) {
 
 // parseNestedMessages recursively parses nested message structures.
 // Builds dot-notation keys like "composer.title" from nested objects.
-func parseNestedMessages(prefix string, data map[string]interface{}, messages MessageMap) {
+func parseNestedMessages(prefix string, data map[string]any, messages MessageMap) {
 	for key, value := range data {
 		fullKey := key
 		if prefix != "" {
@@ -41,7 +41,7 @@ func parseNestedMessages(prefix string, data map[string]interface{}, messages Me
 				Other: v,
 			}
 
-		case map[string]interface{}:
+		case map[string]any:
 			// Check if this is a plural form object or nested structure
 			if isPluralForm(v) {
 				messages[fullKey] = parsePluralMessage(fullKey, v)
@@ -61,7 +61,7 @@ func parseNestedMessages(prefix string, data map[string]interface{}, messages Me
 }
 
 // isPluralForm checks if a map contains plural form keys.
-func isPluralForm(data map[string]interface{}) bool {
+func isPluralForm(data map[string]any) bool {
 	pluralKeys := []string{"zero", "one", "two", "few", "many", "other"}
 	for _, key := range pluralKeys {
 		if _, ok := data[key]; ok {
@@ -72,7 +72,7 @@ func isPluralForm(data map[string]interface{}) bool {
 }
 
 // parsePluralMessage creates a Message from plural form data.
-func parsePluralMessage(id string, data map[string]interface{}) *Message {
+func parsePluralMessage(id string, data map[string]any) *Message {
 	msg := &Message{ID: id}
 
 	if v, ok := data["zero"].(string); ok {

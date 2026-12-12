@@ -134,7 +134,7 @@ func TestClient_ConcurrentCalls(t *testing.T) {
 
 	// Server handles two requests.
 	go func() {
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			msg, err := server.ReceiveMessage()
 			if err != nil {
 				return
@@ -144,13 +144,13 @@ func TestClient_ConcurrentCalls(t *testing.T) {
 	}()
 
 	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
 			errs <- client.Ping()
 		}()
 	}
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := <-errs; err != nil {
 			t.Errorf("call %d failed: %v", i, err)
 		}
@@ -164,7 +164,7 @@ func TestClient_CloseWhileReadLoopErrors(t *testing.T) {
 	const iterations = 200
 	var panics atomic.Int32
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {

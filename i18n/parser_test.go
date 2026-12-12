@@ -16,8 +16,7 @@ func TestParseJSONWrapsSyntaxError(t *testing.T) {
 		t.Fatalf("ParseJSON() error = %v, want ErrParseFailed in chain", err)
 	}
 
-	var syntaxErr *json.SyntaxError
-	if !errors.As(err, &syntaxErr) {
+	if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
 		t.Fatalf("ParseJSON() error = %v, want json.SyntaxError in chain", err)
 	}
 }

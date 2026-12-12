@@ -32,7 +32,7 @@ func TestSetBadgeCompilesOnceAndIsConcurrencySafe(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()

@@ -193,8 +193,8 @@ func headerValue(t *testing.T, raw []byte, name string) string {
 	t.Helper()
 
 	headerBlock := raw
-	if idx := bytes.Index(raw, []byte("\r\n\r\n")); idx >= 0 {
-		headerBlock = raw[:idx]
+	if before, _, ok := bytes.Cut(raw, []byte("\r\n\r\n")); ok {
+		headerBlock = before
 	}
 	lines := strings.Split(strings.ReplaceAll(string(headerBlock), "\r\n", "\n"), "\n")
 	for i, line := range lines {
