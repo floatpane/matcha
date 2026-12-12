@@ -1312,7 +1312,8 @@ func (m *Inbox) updateVisualSelection() {
 	m.selectedUIDs = make(map[uint32]string)
 	m.selectionOrder = []uint32{}
 
-	items := m.list.Items()
+	// The anchor and the cursor index the rows on screen, not the mailbox (#1803).
+	items := m.list.VisibleItems()
 	firstAccountID := ""
 	for i := start; i <= end && i < len(items); i++ {
 		if itm, ok := items[i].(item); ok {

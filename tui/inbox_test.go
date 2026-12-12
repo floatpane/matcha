@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image/color"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1505,5 +1506,41 @@ func TestInboxEmptyStateWhenNothingMatches(t *testing.T) {
 	content = ansi.Strip(inbox.View().Content)
 	if !strings.Contains(content, inboxSearchGlyph+" No matching emails") || strings.Contains(content, "No emails") {
 		t.Fatalf("a search without hits shows:\n%s", content)
+	}
+}
+
+// TestVisualSelectionUsesFilteredRows covers #1803: with a filter applied the
+// anchor and the cursor are indexes into the visible rows, so the picked UIDs
+// must come from those rows and not from the unfiltered mailbox.
+func TestVisualSelectionUsesFilteredRows(t *testing.T) {
+	now := time.Now()
+	emails := []fetcher.Email{
+		{UID: 1, From: "bob@example.com", Subject: "invoice", Date: now, AccountID: "a1"},
+		{UID: 2, From: "alice@example.com", Subject: "lunch", Date: now.Add(-time.Minute), AccountID: "a1"},
+		{UID: 3, From: "carol@example.com", Subject: "notes", Date: now.Add(-2 * time.Minute), AccountID: "a1"},
+		{UID: 4, From: "bob@example.com", Subject: "receipt", Date: now.Add(-3 * time.Minute), AccountID: "a1"},
+	}
+	inbox := NewInbox(emails, []config.Account{{ID: "a1", Email: "me@example.com"}})
+	inbox.SetSize(80, 20)
+	inbox.list.SetFilterText("bob")
+	visible := inbox.list.VisibleItems()
+	if len(visible) != 2 {
+		t.Fatalf("filter shows %d rows, want 2", len(visible))
+	}
+	want := map[uint32]bool{}
+	for _, it := range visible {
+		want[it.(item).uid] = true
+	}
+
+	inbox.toggleVisualMode()
+	inbox.list.CursorDown()
+	inbox.updateVisualSelection()
+
+	got := map[uint32]bool{}
+	for uid := range inbox.selectedUIDs {
+		got[uid] = true
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("visual selection picked %v, want the filtered rows %v", got, want)
 	}
 }
