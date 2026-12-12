@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -211,6 +212,9 @@ func (d *Daemon) Shutdown() {
 func (d *Daemon) ReloadConfig() error {
 	cfg, err := config.LoadConfig()
 	if err != nil {
+		if errors.Is(err, config.ErrLocked) {
+			d.stopForEncryption()
+		}
 		return fmt.Errorf("load config: %w", err)
 	}
 	d.mu.Lock()
@@ -363,7 +367,20 @@ func (d *Daemon) backgroundSync(ctx context.Context) {
 	}
 }
 
+// stopForEncryption shuts the daemon down once encryption is on: the password
+// never leaves the app, so the daemon can neither read nor write the data.
+// The app works without the daemon while encryption is on.
+func (d *Daemon) stopForEncryption() {
+	log.Println("daemon: local data is encrypted, shutting down")
+	d.Shutdown()
+}
+
 func (d *Daemon) syncAllAccounts(ctx context.Context) {
+	if config.IsSecureModeEnabled() {
+		d.stopForEncryption()
+		return
+	}
+
 	d.mu.RLock()
 	accounts := make([]config.Account, len(d.config.Accounts))
 	copy(accounts, d.config.Accounts)

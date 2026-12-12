@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -242,5 +243,35 @@ func TestDaemon_GetProviderCreatesOnDemand(t *testing.T) {
 	}
 	if p2 != p {
 		t.Error("expected the cached provider to be reused")
+	}
+}
+
+// The daemon never has the password, so once encryption is on it cannot read
+// the config or caches: it used to fail with JSON parse errors and keep going.
+func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := config.EnableSecureMode("correct horse battery", nil); err != nil {
+		t.Fatal(err)
+	}
+	config.ClearSessionKey()
+
+	d := New(&config.Config{})
+	if err := d.ReloadConfig(); !errors.Is(err, config.ErrLocked) {
+		t.Fatalf("ReloadConfig: err = %v, want ErrLocked", err)
+	}
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("daemon kept running after a reload found the data encrypted")
+	}
+
+	d = New(&config.Config{})
+	d.syncAllAccounts(context.Background())
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("daemon kept syncing with data it cannot decrypt")
 	}
 }
