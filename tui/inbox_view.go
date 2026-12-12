@@ -138,6 +138,13 @@ func (m *Inbox) listInfo() string {
 	if m.isThreaded() {
 		parts = append(parts, t("inbox.threaded"))
 	}
+	if m.unreadOnly {
+		if m.unreadFillPages >= maxUnreadFillPages && !m.allAccountsExhausted() {
+			parts = append(parts, t("inbox.unread_only_partial"))
+		} else {
+			parts = append(parts, t("inbox.unread_only"))
+		}
+	}
 	if m.visualMode {
 		parts = append(parts, inboxVisualGlyph+" "+inboxCount(len(m.selectedUIDs)))
 	}

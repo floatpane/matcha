@@ -210,6 +210,9 @@ type Inbox struct {
 	searchActive       bool
 	searchQuery        string
 	searchResults      []fetcher.Email
+	unreadOnly         bool
+	unreadFillPages    int
+	pendingPages       int
 	threaded           map[string]bool
 	expanded           map[string]bool
 	defaultThreaded    bool
@@ -431,13 +434,25 @@ func countUnread(emails []fetcher.Email) int {
 }
 
 func (m *Inbox) displayEmails() []fetcher.Email {
-	if m.searchActive {
-		return m.filteredSearchResults()
+	var emails []fetcher.Email
+	switch {
+	case m.searchActive:
+		emails = m.filteredSearchResults()
+	case m.currentAccountID == "":
+		emails = m.allEmails
+	default:
+		emails = m.emailsByAccount[m.currentAccountID]
 	}
-	if m.currentAccountID == "" {
-		return m.allEmails
+	if !m.unreadOnly {
+		return emails
 	}
-	return m.emailsByAccount[m.currentAccountID]
+	unread := make([]fetcher.Email, 0, len(emails))
+	for _, email := range emails {
+		if !email.IsRead {
+			unread = append(unread, email)
+		}
+	}
+	return unread
 }
 
 func (m *Inbox) filteredSearchResults() []fetcher.Email {
@@ -791,6 +806,46 @@ func (m *Inbox) toggleThreadedKey() string {
 	return "T"
 }
 
+func (m *Inbox) toggleUnreadOnlyKey() string {
+	if config.Keybinds.Inbox.ToggleUnreadOnly != "" {
+		return config.Keybinds.Inbox.ToggleUnreadOnly
+	}
+	return "U"
+}
+
+// maxUnreadFillPages caps how many pages the unread-only view loads on its
+// own; a folder with little unread mail would otherwise be downloaded in full.
+// Each key press allows another round.
+const maxUnreadFillPages = 3
+
+// continueUnreadFetch fills an unread-only view from subsequent pages when
+// the loaded messages do not provide enough visible rows.
+func (m *Inbox) continueUnreadFetch() tea.Cmd {
+	if !m.unreadOnly || !m.shouldFetchMore() {
+		return nil
+	}
+	if m.unreadFillPages >= maxUnreadFillPages {
+		return nil
+	}
+	cmds := m.fetchMoreCmds()
+	if len(cmds) == 0 {
+		return nil
+	}
+	m.unreadFillPages++
+	m.pendingPages = len(cmds)
+	m.isFetching = true
+	return tea.Batch(cmds...)
+}
+
+// pageDone records one finished page request. In the ALL tab every account
+// is asked at once, so the view keeps loading until the last one answers.
+func (m *Inbox) pageDone() {
+	if m.pendingPages > 0 {
+		m.pendingPages--
+	}
+	m.isFetching = m.pendingPages > 0
+}
+
 func (m *Inbox) Init() tea.Cmd {
 	return nil
 }
@@ -813,6 +868,7 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleMouseRelease()
 
 	case tea.KeyPressMsg:
+		m.unreadFillPages = 0
 		if cmd, handled := m.handleKey(msg); handled {
 			return m, cmd
 		}
@@ -835,16 +891,25 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case FetchingMoreEmailsMsg:
+		if msg.FolderName != "" && msg.FolderName != m.folderKey() {
+			return m, nil
+		}
 		m.isFetching = true
+		return m, nil
+
+	case FolderEmailsPageFailedMsg:
+		if msg.FolderName == m.folderKey() {
+			m.pageDone()
+		}
 		return m, nil
 
 	case EmailsAppendedMsg:
 		if msg.Mailbox != m.mailbox {
 			return m, nil
 		}
-		m.isFetching = false
+		m.pageDone()
 		m.appendEmails(msg.AccountID, msg.Emails)
-		return m, nil
+		return m, m.continueUnreadFetch()
 
 	case RefreshingEmailsMsg:
 		if msg.Mailbox == m.mailbox {
@@ -911,6 +976,11 @@ func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.toggleThreaded()
 		m.updateList()
 		return nil, true
+	case m.toggleUnreadOnlyKey():
+		m.unreadOnly = !m.unreadOnly
+		m.exitVisualMode()
+		m.updateList()
+		return m.continueUnreadFetch(), true
 	case kb.Inbox.VisualMode:
 		m.toggleVisualMode()
 		return nil, true
@@ -941,12 +1011,12 @@ func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case "left", kb.Inbox.PrevTab:
 		if len(m.tabs) > 1 {
 			m.selectTab((m.activeTabIndex + len(m.tabs) - 1) % len(m.tabs))
-			return nil, true
+			return m.continueUnreadFetch(), true
 		}
 	case keyRight, kb.Inbox.NextTab:
 		if len(m.tabs) > 1 {
 			m.selectTab((m.activeTabIndex + 1) % len(m.tabs))
-			return nil, true
+			return m.continueUnreadFetch(), true
 		}
 	case kb.Inbox.Delete:
 		return m.removeSelected(false)
@@ -1094,6 +1164,9 @@ func (m *Inbox) applySearchResults(query backend.SearchQuery, emails []fetcher.E
 // fetchMoreIfNeeded returns the commands that request more mail when the
 // window has reached the end of what is loaded, else nil.
 func (m *Inbox) fetchMoreIfNeeded() tea.Cmd {
+	if m.unreadOnly {
+		return m.continueUnreadFetch()
+	}
 	if !m.shouldFetchMore() {
 		return nil
 	}
@@ -1115,7 +1188,7 @@ func (m *Inbox) shouldFetchMore() bool {
 		return false
 	}
 	total := len(m.list.Items())
-	if total == 0 || m.list.FilterState() != list.Unfiltered {
+	if (total == 0 && !m.unreadOnly) || m.list.FilterState() != list.Unfiltered {
 		return false
 	}
 	return m.offset+m.visibleRows() >= total || m.list.Index() >= total-1
@@ -1428,6 +1501,7 @@ func (m *Inbox) SetEmails(emails []fetcher.Email, accounts []config.Account) {
 	m.accounts = accounts
 	m.allEmails = dedupeEmailsForAccounts(emails, accounts)
 	m.noMoreByAccount = make(map[string]bool)
+	m.pendingPages = 0
 
 	// Rebuild tabs: empty for single account, "ALL" + accounts for multiple
 	tabs := make([]AccountTab, 0, 1+len(accounts))

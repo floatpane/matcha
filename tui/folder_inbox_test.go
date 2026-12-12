@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
 	"slices"
@@ -14,6 +15,108 @@ import (
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 )
+
+func TestFolderPaginationFailureClearsOnlyActiveFolder(t *testing.T) {
+	const folder = "UnreadTestFolder"
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}}
+	fi := NewFolderInbox([]string{folder, "ZOtherTestFolder"}, accounts)
+	fi.SetEmails([]fetcher.Email{{UID: 1, AccountID: "a", IsRead: true}}, accounts)
+	fi.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
+	if !fi.inbox.isFetching {
+		t.Fatal("unread pagination should be marked as loading")
+	}
+	fi.Update(FolderEmailsPageFailedMsg{FolderName: "ZOtherTestFolder", Err: errors.New("old request")})
+	if !fi.inbox.isFetching {
+		t.Fatal("stale folder error cleared the current loading state")
+	}
+	fi.Update(FolderEmailsPageFailedMsg{FolderName: folder, Err: errors.New("network down")})
+	if fi.inbox.isFetching {
+		t.Fatal("failed request left the unread list loading")
+	}
+	fi.Update(FetchingMoreEmailsMsg{FolderName: "ZOtherTestFolder"})
+	if fi.inbox.isFetching {
+		t.Fatal("stale loading event restarted loading in the current folder")
+	}
+	if cmd := fi.ContinueUnreadFetch(); cmd == nil {
+		t.Fatal("unread pagination cannot retry after a failed request")
+	}
+}
+
+func TestFolderInboxUnreadOnlyFetchesCurrentFolder(t *testing.T) {
+	const folder = "UnreadTestFolder"
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}, {ID: "b", FetchEmail: "b@example.com"}}
+	fi := NewFolderInbox([]string{folder}, accounts)
+	fi.SetEmails([]fetcher.Email{{UID: 1, AccountID: "a", IsRead: true}}, accounts)
+	_, cmd := fi.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
+	if cmd == nil {
+		t.Fatal("unread-only filter should request another page")
+	}
+	got := make([]string, 0, len(accounts))
+	for _, msg := range collectMsgs(cmd) {
+		fetch, ok := msg.(FetchFolderMoreEmailsMsg)
+		if !ok || fetch.FolderName != folder {
+			t.Fatalf("request = %#v, want current folder", msg)
+		}
+		got = append(got, fetch.AccountID)
+	}
+	if strings.Join(got, ",") != "a,b" {
+		t.Fatalf("requested accounts %v, want a and b at once", got)
+	}
+	fi.Update(FolderEmailsAppendedMsg{FolderName: folder, AccountID: "a"})
+	if !fi.inbox.isFetching {
+		t.Fatal("view stopped loading while account b was still being fetched")
+	}
+	if _, cmd = fi.Update(FolderEmailsAppendedMsg{FolderName: folder, AccountID: "b"}); cmd != nil {
+		t.Fatalf("both accounts are exhausted but another page was requested: %#v", cmd())
+	}
+	if fi.inbox.isFetching {
+		t.Fatal("view still loading after every account answered")
+	}
+}
+
+func TestFolderInboxReadingMessageRefillsUnreadView(t *testing.T) {
+	const folder = "UnreadTestFolder"
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}}
+	fi := NewFolderInbox([]string{folder}, accounts)
+	fi.SetEmails([]fetcher.Email{{UID: 7, AccountID: "a", Subject: "unread"}}, accounts)
+	fi.inbox.unreadOnly = true
+	fi.inbox.updateList()
+
+	cmd := fi.MarkEmailAsRead(7, "a")
+	if got := len(fi.inbox.list.Items()); got != 0 {
+		t.Fatalf("read message remains in unread view: %d items", got)
+	}
+	if cmd == nil {
+		t.Fatal("reading the last visible message should fetch the next page")
+	}
+	fetch, ok := cmd().(FetchFolderMoreEmailsMsg)
+	if !ok || fetch.FolderName != folder || fetch.AccountID != "a" {
+		t.Fatalf("read-triggered fetch = %#v, want current folder and account", fetch)
+	}
+}
+
+func TestFolderInboxWrapsBatchedCommandsWithOriginalFolder(t *testing.T) {
+	const folder = "UnreadTestFolder"
+	fi := NewFolderInbox([]string{folder, "OtherTestFolder"}, nil)
+	fi.currentFolder = folder
+	cmd := fi.wrapInboxCmd(tea.Batch(
+		func() tea.Msg { return FetchMoreEmailsMsg{AccountID: "a", Offset: 20, Limit: 20} },
+		func() tea.Msg { return RequestRefreshMsg{} },
+	))
+	fi.currentFolder = "OtherTestFolder"
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("wrapped command = %#v, want two batched commands", cmd())
+	}
+	fetch, ok := batch[0]().(FetchFolderMoreEmailsMsg)
+	if !ok || fetch.FolderName != folder || fetch.AccountID != "a" || fetch.Offset != 20 {
+		t.Fatalf("batched fetch = %#v, want original folder request", fetch)
+	}
+	refresh, ok := batch[1]().(RequestRefreshMsg)
+	if !ok || refresh.FolderName != folder {
+		t.Fatalf("batched refresh = %#v, want original folder request", refresh)
+	}
+}
 
 // TestFolderInboxSplitPreviewRendersSearchHit covers the case Lea reported on
 // PR #1186: opening a search result in split-pane mode used to silently drop
