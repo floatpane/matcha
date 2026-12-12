@@ -202,9 +202,9 @@ func (o *SearchOverlay) statusLines(inner int) []string {
 	case o.loading:
 		return []string{"", inboxStyles.accent.Render(inboxBusyGlyph) + " " + inboxStyles.muted.Render(t("inbox.searching"))}
 	case o.done:
-		summary := tn("inbox.search_summary", len(o.results), map[string]interface{}{"Cancel": cancelKey()})
+		summary := tn("inbox.search_summary", len(o.results), map[string]any{"Cancel": cancelKey()})
 		lines := []string{""}
-		for _, line := range strings.Split(wrapBlock(summary, inner), "\n") {
+		for line := range strings.SplitSeq(wrapBlock(summary, inner), "\n") {
 			lines = append(lines, inboxStyles.muted.Render(line))
 		}
 		return lines

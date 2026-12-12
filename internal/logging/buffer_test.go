@@ -21,7 +21,7 @@ func TestBufferStoresLines(t *testing.T) {
 func TestBufferKeepsLastMaxEntries(t *testing.T) {
 	buffer := NewBuffer(DefaultMaxEntries)
 
-	for i := 0; i < DefaultMaxEntries+2; i++ {
+	for i := range DefaultMaxEntries + 2 {
 		if _, err := buffer.Write([]byte{byte('a' + i), '\n'}); err != nil {
 			t.Fatalf("Write returned error: %v", err)
 		}

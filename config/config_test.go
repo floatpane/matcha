@@ -724,12 +724,12 @@ func TestPassCmd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile() failed: %v", err)
 	}
-	var disk map[string]interface{}
+	var disk map[string]any
 	if err := json.Unmarshal(raw, &disk); err != nil {
 		t.Fatalf("Unmarshal() failed: %v", err)
 	}
-	accounts := disk["accounts"].([]interface{})
-	diskAcc := accounts[0].(map[string]interface{})
+	accounts := disk["accounts"].([]any)
+	diskAcc := accounts[0].(map[string]any)
 	if diskAcc["pass_cmd"] != "echo supersecret" {
 		t.Errorf("expected pass_cmd in JSON, got %v", diskAcc["pass_cmd"])
 	}

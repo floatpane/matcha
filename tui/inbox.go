@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"net/mail"
 	"slices"
 	"strings"
@@ -113,13 +114,13 @@ func formatRowDate(timestamp time.Time, layout string, detailedDates, compact bo
 		return t(keys.now)
 	case d < time.Hour:
 		mins := int(d.Minutes())
-		return tn(keys.minutes, mins, map[string]interface{}{keyCount: mins})
+		return tn(keys.minutes, mins, map[string]any{keyCount: mins})
 	case d < 24*time.Hour:
 		hours := int(d.Hours())
-		return tn(keys.hours, hours, map[string]interface{}{keyCount: hours})
+		return tn(keys.hours, hours, map[string]any{keyCount: hours})
 	case d < 7*24*time.Hour:
 		days := int(d.Hours() / 24)
-		return tn(keys.days, days, map[string]interface{}{keyCount: days})
+		return tn(keys.days, days, map[string]any{keyCount: days})
 	default:
 		if compact {
 			layout = compactDateLayout(layout, timestamp.Local().Year() != now.Year())
@@ -1041,9 +1042,7 @@ func (m *Inbox) refresh() tea.Cmd {
 	m.isRefreshing = true
 	// Copy counts to avoid race conditions if used elsewhere (though here it's just passing data)
 	counts := make(map[string]int)
-	for k, v := range m.emailCountByAcct {
-		counts[k] = v
-	}
+	maps.Copy(counts, m.emailCountByAcct)
 	mailbox := m.mailbox
 	return func() tea.Msg {
 		return RequestRefreshMsg{Mailbox: mailbox, Counts: counts}

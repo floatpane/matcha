@@ -21,13 +21,13 @@ func t(key string) string {
 
 // tn translates a message with plural support.
 // Example: tn("inbox.emails", 5, nil) -> "5 emails"
-func tn(key string, count int, data map[string]interface{}) string {
+func tn(key string, count int, data map[string]any) string {
 	return i18n.GetManager().Tn(key, count, data)
 }
 
 // tpl translates a message and applies template variables.
 // Example: tpl("welcome.message", map[string]interface{}{"name": "John"}) -> "Welcome, John!"
-func tpl(key string, data map[string]interface{}) string {
+func tpl(key string, data map[string]any) string {
 	return i18n.GetManager().Tpl(key, data)
 }
 

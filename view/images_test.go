@@ -104,7 +104,7 @@ func TestHalfBlockImagesAreInlineText(t *testing.T) {
 	if !strings.Contains(text, "▀") || strings.Contains(text, imageMarkerPrefix) {
 		t.Fatalf("expected inline half-block image, got %q", ansi.Strip(text))
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if ansi.StringWidth(line) > 30 {
 			t.Fatalf("image line wider than the bounds: %d", ansi.StringWidth(line))
 		}

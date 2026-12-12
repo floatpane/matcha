@@ -117,8 +117,8 @@ func TestHandleMouseClickRunsCommand(t *testing.T) {
 	box := strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
 	clickX, clickY := -1, -1
 	for y, line := range box {
-		if x := strings.Index(line, "Second"); x >= 0 {
-			clickX, clickY = len([]rune(line[:x])), y
+		if before, _, ok := strings.Cut(line, "Second"); ok {
+			clickX, clickY = len([]rune(before)), y
 		}
 	}
 	if clickY < 0 {
@@ -192,8 +192,8 @@ func TestHoverFollowsPointer(t *testing.T) {
 	box := strings.Split(ansi.Strip(p.Render("", screenW, screenH)), "\n")
 	x, y := -1, -1
 	for row, line := range box {
-		if i := strings.Index(line, "Second"); i >= 0 {
-			x, y = len([]rune(line[:i])), row
+		if before, _, ok := strings.Cut(line, "Second"); ok {
+			x, y = len([]rune(before)), row
 		}
 	}
 	if y < 0 {

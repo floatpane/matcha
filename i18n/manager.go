@@ -117,7 +117,7 @@ func (m *Manager) T(key string) string {
 }
 
 // Tn translates a message with plural support.
-func (m *Manager) Tn(key string, count int, data map[string]interface{}) string {
+func (m *Manager) Tn(key string, count int, data map[string]any) string {
 	m.mu.RLock()
 	localizer := m.localizers[m.currentLang]
 	m.mu.RUnlock()
@@ -128,7 +128,7 @@ func (m *Manager) Tn(key string, count int, data map[string]interface{}) string 
 
 	// Ensure count is in data
 	if data == nil {
-		data = make(map[string]interface{})
+		data = make(map[string]any)
 	}
 	if _, ok := data["count"]; !ok {
 		data["count"] = count
@@ -138,7 +138,7 @@ func (m *Manager) Tn(key string, count int, data map[string]interface{}) string 
 }
 
 // Tpl translates a message and applies template variables.
-func (m *Manager) Tpl(key string, data map[string]interface{}) string {
+func (m *Manager) Tpl(key string, data map[string]any) string {
 	m.mu.RLock()
 	localizer := m.localizers[m.currentLang]
 	m.mu.RUnlock()

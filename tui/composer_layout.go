@@ -578,7 +578,7 @@ func (m *Composer) signatureRows(l composerLayout, open bool) composerFrame {
 		fr.add(row, fieldHit(focusSignature, l.rowSpan(row)))
 		return fr
 	}
-	for _, line := range strings.Split(m.signatureInput.View(), "\n") {
+	for line := range strings.SplitSeq(m.signatureInput.View(), "\n") {
 		row := l.fitRow(selectionMarker(true) + line)
 		fr.add(row, fieldHit(focusSignature, l.rowSpan(row)))
 	}
@@ -645,7 +645,7 @@ func (m *Composer) forwardedRows(l composerLayout) composerFrame {
 	if subject == "" {
 		subject = t("composer.forwarding_no_subject")
 	}
-	note := tpl("composer.forwarding_note", map[string]interface{}{
+	note := tpl("composer.forwarding_note", map[string]any{
 		"subject": subject,
 		"from":    forwardedHeaderField(m.forwarded.HeaderText, "From"),
 	})
@@ -656,7 +656,7 @@ func (m *Composer) forwardedRows(l composerLayout) composerFrame {
 // forwardedHeaderField returns the value of the "name: value" line in the
 // text header of a forwarded message, or "" when it has none.
 func forwardedHeaderField(header, name string) string {
-	for _, line := range strings.Split(header, "\n") {
+	for line := range strings.SplitSeq(header, "\n") {
 		if value, ok := strings.CutPrefix(line, name+": "); ok {
 			return strings.TrimSpace(value)
 		}

@@ -556,9 +556,9 @@ func TestFolderInboxOverlayHintClickPressesKey(t *testing.T) {
 	fi := openMoveOverlay(t, []string{"INBOX", "Archive", "Projects"})
 	nav := navArrowsLabel() + ": "
 	line := strings.Split(ansi.Strip(fi.View().Content), "\n")[fi.overlayHit.hintsY]
-	if col := strings.Index(line, nav); col < 0 {
+	if before, _, ok := strings.Cut(line, nav); !ok {
 		t.Fatalf("no %q hint on the help row %q", nav, line)
-	} else if _, cmd := fi.Update(tea.MouseClickMsg{X: ansi.StringWidth(line[:col]), Y: fi.overlayHit.hintsY, Button: tea.MouseLeft}); cmd != nil || fi.moveTargetIdx != 0 {
+	} else if _, cmd := fi.Update(tea.MouseClickMsg{X: ansi.StringWidth(before), Y: fi.overlayHit.hintsY, Button: tea.MouseLeft}); cmd != nil || fi.moveTargetIdx != 0 {
 		t.Fatalf("a click on the navigation hint moved to folder %d or pressed %#v", fi.moveTargetIdx, cmd)
 	}
 	press := click(fi, "esc: cancel")
@@ -655,7 +655,7 @@ func TestFolderInboxPreviewTitleIsMuted(t *testing.T) {
 	if fi.focusedPane != FocusPreview {
 		t.Fatal("the preview does not have the focus")
 	}
-	top := strings.Split(fi.View().Content, "\n")[0]
+	top, _, _ := strings.Cut(fi.View().Content, "\n")
 	if want := lipgloss.NewStyle().Foreground(ui.FgMuted).Render(emails[0].Subject); !strings.Contains(top, want) {
 		t.Fatalf("the preview title is not drawn plain in FgMuted: %q", top)
 	}

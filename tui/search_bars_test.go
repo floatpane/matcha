@@ -35,8 +35,8 @@ func TestSearchOverlayHoverBarSpansTheBox(t *testing.T) {
 	}
 
 	input := ansi.Strip(lines[box.y+iy+box.input])
-	col := strings.Index(input, "/ found")
-	if col < 0 || ansi.StringWidth(input[:col]) != left+searchPadX {
+	before, _, ok := strings.Cut(input, "/ found")
+	if !ok || ansi.StringWidth(before) != left+searchPadX {
 		t.Fatalf("the input does not start %d cells in from the border: %q", searchPadX, input)
 	}
 }

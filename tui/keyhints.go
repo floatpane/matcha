@@ -124,7 +124,7 @@ func hintsFromHelp(text string) []keyHint {
 		separator = overlaySeparator
 	}
 	var hints []keyHint
-	for _, fragment := range strings.Split(text, separator) {
+	for fragment := range strings.SplitSeq(text, separator) {
 		fragment = strings.TrimSpace(fragment)
 		if fragment == "" {
 			continue
@@ -409,7 +409,8 @@ func styleHint(h keyHint, hovered bool) string {
 	}
 	var b strings.Builder
 	if h.Icon != "" {
-		b.WriteString(iconStyle.Render(h.Icon) + " ")
+		b.WriteString(iconStyle.Render(h.Icon))
+		b.WriteString(" ")
 	}
 	b.WriteString(keyStyle.Render(h.Key))
 	b.WriteString(descStyle.Render(": " + h.Desc))

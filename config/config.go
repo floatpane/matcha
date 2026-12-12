@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/zalando/go-keyring"
 )
 
@@ -157,7 +157,7 @@ type Config struct {
 	// PluginSettings stores user-configurable values for installed plugins,
 	// keyed by plugin name then setting key. Values are JSON-native types
 	// (bool, float64, string) matching the plugin's declared schema.
-	PluginSettings map[string]map[string]interface{} `json:"plugin_settings,omitempty"`
+	PluginSettings map[string]map[string]any `json:"plugin_settings,omitempty"`
 
 	HasSeenSetupGuide bool `json:"has_seen_setup_guide,omitempty"`
 	// MouseEnabled controls whether mouse events are captured. nil means "not asked yet".
@@ -554,29 +554,29 @@ type secureDiskAccount struct {
 }
 
 type secureDiskConfig struct {
-	Accounts                []secureDiskAccount               `json:"accounts"`
-	DisableImages           bool                              `json:"disable_images,omitempty"`
-	AutoLoadRemoteImages    bool                              `json:"auto_load_remote_images,omitempty"`
-	HideTips                bool                              `json:"hide_tips,omitempty"`
-	DisableNotifications    bool                              `json:"disable_notifications,omitempty"`
-	DisableDaemon           bool                              `json:"disable_daemon,omitempty"`
-	EnableSplitPane         bool                              `json:"enable_split_pane,omitempty"`
-	SplitPaneOrientation    string                            `json:"split_pane_orientation,omitempty"`
-	EnableThreaded          bool                              `json:"enable_threaded,omitempty"`
-	EnableDetailedDates     bool                              `json:"enable_detailed_dates,omitempty"`
-	DisableSpellcheck       bool                              `json:"disable_spellcheck,omitempty"`
-	DisableSpellSuggestions bool                              `json:"disable_spell_suggestions,omitempty"`
-	Theme                   string                            `json:"theme,omitempty"`
-	MailingLists            []MailingList                     `json:"mailing_lists,omitempty"`
-	DateFormat              string                            `json:"date_format,omitempty"`
-	Language                string                            `json:"language,omitempty"`
-	BodyCacheThresholdMB    int                               `json:"body_cache_threshold_mb,omitempty"`
-	UndoDelaySeconds        int                               `json:"undo_delay_seconds,omitempty"`
-	PluginSettings          map[string]map[string]interface{} `json:"plugin_settings,omitempty"`
-	HasSeenSetupGuide       bool                              `json:"has_seen_setup_guide,omitempty"`
-	MouseEnabled            *bool                             `json:"mouse_enabled,omitempty"`
-	ShowOriginalOnReply     bool                              `json:"show_original_on_reply,omitempty"`
-	ShowCcBccByDefault      bool                              `json:"show_cc_bcc_by_default,omitempty"`
+	Accounts                []secureDiskAccount       `json:"accounts"`
+	DisableImages           bool                      `json:"disable_images,omitempty"`
+	AutoLoadRemoteImages    bool                      `json:"auto_load_remote_images,omitempty"`
+	HideTips                bool                      `json:"hide_tips,omitempty"`
+	DisableNotifications    bool                      `json:"disable_notifications,omitempty"`
+	DisableDaemon           bool                      `json:"disable_daemon,omitempty"`
+	EnableSplitPane         bool                      `json:"enable_split_pane,omitempty"`
+	SplitPaneOrientation    string                    `json:"split_pane_orientation,omitempty"`
+	EnableThreaded          bool                      `json:"enable_threaded,omitempty"`
+	EnableDetailedDates     bool                      `json:"enable_detailed_dates,omitempty"`
+	DisableSpellcheck       bool                      `json:"disable_spellcheck,omitempty"`
+	DisableSpellSuggestions bool                      `json:"disable_spell_suggestions,omitempty"`
+	Theme                   string                    `json:"theme,omitempty"`
+	MailingLists            []MailingList             `json:"mailing_lists,omitempty"`
+	DateFormat              string                    `json:"date_format,omitempty"`
+	Language                string                    `json:"language,omitempty"`
+	BodyCacheThresholdMB    int                       `json:"body_cache_threshold_mb,omitempty"`
+	UndoDelaySeconds        int                       `json:"undo_delay_seconds,omitempty"`
+	PluginSettings          map[string]map[string]any `json:"plugin_settings,omitempty"`
+	HasSeenSetupGuide       bool                      `json:"has_seen_setup_guide,omitempty"`
+	MouseEnabled            *bool                     `json:"mouse_enabled,omitempty"`
+	ShowOriginalOnReply     bool                      `json:"show_original_on_reply,omitempty"`
+	ShowCcBccByDefault      bool                      `json:"show_cc_bcc_by_default,omitempty"`
 }
 
 // SaveConfig saves the given configuration to the config file and passwords to the keyring.
@@ -748,29 +748,29 @@ func LoadConfig() (*Config, error) {
 		Signature          string `json:"signature,omitempty"`
 	}
 	type diskConfig struct {
-		Accounts                []rawAccount                      `json:"accounts"`
-		DisableImages           bool                              `json:"disable_images,omitempty"`
-		AutoLoadRemoteImages    bool                              `json:"auto_load_remote_images,omitempty"`
-		HideTips                bool                              `json:"hide_tips,omitempty"`
-		DisableNotifications    bool                              `json:"disable_notifications,omitempty"`
-		DisableDaemon           bool                              `json:"disable_daemon,omitempty"`
-		EnableSplitPane         bool                              `json:"enable_split_pane,omitempty"`
-		SplitPaneOrientation    string                            `json:"split_pane_orientation,omitempty"`
-		EnableThreaded          bool                              `json:"enable_threaded,omitempty"`
-		EnableDetailedDates     bool                              `json:"enable_detailed_dates,omitempty"`
-		DisableSpellcheck       bool                              `json:"disable_spellcheck,omitempty"`
-		DisableSpellSuggestions bool                              `json:"disable_spell_suggestions,omitempty"`
-		Theme                   string                            `json:"theme,omitempty"`
-		MailingLists            []MailingList                     `json:"mailing_lists,omitempty"`
-		DateFormat              string                            `json:"date_format,omitempty"`
-		Language                string                            `json:"language,omitempty"`
-		BodyCacheThresholdMB    int                               `json:"body_cache_threshold_mb,omitempty"`
-		UndoDelaySeconds        int                               `json:"undo_delay_seconds,omitempty"`
-		PluginSettings          map[string]map[string]interface{} `json:"plugin_settings,omitempty"`
-		HasSeenSetupGuide       bool                              `json:"has_seen_setup_guide,omitempty"`
-		MouseEnabled            *bool                             `json:"mouse_enabled,omitempty"`
-		ShowOriginalOnReply     bool                              `json:"show_original_on_reply,omitempty"`
-		ShowCcBccByDefault      bool                              `json:"show_cc_bcc_by_default,omitempty"`
+		Accounts                []rawAccount              `json:"accounts"`
+		DisableImages           bool                      `json:"disable_images,omitempty"`
+		AutoLoadRemoteImages    bool                      `json:"auto_load_remote_images,omitempty"`
+		HideTips                bool                      `json:"hide_tips,omitempty"`
+		DisableNotifications    bool                      `json:"disable_notifications,omitempty"`
+		DisableDaemon           bool                      `json:"disable_daemon,omitempty"`
+		EnableSplitPane         bool                      `json:"enable_split_pane,omitempty"`
+		SplitPaneOrientation    string                    `json:"split_pane_orientation,omitempty"`
+		EnableThreaded          bool                      `json:"enable_threaded,omitempty"`
+		EnableDetailedDates     bool                      `json:"enable_detailed_dates,omitempty"`
+		DisableSpellcheck       bool                      `json:"disable_spellcheck,omitempty"`
+		DisableSpellSuggestions bool                      `json:"disable_spell_suggestions,omitempty"`
+		Theme                   string                    `json:"theme,omitempty"`
+		MailingLists            []MailingList             `json:"mailing_lists,omitempty"`
+		DateFormat              string                    `json:"date_format,omitempty"`
+		Language                string                    `json:"language,omitempty"`
+		BodyCacheThresholdMB    int                       `json:"body_cache_threshold_mb,omitempty"`
+		UndoDelaySeconds        int                       `json:"undo_delay_seconds,omitempty"`
+		PluginSettings          map[string]map[string]any `json:"plugin_settings,omitempty"`
+		HasSeenSetupGuide       bool                      `json:"has_seen_setup_guide,omitempty"`
+		MouseEnabled            *bool                     `json:"mouse_enabled,omitempty"`
+		ShowOriginalOnReply     bool                      `json:"show_original_on_reply,omitempty"`
+		ShowCcBccByDefault      bool                      `json:"show_cc_bcc_by_default,omitempty"`
 	}
 
 	var raw diskConfig

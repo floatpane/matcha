@@ -339,7 +339,7 @@ func imageProtocolSupported() bool {
 		(inTmux() && tmuxClientHasPlaceholders())
 }
 
-func debugImageProtocol(format string, args ...interface{}) {
+func debugImageProtocol(format string, args ...any) {
 	if os.Getenv("DEBUG_IMAGE_PROTOCOL") == "" && os.Getenv("DEBUG_KITTY_IMAGES") == "" {
 		return
 	}
@@ -1028,9 +1028,13 @@ func renderTable(data string, headerRows int) string {
 		for j, cell := range row {
 			padded := cell + strings.Repeat(" ", colWidths[j]-len(cell))
 			if i < headerRows {
-				out.WriteString(" " + hs.Render(padded) + " ")
+				out.WriteString(" ")
+				out.WriteString(hs.Render(padded))
+				out.WriteString(" ")
 			} else {
-				out.WriteString(" " + padded + " ")
+				out.WriteString(" ")
+				out.WriteString(padded)
+				out.WriteString(" ")
 			}
 			out.WriteString(bs.Render("│"))
 		}
@@ -1113,7 +1117,7 @@ func styleQuotedReplies(text string) string {
 	// Matches various date formats
 	onWroteRegex := regexp.MustCompile(`^On\s+(.+?),\s+(.+?)\s+wrote:$`)
 
-	for i := 0; i < len(lines); i++ {
+	for i := range lines {
 		line := lines[i]
 		trimmedLine := strings.TrimSpace(line)
 

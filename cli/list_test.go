@@ -128,7 +128,7 @@ func TestRunList(t *testing.T) {
 			t.Error("FetchEmails should have been called")
 		}
 
-		var emails []map[string]interface{}
+		var emails []map[string]any
 		if err := json.Unmarshal(buf.Bytes(), &emails); err != nil {
 			t.Fatalf("output should be valid JSON: %v", err)
 		}

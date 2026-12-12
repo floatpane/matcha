@@ -105,11 +105,8 @@ func semverLess(a, b string) bool {
 
 	sa := strings.Split(pa, ".")
 	sb := strings.Split(pb, ".")
-	limit := len(sa)
-	if len(sb) > limit {
-		limit = len(sb)
-	}
-	for i := 0; i < limit; i++ {
+	limit := max(len(sb), len(sa))
+	for i := range limit {
 		na, nb := 0, 0
 		if i < len(sa) {
 			na, _ = strconv.Atoi(sa[i])
@@ -194,11 +191,11 @@ func DetectInstalledVersion() string {
 	if runtime.GOOS == goosWindows {
 		if _, err := exec.LookPath("winget"); err == nil {
 			if out, err := exec.Command("winget", "list", "--id", "floatpane.matcha", "--disable-interactivity").Output(); err == nil { //nolint:noctx
-				lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-				for _, line := range lines {
+				lines := strings.SplitSeq(strings.TrimSpace(string(out)), "\n")
+				for line := range lines {
 					if strings.Contains(strings.ToLower(line), "floatpane.matcha") {
-						fields := strings.Fields(line)
-						for _, f := range fields {
+						fields := strings.FieldsSeq(line)
+						for f := range fields {
 							if len(f) > 0 && f[0] >= '0' && f[0] <= '9' && strings.Contains(f, ".") {
 								return f
 							}
@@ -225,8 +222,8 @@ func DetectInstalledVersion() string {
 
 		if _, err := exec.LookPath("flatpak"); err == nil {
 			if out, err := exec.Command("flatpak", "info", "com.floatpane.matcha").Output(); err == nil { //nolint:noctx
-				lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-				for _, line := range lines {
+				lines := strings.SplitSeq(strings.TrimSpace(string(out)), "\n")
+				for line := range lines {
 					line = strings.TrimSpace(line)
 					if strings.HasPrefix(line, "Version:") {
 						fields := strings.Fields(line)

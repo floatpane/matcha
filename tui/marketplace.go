@@ -555,14 +555,14 @@ func (m Marketplace) dialogLines() []lsLine {
 		}
 	case m.confirmingInstall:
 		entry := m.installTarget
-		question := lsLine{Text: tpl("marketplace.install_confirm", map[string]interface{}{"title": entry.Title}), Style: lsStyles.accentBold}
+		question := lsLine{Text: tpl("marketplace.install_confirm", map[string]any{"title": entry.Title}), Style: lsStyles.accentBold}
 		lines := []lsLine{question}
 		if !entry.AuthorVerified {
 			lines[0].Style = lsStyles.dangerBold
 			lines = append(lines, lsLine{Text: t("marketplace.unverified_warning"), Style: lsStyles.danger})
 		}
 		if entry.AuthorDisplayName != "" {
-			lines = append(lines, lsLine{Text: tpl("marketplace.install_author", map[string]interface{}{"author": entry.AuthorDisplayName}), Style: lsStyles.muted})
+			lines = append(lines, lsLine{Text: tpl("marketplace.install_author", map[string]any{"author": entry.AuthorDisplayName}), Style: lsStyles.muted})
 		}
 		return lines
 	default:
@@ -957,7 +957,7 @@ func (m Marketplace) entryRows(e plugins.PluginEntry, width int, selected bool) 
 		title += mpGap + lsStyles.success.Render(t("marketplace.installed"))
 	}
 	if e.AuthorDisplayName != "" {
-		title += mpGap + lsStyles.muted.Render(tpl("marketplace.install_author", map[string]interface{}{"author": e.AuthorDisplayName}))
+		title += mpGap + lsStyles.muted.Render(tpl("marketplace.install_author", map[string]any{"author": e.AuthorDisplayName}))
 		if e.AuthorVerified {
 			title += " " + lsStyles.success.Render(mpVerifiedGlyph)
 		}

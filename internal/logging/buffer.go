@@ -24,7 +24,7 @@ func (b *Buffer) MaxEntries() int {
 }
 
 func (b *Buffer) Write(p []byte) (int, error) {
-	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(string(p), "\n"), "\n") {
 		if line == "" {
 			continue
 		}

@@ -432,8 +432,8 @@ func TestNewViewIsHoveredWhereThePointerRests(t *testing.T) {
 func cellOf(t *testing.T, frame, needle string) (x, y int) {
 	t.Helper()
 	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
-		if i := strings.Index(line, needle); i >= 0 {
-			return ansi.StringWidth(line[:i]), y
+		if before, _, ok := strings.Cut(line, needle); ok {
+			return ansi.StringWidth(before), y
 		}
 	}
 	t.Fatalf("%q is not drawn", needle)
@@ -617,8 +617,8 @@ func TestColorProfileFitsColorsToThePalette(t *testing.T) {
 // selection marker, or -1, -1.
 func selectedPaletteRow(frame string) (x, y int) {
 	for y, line := range strings.Split(ansi.Strip(frame), "\n") {
-		if i := strings.Index(line, "▌"); i >= 0 {
-			return ansi.StringWidth(line[:i]), y
+		if before, _, ok := strings.Cut(line, "▌"); ok {
+			return ansi.StringWidth(before), y
 		}
 	}
 	return -1, -1

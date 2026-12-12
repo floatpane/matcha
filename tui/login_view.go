@@ -351,7 +351,7 @@ func (m *Login) oauthLines(inner int) []loginLine {
 		return lines
 	}
 	box.Height, box.Lines = len(rows)+2, rows
-	for _, row := range strings.Split(box.Render(), "\n") {
+	for row := range strings.SplitSeq(box.Render(), "\n") {
 		lines = append(lines, loginLine{field: -1, text: row})
 	}
 	return lines

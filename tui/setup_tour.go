@@ -103,7 +103,7 @@ func (m *SetupGuide) tourLayout() tourLayout {
 	step := min(max(0, m.showcaseTourStep), tourSteps-1)
 	tip := Panel{
 		Title:   t(tourTitleKeys[step]),
-		Footer:  tpl("setup.tour_step", map[string]interface{}{"step": step + 1, "total": tourSteps}),
+		Footer:  tpl("setup.tour_step", map[string]any{"step": step + 1, "total": tourSteps}),
 		Width:   min(tourTipWidth, w),
 		Height:  h,
 		Focused: true,

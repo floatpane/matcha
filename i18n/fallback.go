@@ -1,6 +1,9 @@
 package i18n
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // FallbackChain defines a sequence of languages to try when looking up translations.
 type FallbackChain struct {
@@ -57,10 +60,5 @@ func (f *FallbackChain) Languages() []string {
 
 // contains checks if a slice contains a string.
 func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(slice, item)
 }

@@ -1,6 +1,6 @@
 module github.com/floatpane/matcha
 
-go 1.26.12
+go 1.27.5
 
 require (
 	charm.land/bubbles/v2 v2.2.2
@@ -27,7 +27,6 @@ require (
 	github.com/floatpane/go-uds-jsonrpc v0.0.1
 	github.com/floatpane/jwz-go v0.0.1
 	github.com/floatpane/termimage v0.2.1
-	github.com/google/uuid v1.6.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/knadh/go-pop3 v1.0.2
 	github.com/microcosm-cc/bluemonday v1.0.27

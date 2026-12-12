@@ -137,7 +137,8 @@ func (m *Composer) extraRows(l composerLayout) composerFrame {
 		spans := make([]composerHit, 0, len(cl.chips))
 		col := 0
 		for i, c := range cl.chips {
-			b.WriteString(strings.Repeat(" ", cl.xs[i]-col) + c.text)
+			b.WriteString(strings.Repeat(" ", cl.xs[i]-col))
+			b.WriteString(c.text)
 			spans = append(spans, shiftHits(c.spans, 1+cl.xs[i])...)
 			col = cl.xs[i] + c.width
 		}
@@ -356,7 +357,7 @@ func toggleLabel(key, action, method string) string {
 
 // cryptoLabel words a crypto action (sign, encrypt) with its method.
 func cryptoLabel(key, method string) string {
-	return tpl(key, map[string]interface{}{"method": method})
+	return tpl(key, map[string]any{"method": method})
 }
 
 // removeAttachment drops attachment i, keeping the attachment cursor on

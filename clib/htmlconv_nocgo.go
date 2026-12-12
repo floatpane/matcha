@@ -44,10 +44,7 @@ func HTMLToElements(htmlStr string) ([]HTMLElement, bool) {
 	})
 
 	doc.Find("li").Each(func(i int, s *goquery.Selection) {
-		depth := s.Parents().Filter("ul,ol").Length() - 1
-		if depth < 0 {
-			depth = 0
-		}
+		depth := max(s.Parents().Filter("ul,ol").Length()-1, 0)
 		elem := HTMLElement{
 			Type:  HElemListItem,
 			Text:  s.Text(),
@@ -216,9 +213,9 @@ func itoa(n int) string {
 // extractLanguageClass parses a class attribute value and returns the
 // language token from a "language-XXX" class, or "" if none is present.
 func extractLanguageClass(class string) string {
-	for _, c := range strings.Fields(class) {
-		if strings.HasPrefix(c, "language-") {
-			return strings.TrimPrefix(c, "language-")
+	for c := range strings.FieldsSeq(class) {
+		if lang, ok := strings.CutPrefix(c, "language-"); ok {
+			return lang
 		}
 	}
 	return ""

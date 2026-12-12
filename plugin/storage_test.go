@@ -133,7 +133,7 @@ func TestPluginStoreConcurrentSets(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -144,7 +144,7 @@ func TestPluginStoreConcurrentSets(t *testing.T) {
 	}
 	wg.Wait()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		key := fmt.Sprintf("key%d", i)
 		want := fmt.Sprintf("value%d", i)
 		got, ok := store.Get(key)

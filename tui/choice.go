@@ -654,7 +654,7 @@ func (m Choice) notices() []homeNotice {
 		if cur == "" {
 			cur = t("choice.unknown")
 		}
-		notices = append(notices, homeNotice{glyph: "↑", text: tpl("choice.update_available", map[string]interface{}{
+		notices = append(notices, homeNotice{glyph: "↑", text: tpl("choice.update_available", map[string]any{
 			"latest":  m.LatestVersion,
 			"current": cur,
 		})})

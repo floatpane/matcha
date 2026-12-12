@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 )
 
@@ -36,9 +37,7 @@ func (b *Bundle) AddMessages(lang string, messages MessageMap) error {
 	}
 
 	// Merge messages
-	for id, msg := range messages {
-		b.messages[lang][id] = msg
-	}
+	maps.Copy(b.messages[lang], messages)
 
 	return nil
 }

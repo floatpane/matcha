@@ -1,6 +1,7 @@
 package spellcheck
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -51,8 +52,7 @@ func highlightLine(line string, c *Checker) string {
 	// Splice from end to start so earlier offsets stay valid.
 	out := line
 	wrapped := false
-	for i := len(spans) - 1; i >= 0; i-- {
-		s := spans[i]
+	for _, s := range slices.Backward(spans) {
 		if !IsCheckable(s.word) {
 			continue
 		}

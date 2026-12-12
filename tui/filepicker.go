@@ -256,7 +256,7 @@ func (m *FilePicker) help() string {
 	if m.editingPath {
 		return t("filepicker.go_to_help")
 	}
-	return tpl("filepicker.help", map[string]interface{}{"hidden": hiddenToggleLabel(m.showHidden)})
+	return tpl("filepicker.help", map[string]any{"hidden": hiddenToggleLabel(m.showHidden)})
 }
 
 // frame lays the picker out at its current size.
