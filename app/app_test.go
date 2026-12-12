@@ -1199,3 +1199,23 @@ func TestEditAccountSavesSMTPCredentials(t *testing.T) {
 		t.Fatalf("new SMTP password: got username %q, SMTP password %q", acc.SMTPUsername, acc.SMTPPassword)
 	}
 }
+
+// The daemon cannot read data encrypted by the app, so turning encryption on
+// drops the service; the next one is chosen anew (direct mode).
+func TestEnablingEncryptionDropsTheMailService(t *testing.T) {
+	fake := newFakeService(true)
+	useSlowService(t, fake)()
+	m := newConfiguredModel(t)
+	m.Update(tui.GoToInboxMsg{})
+	<-m.service.(*daemonclient.StartingService).Ready()
+	m.Update(serviceReadyMsg{svc: m.service})
+
+	m.Update(tui.SecureModeEnabledMsg{})
+	if m.service != nil {
+		t.Fatal("the mail service survived enabling encryption")
+	}
+	eventually(t, "the service is closed", func() bool {
+		_, _, closed := fake.snapshot()
+		return closed == 1
+	})
+}

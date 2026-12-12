@@ -2436,6 +2436,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			log.Printf("Failed to enable encryption: %v", msg.Err)
 			return m, m.showErrorCmd(fmt.Sprintf("Failed to enable encryption: %v", msg.Err))
 		}
+		// The daemon cannot read encrypted data: the reload makes it notice
+		// and exit, and the next service runs in the app (direct mode).
+		m.reloadService()
+		m.shutdownService()
 		return m, nil
 
 	case tui.SecureModeDisabledMsg:

@@ -63,6 +63,10 @@ func NewCLIClient(cfg *config.Config, autoStart bool) Service {
 		log.Println("service: daemon disabled by config, using direct mode")
 		return newDirectService(cfg)
 	}
+	if config.IsSecureModeEnabled() {
+		log.Println("service: local data is encrypted, the daemon cannot read it; using direct mode")
+		return newDirectService(cfg)
+	}
 
 	// Try connecting to existing daemon.
 	if svc := tryConnectWithConfig(cfg); svc != nil {

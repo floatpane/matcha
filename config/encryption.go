@@ -33,6 +33,10 @@ var (
 	cachedVault *secretbox.Vault
 )
 
+// ErrLocked is returned when a process that has not been unlocked with the
+// password (such as the daemon) reads or writes data while encryption is on.
+var ErrLocked = errors.New("matcha data is encrypted and locked")
+
 // getVault returns the shared Vault instance, creating it on first call.
 func getVault() *secretbox.Vault {
 	vaultMu.Lock()
@@ -171,35 +175,54 @@ func DisableSecureMode(cfg *Config) error {
 		}
 	}
 
-	// Lock before SaveConfig so it writes plain JSON and restores keyring passwords.
+	path, _ := secureMetaPath()
+	meta, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+
+	// Lock and leave secure mode before SaveConfig so it writes plain JSON and
+	// restores keyring passwords.
 	v.Lock()
+	if err := os.Remove(path); err != nil {
+		return err
+	}
 
 	if cfg != nil {
 		if err := SaveConfig(cfg); err != nil {
+			_ = writeFileAtomic(path, meta, 0o600)
 			return fmt.Errorf("failed to save plain config: %w", err)
 		}
 	}
-
-	path, _ := secureMetaPath()
-	_ = os.Remove(path)
 	return nil
 }
 
-// SecureReadFile reads a file, decrypting it if the vault is unlocked.
+// SecureReadFile reads a file, decrypting it if the vault is unlocked. With
+// encryption on and the vault locked it returns ErrLocked rather than the
+// ciphertext.
 func SecureReadFile(path string) ([]byte, error) {
 	v := getVault()
-	if v.Locked() {
-		return os.ReadFile(path)
+	if !v.Locked() {
+		return v.ReadFile(path)
 	}
-	return v.ReadFile(path)
+	if v.Initialized() {
+		return nil, fmt.Errorf("%s: %w", path, ErrLocked)
+	}
+	return os.ReadFile(path)
 }
 
 // SecureWriteFile writes data to a file, encrypting it if the vault is unlocked.
-// The write is atomic (temp file + rename): concurrent readers never see a
-// truncated file, which they would otherwise treat as empty and overwrite.
+// With encryption on and the vault locked it returns ErrLocked rather than
+// writing plaintext. The write is atomic (temp file + rename): concurrent
+// readers never see a truncated file, which they would otherwise treat as
+// empty and overwrite.
 func SecureWriteFile(path string, data []byte, perm os.FileMode) error {
 	v := getVault()
-	if !v.Locked() {
+	if v.Locked() {
+		if v.Initialized() {
+			return fmt.Errorf("%s: %w", path, ErrLocked)
+		}
+	} else {
 		enc, err := v.Encrypt(data)
 		if err != nil {
 			return err
@@ -221,15 +244,26 @@ func reEncryptCacheFiles() error {
 		if f == cfgPath {
 			continue
 		}
-		data, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		if err := secureWriteDataFile(f, data, 0o600); err != nil {
+		if err := encryptDataFile(f); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// encryptDataFile encrypts one plain data file in place. Writers running
+// since the vault was unlocked already encrypt, so a file that decrypts is
+// left alone instead of being encrypted twice.
+func encryptDataFile(path string) error {
+	defer lockFile(path)()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	if _, err := getVault().Decrypt(data); err == nil {
+		return nil
+	}
+	return secureWriteDataFile(path, data, 0o600)
 }
 
 // collectDataFiles returns paths to all data files that should be encrypted/decrypted.

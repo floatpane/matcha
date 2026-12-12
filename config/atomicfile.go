@@ -103,19 +103,11 @@ func loadJSONForUpdate(path string, v any, resetCorrupt bool) (found bool, err e
 		return false, err
 	}
 	if err := json.Unmarshal(data, v); err != nil {
-		if resetCorrupt && cacheResettable() {
+		if resetCorrupt {
 			log.Printf("config: discarding unreadable cache %s: %v", path, err)
 			return false, nil
 		}
 		return false, err
 	}
 	return true, nil
-}
-
-// cacheResettable reports whether a cache that fails to decode may be
-// rewritten from scratch. With secure mode on but the vault locked, the file
-// is ciphertext we simply cannot read yet; replacing it would write plaintext
-// over encrypted data.
-func cacheResettable() bool {
-	return !IsSecureModeEnabled() || GetSessionKey() != nil
 }
