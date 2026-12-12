@@ -64,6 +64,8 @@ Configuration is stored in `~/.config/matcha/config.json`.
 
 `smtp_username` is optional. When set, Matcha uses it instead of `email` when authenticating with the SMTP server. Set this when your mail provider uses different credentials for IMAP and SMTP — for example, a full email address for IMAP but a short username for SMTP. The corresponding SMTP password is stored separately in the OS keyring under the key `<email>:smtp-password`; if no SMTP-specific password is stored, the main account password is used as a fallback.
 
+Both can also be set without editing the config: in **Settings → Accounts**, add or edit an account with the `custom` provider (or the POP3 protocol) and fill in the **SMTP Username** and **SMTP Password** fields. Leaving SMTP Username blank clears it; leaving SMTP Password blank keeps the one already stored.
+
 `enable_split_pane` enables a side-by-side view where the email list and the selected email are shown on the same screen.
 
 `enable_detailed_dates` shows absolute inbox dates using your configured `date_format` instead of relative labels like "2 hours ago".

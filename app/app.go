@@ -1135,6 +1135,9 @@ func (m *Model) updateConfigFromCredentials(msg tui.Credentials) {
 				if account.Password == "" {
 					account.Password = acc.Password
 				}
+				if account.SMTPPassword == "" {
+					account.SMTPPassword = acc.SMTPPassword
+				}
 				m.config.Accounts[i] = account
 				break
 			}
@@ -1153,6 +1156,8 @@ func buildAccount(id string, msg tui.Credentials, fetchEmail string) config.Acco
 		Name:            msg.Name,
 		Email:           msg.Host,
 		Password:        msg.Password,
+		SMTPUsername:    msg.SMTPUsername,
+		SMTPPassword:    msg.SMTPPassword,
 		ServiceProvider: msg.Provider,
 		FetchEmail:      fetchEmail,
 		SendAsEmail:     msg.SendAsEmail,
@@ -2287,6 +2292,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if msg.AuthMethod != "" {
 			login.SetAuthMethod(msg.AuthMethod)
 		}
+		login.SetSMTPUsername(msg.SMTPUsername)
 		m.current = login
 		m.updateCurrentWindowSize()
 		return m, m.current.Init()

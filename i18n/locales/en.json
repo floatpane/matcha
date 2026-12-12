@@ -175,6 +175,8 @@
       "imap_server_label": "IMAP Server",
       "smtp_server_label": "SMTP Server",
       "port_label": "Port",
+      "smtp_username_label": "SMTP Username",
+      "smtp_password_label": "SMTP Password",
       "save": "Save Account",
       "delete": "Delete Account",
       "delete_confirm": "Delete this account?",
