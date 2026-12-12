@@ -237,11 +237,23 @@ func (m *FolderInbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // rest to the move or jump overlay while one is open, else to the mail
 // screen, which passes on to the inbox what it does not handle itself.
 func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
-	switch msg.(type) {
+	switch msg := msg.(type) {
 	case remoteImagesLoadedMsg, LoadRemoteImagesMsg, ImageProtocolChangedMsg:
 		if m.previewPane != nil {
 			_, cmd := m.previewPane.Update(msg)
 			return m, cmd
+		}
+		return m, nil
+	// A page can finish after the user switches folders or opens an overlay.
+	// Only change the loading state of the folder that made the request.
+	case FetchingMoreEmailsMsg:
+		if msg.FolderName == "" || msg.FolderName == m.currentFolder {
+			m.inbox.isFetching = true
+		}
+		return m, nil
+	case FolderEmailsPageFailedMsg:
+		if msg.FolderName == m.currentFolder {
+			m.inbox.pageDone()
 		}
 		return m, nil
 	}
@@ -391,15 +403,15 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		m.inbox.isRefreshing = false
 		m.inbox.SetEmails(msg.Emails, m.accounts)
 		m.inbox.SetFolderName(msg.FolderName)
-		return m, nil
+		return m, m.wrapInboxCmd(m.inbox.continueUnreadFetch())
 
 	case FolderEmailsAppendedMsg:
 		if msg.FolderName != m.currentFolder {
 			return m, nil
 		}
-		m.inbox.isFetching = false
+		m.inbox.pageDone()
 		m.inbox.appendEmails(msg.AccountID, msg.Emails)
-		return m, nil
+		return m, m.wrapInboxCmd(m.inbox.continueUnreadFetch())
 
 	case EmailMovedMsg:
 		if msg.Err != nil {
@@ -791,6 +803,19 @@ func (m *FolderInbox) IncrementUnreadCount(folder string) {
 func (m *FolderInbox) SetEmails(emails []fetcher.Email, accounts []config.Account) {
 	m.accounts = accounts
 	m.inbox.SetEmails(emails, accounts)
+}
+
+// MarkEmailAsRead updates the visible list and fills the unread-only view if
+// reading this message left too few rows.
+func (m *FolderInbox) MarkEmailAsRead(uid uint32, accountID string) tea.Cmd {
+	m.inbox.MarkEmailAsRead(uid, accountID)
+	return m.wrapInboxCmd(m.inbox.continueUnreadFetch())
+}
+
+// ContinueUnreadFetch requests another page when the active unread-only list
+// is still short after loading a folder from the cache or server.
+func (m *FolderInbox) ContinueUnreadFetch() tea.Cmd {
+	return m.wrapInboxCmd(m.inbox.continueUnreadFetch())
 }
 
 // GetCurrentFolder returns the currently selected folder name.

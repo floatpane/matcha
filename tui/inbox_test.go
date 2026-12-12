@@ -168,6 +168,76 @@ func TestInboxSearchResultsFilterByActiveAccountTab(t *testing.T) {
 	}
 }
 
+func TestInboxUnreadOnlyFiltersCurrentAccountAndUpdatesAfterRead(t *testing.T) {
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}, {ID: "b", FetchEmail: "b@example.com"}}
+	emails := []fetcher.Email{
+		{UID: 1, AccountID: "a", Subject: "A read", IsRead: true},
+		{UID: 2, AccountID: "a", Subject: "A unread"},
+		{UID: 3, AccountID: "b", Subject: "B unread"},
+	}
+	inbox := NewInbox(emails, accounts)
+	inbox.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
+	if got := len(inbox.list.Items()); got != 2 {
+		t.Fatalf("ALL unread view has %d items, want 2", got)
+	}
+	inbox.Update(tea.KeyPressMsg{Code: tea.KeyRight, Text: "right"})
+	if got := len(inbox.list.Items()); got != 1 {
+		t.Fatalf("account A unread view has %d items, want 1", got)
+	}
+	inbox.MarkEmailAsRead(2, "a")
+	if got := len(inbox.list.Items()); got != 0 {
+		t.Fatalf("read message remained in unread view: %d items", got)
+	}
+	inbox.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
+	if got := len(inbox.list.Items()); got != 2 {
+		t.Fatalf("account A full view has %d items, want 2", got)
+	}
+}
+
+func TestInboxUnreadOnlyPaginatesPastReadMessages(t *testing.T) {
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}, {ID: "b", FetchEmail: "b@example.com"}}
+	inbox := NewInbox([]fetcher.Email{{UID: 1, AccountID: "a", IsRead: true}}, accounts)
+	_, cmd := inbox.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
+	if cmd == nil {
+		t.Fatal("empty unread view should fetch another page")
+	}
+	var got []string
+	for _, msg := range collectMsgs(cmd) {
+		if fetch, ok := msg.(FetchMoreEmailsMsg); ok {
+			got = append(got, fetch.AccountID)
+		}
+	}
+	if strings.Join(got, ",") != "a,b" {
+		t.Fatalf("requested accounts %v, want a and b at once", got)
+	}
+	inbox.Update(EmailsAppendedMsg{Mailbox: MailboxInbox, AccountID: "a"})
+	inbox.Update(EmailsAppendedMsg{Mailbox: MailboxInbox, AccountID: "b", Emails: []fetcher.Email{{UID: 2, AccountID: "b", Subject: "unread"}}})
+	if got := len(inbox.list.Items()); got != 1 {
+		t.Fatalf("unread page did not appear: %d items", got)
+	}
+}
+
+func TestInboxUnreadOnlyStopsAutoFetchingAfterCap(t *testing.T) {
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}}
+	inbox := NewInbox([]fetcher.Email{{UID: 1, AccountID: "a", IsRead: true}}, accounts)
+	_, cmd := inbox.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
+	for page := 2; page <= maxUnreadFillPages+1; page++ {
+		if cmd == nil {
+			t.Fatalf("auto-fetch stopped before page %d", page)
+		}
+		_, cmd = inbox.Update(EmailsAppendedMsg{Mailbox: MailboxInbox, AccountID: "a", Emails: []fetcher.Email{{UID: uint32(page), AccountID: "a", IsRead: true}}})
+	}
+	if cmd != nil {
+		t.Fatalf("unread view kept fetching past %d pages", maxUnreadFillPages)
+	}
+	if !strings.Contains(inbox.listInfo(), "older mail not loaded") {
+		t.Fatalf("list info %q does not say older mail was not loaded", inbox.listInfo())
+	}
+	if _, cmd = inbox.Update(tea.KeyPressMsg{Code: 'j', Text: "j"}); cmd == nil {
+		t.Fatal("a key press should allow another page")
+	}
+}
+
 func TestInboxAllAccountsDedupesSharedMailboxByMessageID(t *testing.T) {
 	accounts := []config.Account{
 		{ID: "account-1", Email: "mail.example.com", FetchEmail: "edu@andrinoff.com"},

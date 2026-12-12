@@ -95,6 +95,8 @@
       "help_visual": "v: visual mode • d: delete • a: archive",
       "help_navigation": "j/k: navigate • enter: open • r: refresh",
       "threaded": "threaded",
+      "unread_only": "unread only",
+      "unread_only_partial": "unread only, older mail not loaded",
       "search_title": "Search mail",
       "searching": "Searching...",
       "search_summary": {
