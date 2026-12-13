@@ -118,8 +118,11 @@ func TestWaitingActionReturnsWhenItsContextExpires(t *testing.T) {
 	}
 	srv.commands(t)
 
-	if err := MarkEmailsAsReadInMailbox(context.Background(), account, "INBOX", nil); err != nil {
-		t.Fatalf("lock not released after the holder returned: %v", err)
+	select {
+	case accountSlot(account) <- struct{}{}:
+		<-accountSlot(account)
+	default:
+		t.Fatal("lock not released after the holder returned")
 	}
 }
 
