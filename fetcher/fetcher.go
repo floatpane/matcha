@@ -14,7 +14,6 @@ import (
 	"log"
 	"mime"
 	"mime/quotedprintable"
-	"net"
 	"net/textproto"
 	"os"
 	"regexp"
@@ -31,7 +30,6 @@ import (
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-pgpmail"
 	"github.com/floatpane/matcha/config"
-	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/internal/loglevel"
 	"github.com/floatpane/matcha/pgp"
 	"golang.org/x/text/encoding"
@@ -425,6 +423,32 @@ func connect(account *config.Account) (*imapclient.Client, error) {
 	return connectWithOptions(account, nil)
 }
 
+// connectContext connects like connect but gives up when ctx is done: go-imap
+// waits for the replies to STARTTLS and LOGIN without a deadline. A connection
+// that completes after that is closed.
+func connectContext(ctx context.Context, account *config.Account) (*imapclient.Client, error) {
+	type result struct {
+		c   *imapclient.Client
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, err := connect(account)
+		done <- result{c, err}
+	}()
+	select {
+	case r := <-done:
+		return r.c, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-done; r.c != nil {
+				r.c.Close() //nolint:errcheck,gosec
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
 func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) (*imapclient.Client, error) {
 	imapServer := account.GetIMAPServer()
 	imapPort := account.GetIMAPPort()
@@ -436,7 +460,6 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	addr := fmt.Sprintf("%s:%d", imapServer, imapPort)
 
 	options := &imapclient.Options{
-		Dialer: &net.Dialer{Timeout: httpclient.IMAPDialTimeout},
 		TLSConfig: &tls.Config{
 			ServerName:         imapServer,
 			InsecureSkipVerify: account.Insecure, //nolint:gosec
@@ -1486,7 +1509,7 @@ func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclien
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	c, err := connect(account)
+	c, err := connectContext(ctx, account)
 	if err != nil {
 		return err
 	}

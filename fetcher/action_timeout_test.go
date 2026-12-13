@@ -73,3 +73,23 @@ func TestStalledServerWriteActionsHonourContext(t *testing.T) {
 		})
 	}
 }
+
+// TestStalledLoginHonoursContext: a server that never answers LOGIN must not
+// hang the action past its context either.
+func TestStalledLoginHonoursContext(t *testing.T) {
+	srv := &moveServer{hangLogin: true}
+	account := startMoveIMAPServer(t, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	errc := make(chan error, 1)
+	go func() { errc <- MarkEmailAsReadInMailbox(ctx, account, "INBOX", 5) }()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("action still blocked on a stalled LOGIN after its context expired")
+	}
+}

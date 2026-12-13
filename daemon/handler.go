@@ -241,17 +241,18 @@ func (d *Daemon) handleMarkRead(ctx context.Context, _ *daemonrpc.Conn, params j
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
-	defer cancel()
-
 	var errs []error
 	for _, uid := range args.UIDs {
+		// Each email gets its own time limit: one connection per email,
+		// so a long list must not run out of a shared one.
+		uidCtx, cancel := context.WithTimeout(ctx, mutateTimeout)
 		var err error
 		if args.Read {
-			err = p.MarkAsRead(ctx, args.Folder, uid)
+			err = p.MarkAsRead(uidCtx, args.Folder, uid)
 		} else {
-			err = p.MarkAsUnread(ctx, args.Folder, uid)
+			err = p.MarkAsUnread(uidCtx, args.Folder, uid)
 		}
+		cancel()
 		if err != nil {
 			log.Printf("daemon: mark read=%v %d failed: %v", args.Read, uid, err)
 			errs = append(errs, fmt.Errorf("uid %d: %w", uid, err))
