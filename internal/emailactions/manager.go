@@ -109,14 +109,14 @@ func (m *Manager) RestorePendingAction() {
 
 	// The folder's own list is always restored. store.Emails/EmailsByAcct and
 	// the visible list mirror the folder currently shown, so they are only
-	// restored when the user is still in the folder the action came from:
-	// restoring them after a folder switch put INBOX's emails under, e.g.,
-	// Archive, and later actions then hit the wrong messages.
-	m.store.FolderEmails[pa.FolderName] = pa.FolderSnap
-	stillInFolder := m.folderInbox == nil || m.folderInbox.GetCurrentFolder() == pa.FolderName
+	// rebuilt from it when that folder is on screen: the action may have
+	// been handled while another folder was shown, and restoring the mirrors
+	// after a folder switch put INBOX's emails under, e.g., Archive.
+	stillInFolder := m.shows(pa.FolderName)
 	if stillInFolder {
-		m.store.Emails = pa.EmailsSnap
-		m.store.EmailsByAcct[pa.AccountID] = pa.AcctSnap
+		m.store.SetFolder(pa.FolderName, pa.FolderSnap)
+	} else {
+		m.store.FolderEmails[pa.FolderName] = pa.FolderSnap
 	}
 
 	if m.folderInbox != nil {
@@ -152,13 +152,19 @@ func (m *Manager) OnGracePeriodExpired(msg tui.ActionGracePeriodExpiredMsg) tea.
 	return nil
 }
 
+// shows reports whether folderName is the folder on screen, the one
+// store.Emails and store.EmailsByAcct mirror once it has loaded.
+func (m *Manager) shows(folderName string) bool {
+	return m.folderInbox == nil || m.folderInbox.GetCurrentFolder() == folderName
+}
+
 func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string) (*emailstore.PendingAction, string) {
-	emailsSnap := m.store.CloneEmails()
-	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
-	m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	if m.shows(folderName) {
+		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	}
 	m.store.RemoveFolderEmail(folderName, msg.UID, msg.AccountID)
 
 	pa := emailstore.NewPendingAction(
@@ -168,8 +174,6 @@ func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string
 		"",
 		[]uint32{msg.UID},
 		msg.Mailbox,
-		emailsSnap,
-		acctSnap,
 		folderSnap,
 	)
 	notice := fmt.Sprintf("Email deleted (%s to undo)", config.Keybinds.Composer.UndoSend)
@@ -177,12 +181,12 @@ func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string
 }
 
 func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName string) (*emailstore.PendingAction, string) {
-	emailsSnap := m.store.CloneEmails()
-	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
-	m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	if m.shows(folderName) {
+		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	}
 	m.store.RemoveFolderEmail(folderName, msg.UID, msg.AccountID)
 
 	pa := emailstore.NewPendingAction(
@@ -192,8 +196,6 @@ func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName stri
 		"",
 		[]uint32{msg.UID},
 		msg.Mailbox,
-		emailsSnap,
-		acctSnap,
 		folderSnap,
 	)
 	notice := fmt.Sprintf("Email archived (%s to undo)", config.Keybinds.Composer.UndoSend)
@@ -201,11 +203,11 @@ func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName stri
 }
 
 func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName string) (*emailstore.PendingAction, string) {
-	emailsSnap := m.store.CloneEmails()
-	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
-	m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	if m.shows(folderName) {
+		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	}
 	m.store.RemoveFolderEmail(folderName, msg.UID, msg.AccountID)
 
 	pa := emailstore.NewPendingAction(
@@ -215,8 +217,6 @@ func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName st
 		msg.DestFolder,
 		[]uint32{msg.UID},
 		tui.MailboxKind(""),
-		emailsSnap,
-		acctSnap,
 		folderSnap,
 	)
 	notice := fmt.Sprintf("Email moved to %s (%s to undo)", msg.DestFolder, config.Keybinds.Composer.UndoSend)
@@ -224,13 +224,13 @@ func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName st
 }
 
 func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
-	emailsSnap := m.store.CloneEmails()
-	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
-	for _, uid := range msg.UIDs {
-		m.store.RemoveEmailFromStores(uid, msg.AccountID)
+	if m.shows(folderName) {
+		for _, uid := range msg.UIDs {
+			m.store.RemoveEmailFromStores(uid, msg.AccountID)
+		}
 	}
 	m.store.RemoveFolderEmails(folderName, msg.AccountID, msg.UIDs)
 
@@ -241,8 +241,6 @@ func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folde
 		"",
 		msg.UIDs,
 		msg.Mailbox,
-		emailsSnap,
-		acctSnap,
 		folderSnap,
 	)
 	notice := fmt.Sprintf("%d emails deleted (%s to undo)", len(msg.UIDs), config.Keybinds.Composer.UndoSend)
@@ -253,13 +251,13 @@ func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folde
 }
 
 func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
-	emailsSnap := m.store.CloneEmails()
-	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
-	for _, uid := range msg.UIDs {
-		m.store.RemoveEmailFromStores(uid, msg.AccountID)
+	if m.shows(folderName) {
+		for _, uid := range msg.UIDs {
+			m.store.RemoveEmailFromStores(uid, msg.AccountID)
+		}
 	}
 	m.store.RemoveFolderEmails(folderName, msg.AccountID, msg.UIDs)
 
@@ -270,8 +268,6 @@ func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, fol
 		"",
 		msg.UIDs,
 		msg.Mailbox,
-		emailsSnap,
-		acctSnap,
 		folderSnap,
 	)
 	notice := fmt.Sprintf("%d emails archived (%s to undo)", len(msg.UIDs), config.Keybinds.Composer.UndoSend)
@@ -282,12 +278,12 @@ func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, fol
 }
 
 func (m *Manager) HandleBatchMoveEmailsMsg(msg tui.BatchMoveEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
-	emailsSnap := m.store.CloneEmails()
-	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
-	for _, uid := range msg.UIDs {
-		m.store.RemoveEmailFromStores(uid, msg.AccountID)
+	if m.shows(folderName) {
+		for _, uid := range msg.UIDs {
+			m.store.RemoveEmailFromStores(uid, msg.AccountID)
+		}
 	}
 	m.store.RemoveFolderEmails(folderName, msg.AccountID, msg.UIDs)
 
@@ -298,8 +294,6 @@ func (m *Manager) HandleBatchMoveEmailsMsg(msg tui.BatchMoveEmailsMsg, folderNam
 		msg.DestFolder,
 		msg.UIDs,
 		tui.MailboxKind(""),
-		emailsSnap,
-		acctSnap,
 		folderSnap,
 	)
 	notice := fmt.Sprintf("%d emails moved to %s (%s to undo)", len(msg.UIDs), msg.DestFolder, config.Keybinds.Composer.UndoSend)

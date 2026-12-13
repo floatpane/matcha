@@ -35,6 +35,9 @@ type ViewEmailMsg struct {
 	AccountID string
 	Mailbox   MailboxKind
 	Email     *fetcher.Email
+	// Folder is the folder the email was in when this was issued. UIDs are
+	// only unique per folder, so it must not be resolved later.
+	Folder string
 }
 
 type SendEmailMsg struct {
@@ -190,6 +193,7 @@ type EmailsFetchedMsg struct {
 type UpdatePreviewMsg struct {
 	UID       uint32
 	AccountID string
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 // ToggleSplitOrientationMsg requests switching the split pane orientation
@@ -290,6 +294,7 @@ type ForwardEmailMsg struct {
 	Email     fetcher.Email
 	AccountID string
 	Mailbox   MailboxKind
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 // ForwardReadyMsg opens a composer with the original message attached.
@@ -327,12 +332,14 @@ type DeleteEmailMsg struct {
 	UID       uint32
 	AccountID string
 	Mailbox   MailboxKind
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 type ArchiveEmailMsg struct {
 	UID       uint32
 	AccountID string
 	Mailbox   MailboxKind
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 type EmailActionDoneMsg struct {
@@ -347,12 +354,14 @@ type BatchDeleteEmailsMsg struct {
 	UIDs      []uint32
 	AccountID string
 	Mailbox   MailboxKind
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 type BatchArchiveEmailsMsg struct {
 	UIDs      []uint32
 	AccountID string
 	Mailbox   MailboxKind
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 type BatchMoveEmailsMsg struct {
