@@ -69,7 +69,12 @@ func envelopeFromHeader(raw []byte) *imap.Envelope {
 	env.Cc = headerAddresses(h, "Cc")
 	env.Bcc = headerAddresses(h, "Bcc")
 	env.InReplyTo, _ = h.MsgIDList("In-Reply-To")
-	env.MessageID, _ = h.MessageID()
+	var err error
+	if env.MessageID, err = h.MessageID(); err != nil {
+		// Keep IDs like <"a@"@example.com> (a quoted local part) for replies
+		// and threading, even though they do not parse.
+		env.MessageID = strings.Trim(strings.TrimSpace(h.Get("Message-Id")), "<>")
+	}
 	return env
 }
 
