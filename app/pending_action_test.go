@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/emailstore"
 	"github.com/floatpane/matcha/tui"
 )
 
@@ -156,4 +157,21 @@ func TestFailedActionRefetchesAndReportsTheError(t *testing.T) {
 
 	serverFolderFetch(m, "Trash", trashMail5, trashMail6)
 	requireTrashHolds(t, m, 2)
+}
+
+// TestFailedAccountsCachedMailKeepsDeletedMailOut: an account whose fetch
+// fails keeps its previous mail, which comes from the disk cache when the
+// folder was being refreshed; mail an action removed must stay out of it.
+func TestFailedAccountsCachedMailKeepsDeletedMailOut(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	emailstore.SaveFolderEmailsToCache("Trash", m.store.FolderEmails["Trash"])
+	delete(m.store.FolderEmails, "Trash") // a refresh is under way
+	m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "Trash"})
+
+	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Trash", Errors: map[string]error{"a": errors.New("offline")}})
+	for _, e := range m.store.FolderEmails["Trash"] {
+		if e.UID == 5 {
+			t.Fatal("the deleted email came back from the cache of an account whose fetch failed")
+		}
+	}
 }

@@ -1965,7 +1965,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		// Accounts whose fetch failed keep their known mail instead of vanishing.
 		// Mail an action removed stays out while the server may still list it.
 		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, msg.Errors)
-		emails := emailstore.MergeFolderFetch(previous, fetched, msg.Errors)
+		// Failed accounts keep their previous mail, which may come from the
+		// disk cache and still hold mail an action removed.
+		emails := m.actionManager.FilterPage(msg.FolderName, emailstore.MergeFolderFetch(previous, fetched, msg.Errors))
 		if m.plugins != nil {
 			// Only mail that actually arrived, not the whole folder on every refresh.
 			for _, email := range emailstore.NewEmails(previous, fetched) {
