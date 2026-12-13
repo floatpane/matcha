@@ -141,6 +141,7 @@ type Config struct {
 	AutoLoadRemoteImages    bool          `json:"auto_load_remote_images,omitempty"` // Load remote images without asking (senders can see reads)
 	HideTips                bool          `json:"hide_tips,omitempty"`
 	DisableNotifications    bool          `json:"disable_notifications,omitempty"`
+	SilentNotifications     bool          `json:"silent_notifications,omitempty"` // Show notifications without a sound
 	DisableDaemon           bool          `json:"disable_daemon,omitempty"`
 	EnableSplitPane         bool          `json:"enable_split_pane,omitempty"`
 	SplitPaneOrientation    string        `json:"split_pane_orientation,omitempty"`
@@ -563,6 +564,7 @@ type secureDiskConfig struct {
 	AutoLoadRemoteImages           bool                      `json:"auto_load_remote_images,omitempty"`
 	HideTips                       bool                      `json:"hide_tips,omitempty"`
 	DisableNotifications           bool                      `json:"disable_notifications,omitempty"`
+	SilentNotifications            bool                      `json:"silent_notifications,omitempty"`
 	DisableDaemon                  bool                      `json:"disable_daemon,omitempty"`
 	EnableSplitPane                bool                      `json:"enable_split_pane,omitempty"`
 	SplitPaneOrientation           string                    `json:"split_pane_orientation,omitempty"`
@@ -628,6 +630,7 @@ func SaveConfig(config *Config) error {
 			AutoLoadRemoteImages:           config.AutoLoadRemoteImages,
 			HideTips:                       config.HideTips,
 			DisableNotifications:           config.DisableNotifications,
+			SilentNotifications:            config.SilentNotifications,
 			DisableDaemon:                  config.DisableDaemon,
 			EnableSplitPane:                config.EnableSplitPane,
 			SplitPaneOrientation:           config.SplitPaneOrientation,
@@ -759,6 +762,7 @@ func LoadConfig() (*Config, error) {
 		AutoLoadRemoteImages           bool                      `json:"auto_load_remote_images,omitempty"`
 		HideTips                       bool                      `json:"hide_tips,omitempty"`
 		DisableNotifications           bool                      `json:"disable_notifications,omitempty"`
+		SilentNotifications            bool                      `json:"silent_notifications,omitempty"`
 		DisableDaemon                  bool                      `json:"disable_daemon,omitempty"`
 		EnableSplitPane                bool                      `json:"enable_split_pane,omitempty"`
 		SplitPaneOrientation           string                    `json:"split_pane_orientation,omitempty"`
@@ -810,6 +814,7 @@ func LoadConfig() (*Config, error) {
 	config.AutoLoadRemoteImages = raw.AutoLoadRemoteImages
 	config.HideTips = raw.HideTips
 	config.DisableNotifications = raw.DisableNotifications
+	config.SilentNotifications = raw.SilentNotifications
 	config.DisableDaemon = raw.DisableDaemon
 	config.EnableSplitPane = raw.EnableSplitPane
 	config.SplitPaneOrientation = raw.SplitPaneOrientation

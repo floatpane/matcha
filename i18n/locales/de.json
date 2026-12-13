@@ -294,6 +294,7 @@
       "auto_load_remote_images": "Externe Bilder Laden",
       "hide_tips": "Kontextuelle Tipps Ausblenden",
       "disable_notifications": "Benachrichtigungen Deaktivieren",
+      "silent_notifications": "Benachrichtigungen ohne Ton",
       "disable_daemon": "Background Daemon",
       "enable_split_pane": "Geteilte Ansicht",
       "split_pane_orientation": "Ausrichtung der geteilten Ansicht",

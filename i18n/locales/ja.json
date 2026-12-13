@@ -290,6 +290,7 @@
       "auto_load_remote_images": "リモート画像を読み込む",
       "hide_tips": "コンテキストヒントを非表示",
       "disable_notifications": "通知を無効化",
+      "silent_notifications": "通知音なし",
       "disable_daemon": "Background Daemon",
       "enable_split_pane": "分割ビュー",
       "split_pane_orientation": "分割ビューの向き",

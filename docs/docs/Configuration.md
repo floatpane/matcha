@@ -70,6 +70,8 @@ Both can also be set without editing the config: in **Settings → Accounts**, a
 
 `enable_detailed_dates` shows absolute inbox dates using your configured `date_format` instead of relative labels like "2 hours ago".
 
+`silent_notifications` (default `false`) shows new-mail desktop notifications without a sound. On macOS, Matcha otherwise plays the default notification sound; on Linux, any sound is left to your notification server. The macOS menu bar helper (`matcha helper`) posts its own notifications and does not read this setting. Toggle via Settings → General → Silent Notifications.
+
 `auto_load_remote_images` (default `false`) loads an email's remote images as soon as it opens, without you pressing `I`. Read [Remote Images](/Features/Images#remote-images) before you turn it on. Toggle via Settings → General → Load Remote Images.
 
 `disable_spellcheck` (default `false`) turns off the composer spellcheck entirely — no underline highlights, no dictionary download, no popup. Toggle via Settings → General → Spellcheck.
