@@ -28,6 +28,9 @@ type IdleWatcher struct {
 // ErrStopTimeout is returned when IDLE watcher goroutines do not stop before the timeout.
 var ErrStopTimeout = errors.New("idle watcher: stop timed out")
 
+// idleInitialBackoff is the first reconnect delay; tests shorten it.
+var idleInitialBackoff = 5 * time.Second
+
 // accountIdle manages a single IDLE connection for one account.
 type accountIdle struct {
 	account *config.Account
@@ -35,6 +38,16 @@ type accountIdle struct {
 	notify  chan<- IdleUpdate
 	stop    chan struct{}
 	done    chan struct{}
+
+	// Mailbox counters, kept across reconnects so mail that arrives while
+	// disconnected is noticed. The handlers run on the socket-reader
+	// goroutine, so mu guards them.
+	mu      sync.Mutex
+	exists  uint32
+	uidNext uint32 // 0 until the first SELECT reports one
+	// uidValidity is the SELECT's UIDVALIDITY: UIDNEXT values only compare
+	// within one.
+	uidValidity uint32
 }
 
 // NewIdleWatcher creates a new IDLE watcher. Updates are sent to the notify channel.
@@ -147,7 +160,7 @@ func (w *IdleWatcher) StopAllAndWaitTimeout(d time.Duration) error {
 func (a *accountIdle) run() {
 	defer close(a.done)
 
-	initialBackoff := 5 * time.Second
+	initialBackoff := idleInitialBackoff
 	maxBackoff := 2 * time.Minute
 	backoff := initialBackoff
 
@@ -197,21 +210,32 @@ func (a *accountIdle) run() {
 // idleOnce connects, selects the mailbox, and runs IDLE until an error or stop.
 // Returns nil if stopped cleanly.
 func (a *accountIdle) idleOnce() error {
-	mailboxUpdates := make(chan uint32, 32)
+	// Capacity 1 coalesces bursts: every wake-up is just "new mail".
+	newMail := make(chan struct{}, 1)
+	wake := func() {
+		select {
+		case newMail <- struct{}{}:
+		default:
+		}
+	}
 	c, err := connectWithHandler(a.account, &imapclient.UnilateralDataHandler{
 		Mailbox: func(data *imapclient.UnilateralDataMailbox) {
 			if data.NumMessages == nil {
 				return
 			}
-			// Non-blocking send: the callback runs on the IMAP socket-reader
-			// goroutine, so a synchronous send would stall the socket if the
-			// channel is full. The consumer only acts on the latest count
-			// (see prevExists tracking below), so dropping a stale update is
-			// safe — the next update will deliver the current count.
-			select {
-			case mailboxUpdates <- *data.NumMessages:
-			default:
+			if a.setExists(*data.NumMessages) {
+				wake()
 			}
+		},
+		// go-imap lowers its own message count on EXPUNGE without calling
+		// the Mailbox handler, so track deletions here; otherwise the next
+		// arrivals would look like they were already counted.
+		Expunge: func(uint32) {
+			a.mu.Lock()
+			if a.exists > 0 {
+				a.exists--
+			}
+			a.mu.Unlock()
 		},
 	})
 	if err != nil {
@@ -224,7 +248,9 @@ func (a *accountIdle) idleOnce() error {
 	if err != nil {
 		return err
 	}
-	prevExists := selectData.NumMessages
+	if a.resync(selectData.NumMessages, uint32(selectData.UIDNext), selectData.UIDValidity) {
+		wake()
+	}
 
 	// Start IDLE
 	idleCmd, err := c.Idle()
@@ -239,20 +265,17 @@ func (a *accountIdle) idleOnce() error {
 			idleCmd.Wait()  //nolint:errcheck,gosec
 			return nil
 
-		case newExists := <-mailboxUpdates:
-			if newExists > prevExists {
-				select {
-				case a.notify <- IdleUpdate{
-					AccountID:  a.account.ID,
-					FolderName: a.folder,
-				}:
-				case <-a.stop:
-					idleCmd.Close() //nolint:errcheck,gosec
-					idleCmd.Wait()  //nolint:errcheck,gosec
-					return nil
-				}
+		case <-newMail:
+			select {
+			case a.notify <- IdleUpdate{
+				AccountID:  a.account.ID,
+				FolderName: a.folder,
+			}:
+			case <-a.stop:
+				idleCmd.Close() //nolint:errcheck,gosec
+				idleCmd.Wait()  //nolint:errcheck,gosec
+				return nil
 			}
-			prevExists = newExists
 
 		case <-c.Closed():
 			if err := idleCmd.Close(); err != nil {
@@ -261,4 +284,31 @@ func (a *accountIdle) idleOnce() error {
 			return idleCmd.Wait()
 		}
 	}
+}
+
+// setExists records an EXISTS count and reports whether it exceeds the
+// tracked one. UIDNEXT is advanced by the same amount: it is not resent
+// during IDLE, and UIDs grow by at least one per message, so the estimate
+// never exceeds the server's value and a reconnect does not miss mail.
+func (a *accountIdle) setExists(n uint32) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	grew := n > a.exists
+	if grew && a.uidNext != 0 {
+		a.uidNext += n - a.exists
+	}
+	a.exists = n
+	return grew
+}
+
+// resync adopts a fresh SELECT's counters and reports whether UIDNEXT moved
+// past the previous session's, meaning mail arrived while disconnected.
+func (a *accountIdle) resync(exists, uidNext, uidValidity uint32) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	grew := a.uidNext != 0 && uidValidity == a.uidValidity && uidNext > a.uidNext
+	a.uidValidity = uidValidity
+	a.exists = exists
+	a.uidNext = uidNext
+	return grew
 }

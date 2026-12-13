@@ -238,13 +238,22 @@ func (p *Provider) DeleteEmails(_ context.Context, _ string, uids []uint32) erro
 		return err
 	}
 
+	// Resolve every UID first so a missing one aborts before anything is marked.
+	msgIDs := make([]int, 0, len(uids))
 	for _, uid := range uids {
 		msgID, ok := messageIDsByUID[uid]
 		if !ok {
+			_ = conn.Quit()
 			return fmt.Errorf("pop3: message with UID %d not found", uid)
 		}
+		msgIDs = append(msgIDs, msgID)
+	}
 
+	for _, msgID := range msgIDs {
 		if err := conn.Dele(msgID); err != nil {
+			// DELE only takes effect at QUIT, so unmark everything before ending the session.
+			_ = conn.Rset()
+			_ = conn.Quit()
 			return fmt.Errorf("pop3 dele: %w", err)
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/emailstore"
 	"github.com/floatpane/matcha/internal/palette"
 	"github.com/floatpane/matcha/internal/testhome"
 	"github.com/floatpane/matcha/plugin"
@@ -549,7 +550,10 @@ func useFreshHome(t *testing.T) {
 // Windows) or to write into the next test's home.
 func waitForBackgroundWrites(t *testing.T) {
 	t.Helper()
-	t.Cleanup(backgroundWrites.Wait)
+	t.Cleanup(func() {
+		backgroundWrites.Wait()
+		emailstore.WaitForBackgroundWrites()
+	})
 }
 
 func sendFromComposer(t *testing.T, m *Model) tea.Cmd {
