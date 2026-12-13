@@ -125,6 +125,8 @@ type Folder struct {
 	Name       string
 	Delimiter  string
 	Unread     uint32
+	Total      uint32 // number of messages in the folder
+	TotalKnown bool   // whether the server reported Total (MESSAGES)
 	Attributes []string
 }
 
@@ -2163,15 +2165,16 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 	}
 	defer c.Close() //nolint:errcheck
 
-	// Only request the unseen count inline via LIST ... RETURN (STATUS (UNSEEN))
+	// Only request the counts inline via LIST ... RETURN (STATUS (MESSAGES UNSEEN))
 	// when the server advertises LIST-STATUS (RFC 5819). Servers without it
 	// (e.g. Proton Mail Bridge, Exchange Online) either reject the RETURN
 	// argument outright or send a reply go-imap can't parse (#1408). For those
 	// we fall back to a per-mailbox STATUS below.
 	hasListStatus := c.Caps().Has(imap.CapListStatus)
+	statusOpts := &imap.StatusOptions{NumMessages: true, NumUnseen: true}
 	listOpts := &imap.ListOptions{}
 	if hasListStatus {
-		listOpts.ReturnStatus = &imap.StatusOptions{NumUnseen: true}
+		listOpts.ReturnStatus = statusOpts
 	}
 
 	listCmd := c.List("", "*", listOpts)
@@ -2188,9 +2191,14 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 			delim = string(data.Delim)
 		}
 
-		var unread uint32
+		var unread, total uint32
+		var totalKnown bool
 		if data.Status != nil && data.Status.NumUnseen != nil {
 			unread = *data.Status.NumUnseen
+		}
+		if data.Status != nil && data.Status.NumMessages != nil {
+			total = *data.Status.NumMessages
+			totalKnown = true
 		}
 
 		var attrs []string
@@ -2201,6 +2209,8 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 			Name:       data.Mailbox,
 			Delimiter:  delim,
 			Unread:     unread,
+			Total:      total,
+			TotalKnown: totalKnown,
 			Attributes: attrs,
 		})
 	}
@@ -2209,7 +2219,7 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		return nil, err
 	}
 
-	// Without LIST-STATUS the LIST reply carries no unseen counts, so issue a
+	// Without LIST-STATUS the LIST reply carries no counts, so issue a
 	// STATUS per mailbox to populate them. Skip \Noselect folders, which can't
 	// be queried with STATUS.
 	if !hasListStatus {
@@ -2217,15 +2227,19 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 			if slices.Contains(folders[i].Attributes, string(imap.MailboxAttrNoSelect)) {
 				continue
 			}
-			status, err := c.Status(folders[i].Name, &imap.StatusOptions{NumUnseen: true}).Wait()
+			status, err := c.Status(folders[i].Name, statusOpts).Wait()
 			if err != nil {
 				// A single failing mailbox shouldn't abort the whole listing;
-				// leave its unread count at zero.
-				loglevel.Debugf("STATUS UNSEEN failed for %q: %v", folders[i].Name, err)
+				// leave its counts at zero.
+				loglevel.Debugf("STATUS failed for %q: %v", folders[i].Name, err)
 				continue
 			}
 			if status.NumUnseen != nil {
 				folders[i].Unread = *status.NumUnseen
+			}
+			if status.NumMessages != nil {
+				folders[i].Total = *status.NumMessages
+				folders[i].TotalKnown = true
 			}
 		}
 	}

@@ -30,6 +30,7 @@ type FolderInbox struct {
 	allFolders      []string
 	accountFolders  map[string][]string
 	unread          map[string]int
+	total           map[string]int
 	activeFolderIdx int
 	currentFolder   string
 	inbox           *Inbox
@@ -834,6 +835,12 @@ func (m *FolderInbox) showFolders() {
 
 func (m *FolderInbox) SetUnreadCounts(counts map[string]int) {
 	m.unread = counts
+}
+
+// SetTotalCounts sets the number of messages in each folder, which the
+// sidebar shows beside the unread count.
+func (m *FolderInbox) SetTotalCounts(counts map[string]int) {
+	m.total = counts
 }
 
 func (m *FolderInbox) DecrementUnreadCount(folder string) {
