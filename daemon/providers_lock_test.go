@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/daemonrpc"
 )
 
 const gatedProtocol = "test-gated"
@@ -91,7 +94,7 @@ func requireNotBlocked(t *testing.T, g *gate, fn func()) {
 	}()
 	select {
 	case <-returned:
-	case <-time.After(time.Second):
+	case <-time.After(3 * time.Second):
 		close(g.release)
 		t.Fatal("daemon call blocked while another account's provider was being built")
 	}
@@ -303,4 +306,49 @@ func TestCreateProvider_AccountRemovedWhileBuilding(t *testing.T) {
 	if got := slow.closed.Load(); got != 1 {
 		t.Errorf("stale provider closed %d times, want 1", got)
 	}
+}
+
+// TestRun_AnswersWhileProvidersAreBuilt: a slow account must not keep the
+// daemon from answering once it is listening.
+func TestRun_AnswersWhileProvidersAreBuilt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the socket path under a temporary home is too long elsewhere")
+	}
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("HOME", dir)
+	slow := slowGate(t, "slow")
+	d := New(&config.Config{Accounts: []config.Account{gatedAccount("slow")}})
+	ran := make(chan error, 1)
+	go func() { ran <- d.Run() }()
+	t.Cleanup(func() {
+		d.Shutdown()
+		<-ran
+	})
+	waitStarted(t, slow)
+
+	requireNotBlocked(t, slow, func() {
+		var c net.Conn
+		var err error
+		for range 100 {
+			if c, err = net.Dial("unix", daemonrpc.SocketPath()); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err != nil {
+			t.Errorf("dial: %v", err)
+			return
+		}
+		conn := daemonrpc.NewConn(c)
+		defer conn.Close()
+		if err := conn.Send(&daemonrpc.Request{ID: 1, Method: daemonrpc.MethodPing}); err != nil {
+			t.Errorf("send: %v", err)
+			return
+		}
+		if msg, err := conn.ReceiveMessage(); err != nil || msg.Response == nil || msg.Response.Error != nil {
+			t.Errorf("ping = %+v, %v", msg, err)
+		}
+	})
+	close(slow.release)
 }

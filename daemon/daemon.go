@@ -147,8 +147,9 @@ func (d *Daemon) Run() error {
 
 	log.Printf("daemon: listening on %s (PID %d)", sockPath, os.Getpid())
 
-	// Initialize providers for all accounts.
-	d.initProviders()
+	// Connect the accounts in the background: requests build the provider
+	// they need on demand, and a slow server must not delay answering them.
+	go d.initProviders()
 
 	// Start IMAP IDLE watchers for all accounts.
 	d.startIdleWatchers()
