@@ -867,6 +867,79 @@ func TestInboxKeyVisualModeKeepsListFocus(t *testing.T) {
 	}
 }
 
+// moveDestinations opens the move overlay on the email of the account and
+// returns the folders it offers, in order, by choosing each in turn.
+func moveDestinations(t *testing.T, fi *FolderInbox, accountID string) []string {
+	t.Helper()
+	var dests []string
+	for i := range 20 {
+		fi.closeMoveOverlay()
+		selected := false
+		for idx, it := range fi.inbox.list.VisibleItems() {
+			if e, ok := it.(item); ok && e.accountID == accountID {
+				fi.inbox.list.Select(idx)
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			t.Fatalf("no email of account %q in the list", accountID)
+		}
+		fi.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+		if !fi.movingEmail {
+			return nil
+		}
+		for range i {
+			fi.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+		_, cmd := fi.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		move, ok := runAll(t, cmd)[0].(MoveEmailToFolderMsg)
+		if !ok || move.AccountID != accountID {
+			t.Fatalf("choosing folder %d gave %#v, want a move of account %q", i, move, accountID)
+		}
+		if slices.Contains(dests, move.DestFolder) {
+			return dests
+		}
+		dests = append(dests, move.DestFolder)
+	}
+	t.Fatal("the move overlay offers more than 20 folders")
+	return nil
+}
+
+// TestMoveOverlayListsAccountFolders: on the ALL tab the move overlay offers
+// the folders of the email's own account, not those of every account, and
+// does not open for an account with no other folder.
+func TestMoveOverlayListsAccountFolders(t *testing.T) {
+	accounts := []config.Account{
+		{ID: "a", Email: "a@example.com"},
+		{ID: "b", Email: "b@example.com"},
+		{ID: "c", Email: "c@example.com"},
+	}
+	emails := []fetcher.Email{
+		{UID: 1, AccountID: "a", Subject: "from a", Date: time.Now()},
+		{UID: 2, AccountID: "b", Subject: "from b", Date: time.Now().Add(-time.Hour)},
+		{UID: 3, AccountID: "c", Subject: "from c", Date: time.Now().Add(-2 * time.Hour)},
+	}
+	all := []string{"INBOX", "Archive", "Projects", "Sent", "Trash"}
+	fi := newLayoutFolderInbox(t, all, accounts, emails, 100, 30)
+	fi.SetAccountFolders("a", []string{"Projects", "INBOX", "Archive"})
+	fi.SetAccountFolders("b", []string{"INBOX", "Trash", "Sent"})
+	fi.SetAccountFolders("c", []string{"INBOX"})
+	if fi.inbox.currentAccountID != "" {
+		t.Fatalf("not on the ALL tab: %q", fi.inbox.currentAccountID)
+	}
+
+	if got, want := moveDestinations(t, fi, "a"), []string{"Archive", "Projects"}; !slices.Equal(got, want) {
+		t.Errorf("account a offers %v, want %v", got, want)
+	}
+	if got, want := moveDestinations(t, fi, "b"), []string{"Sent", "Trash"}; !slices.Equal(got, want) {
+		t.Errorf("account b offers %v, want %v", got, want)
+	}
+	if got := moveDestinations(t, fi, "c"); got != nil {
+		t.Errorf("account c, with no other folder, offers %v", got)
+	}
+}
+
 func pressKey(t *testing.T, key string) tea.KeyPressMsg {
 	t.Helper()
 	press, ok := keyPressFromString(key)
