@@ -270,6 +270,24 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	}
 }
 
+// TestDaemon_NewMailForAGoneAccountDoesNotReload: IDLE keeps running for an
+// account deleted since the daemon started; its new mail must not reload the
+// settings every time.
+func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := config.SaveConfig(&config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	d := New(&config.Config{})
+	before := d.config
+	d.fetchAndCache("gone", "INBOX")
+	if d.config != before {
+		t.Fatal("new mail for an unknown account reloaded the settings")
+	}
+}
+
 // The daemon never has the password, so once encryption is on it cannot read
 // the config or caches: it used to fail with JSON parse errors and keep going.
 func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {

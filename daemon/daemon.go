@@ -567,7 +567,11 @@ func (d *Daemon) idleEventLoop() {
 
 // fetchAndCache fetches emails for an account/folder and saves to disk cache.
 func (d *Daemon) fetchAndCache(accountID, folder string) {
-	acct := d.getAccount(accountID)
+	// No reload on a miss here: IDLE only runs for accounts known at start,
+	// so a missing one was deleted, and every new email would reload again.
+	d.mu.RLock()
+	acct := d.config.GetAccountByID(accountID)
+	d.mu.RUnlock()
 	if acct == nil {
 		return
 	}
