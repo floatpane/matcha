@@ -486,9 +486,11 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	if account.IsOAuth2() {
 		token, err := config.GetOAuth2Token(account.Email)
 		if err != nil {
+			c.Close() //nolint:errcheck,gosec
 			return nil, fmt.Errorf("oauth2: %w", err)
 		}
 		if err := c.Authenticate(newXOAuth2Client(account.Email, token)); err != nil {
+			c.Close() //nolint:errcheck,gosec
 			return nil, fmt.Errorf("XOAUTH2 authentication failed: %w", err)
 		}
 	} else {
@@ -498,6 +500,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 			return nil, fmt.Errorf("no password available for %s: keyring or pass_cmd returned nothing (see https://docs.matcha.email/Features/PassCmd)", account.Email)
 		}
 		if err := c.Login(account.Email, password).Wait(); err != nil {
+			c.Close() //nolint:errcheck,gosec
 			return nil, fmt.Errorf("authentication error: %w", err)
 		}
 	}
