@@ -66,9 +66,12 @@ func TestSendEmailFromOverridePrebuildsMessage(t *testing.T) {
 	}
 }
 
+// A catch-all composer always fills its From field, with the account's own
+// address unless the user changed it; only a changed one needs building here.
 func TestSendEmailWithoutOverrideIsNotPrebuilt(t *testing.T) {
-	svc := sendWithFromOverride(t, "")
-	if svc.raw != nil {
-		t.Fatalf("got prebuilt message %q, want none", svc.raw)
+	for _, from := range []string{"", "Owner <catchall@example.com>"} {
+		if svc := sendWithFromOverride(t, from); svc.raw != nil {
+			t.Fatalf("From %q: got prebuilt message %q, want none", from, svc.raw)
+		}
 	}
 }
