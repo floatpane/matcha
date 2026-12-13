@@ -147,6 +147,48 @@ func TestAutoLoadRemoteImagesIsOffByDefault(t *testing.T) {
 	}
 }
 
+// TestShowFolderTotalsIsOffByDefault checks how the choice to show folder
+// totals in the sidebar is stored (TestSaveLoadConfigRoundTripsEveryField
+// checks that it is kept, in plain and in secure mode): a config file from
+// before the option existed loads with it off, and the option is saved as
+// show_folder_totals while it is on and left out of the file while it is off.
+func TestShowFolderTotalsIsOffByDefault(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	keyring.MockInit()
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"accounts":[{"id":"a1","email":"a@example.com"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() failed: %v", err)
+	}
+	if cfg.ShowFolderTotals {
+		t.Fatal("an old config loaded with show_folder_totals on")
+	}
+
+	for _, on := range []bool{false, true} {
+		cfg.ShowFolderTotals = on
+		if err := SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		var saved map[string]any
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &saved) != nil {
+			t.Fatalf("the saved config cannot be read (%v): %s", err, data)
+		}
+		if value, present := saved["show_folder_totals"]; present != on || (on && value != true) {
+			t.Fatalf("with the option %v the file holds show_folder_totals %v (present: %v)", on, value, present)
+		}
+	}
+}
+
 // TestAccountGetIMAPServer tests the logic that determines the IMAP server address.
 func TestAccountGetIMAPServer(t *testing.T) {
 	testCases := []struct {

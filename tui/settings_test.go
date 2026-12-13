@@ -1247,6 +1247,7 @@ func TestSettingsGeneralOptionsChangeTheirOwnSetting(t *testing.T) {
 		"settings_general.show_original_on_reply":             func(c *config.Config) any { return c.ShowOriginalOnReply },
 		"settings_general.show_cc_bcc_by_default":             func(c *config.Config) any { return c.ShowCcBccByDefault },
 		"settings_general.suggest_contacts_from_all_accounts": func(c *config.Config) any { return c.SuggestContactsFromAllAccounts },
+		"settings_general.show_folder_totals":                 func(c *config.Config) any { return c.ShowFolderTotals },
 	}
 	read := func(cfg *config.Config) map[string]any {
 		values := make(map[string]any, len(settings))

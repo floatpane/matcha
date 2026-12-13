@@ -969,6 +969,7 @@ func (m *Model) afterConfigSaved() {
 		m.folderInbox.SetDefaultThreaded(m.config.EnableThreaded)
 		m.folderInbox.SetDisableImages(m.config.DisableImages)
 		m.folderInbox.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
+		m.folderInbox.SetShowFolderTotals(m.config.ShowFolderTotals)
 		m.folderInbox.SetSplitOrientation(m.config.GetSplitPaneOrientation())
 	}
 	m.updateSubordinates()
@@ -1033,6 +1034,7 @@ func (m *Model) setFolderInboxDefaults() {
 	m.folderInbox.SetDefaultThreaded(m.config.EnableThreaded)
 	m.folderInbox.SetDisableImages(m.config.DisableImages)
 	m.folderInbox.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
+	m.folderInbox.SetShowFolderTotals(m.config.ShowFolderTotals)
 	m.folderInbox.SetSplitOrientation(m.config.GetSplitPaneOrientation())
 }
 

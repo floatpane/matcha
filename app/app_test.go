@@ -1221,19 +1221,24 @@ func TestEnablingEncryptionDropsTheMailService(t *testing.T) {
 	})
 }
 
-// TestFetchedFoldersShowTheirTotals: the folder listing hands each folder's
-// total to the sidebar beside its unread count. A folder that another
-// account lists without a total (here a backend account's INBOX) shows only
-// its unread count, not a partial total.
+// TestFetchedFoldersShowTheirTotals: with show_folder_totals on, the folder
+// listing hands each folder's total to the sidebar beside its unread count.
+// A folder that another account lists without a total (here a backend
+// account's INBOX) shows only its unread count, not a partial total. With
+// the option off, the default, the sidebar shows only unread counts, and
+// the settings switch between the two.
 func TestFetchedFoldersShowTheirTotals(t *testing.T) {
 	t.Cleanup(backgroundWrites.Wait)
 	m := newTestModel(t)
 	accounts := []config.Account{{ID: "a", Email: "me@example.com"}, {ID: "b", Email: "me@example.org", Protocol: "jmap"}}
 	m.config = &config.Config{Accounts: accounts}
-	fi := tui.NewFolderInbox([]string{"INBOX"}, accounts)
+	m.service = newFakeService(true) // so that opening the inbox starts no mail service
+	m.Update(tui.GoToInboxMsg{})
+	fi := m.folderInbox
+	if fi == nil || m.current != tea.Model(fi) {
+		t.Fatalf("the inbox did not open: the screen is a %T", m.current)
+	}
 	fi.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	m.folderInbox = fi
-	m.current = fi
 
 	byAccount := map[string][]fetcher.Folder{
 		"a": {
@@ -1247,13 +1252,34 @@ func TestFetchedFoldersShowTheirTotals(t *testing.T) {
 		FoldersByAccount: byAccount,
 		MergedFolders:    fetchcmd.MergeFolders(accounts, byAccount),
 	})
+	workRow := func(content string) string {
+		for _, line := range strings.Split(content, "\n") {
+			if strings.Contains(line, "Work") {
+				return line
+			}
+		}
+		return ""
+	}
+	hidden := func(when string) {
+		t.Helper()
+		content := ansi.Strip(fi.View().Content)
+		if strings.Contains(content, "/120") || strings.Contains(content, " 45 ") || !strings.Contains(workRow(content), " 5 ") {
+			t.Fatalf("%s, the sidebar shows totals:\n%s", when, content)
+		}
+	}
+	hidden("by default")
+
+	m.config.ShowFolderTotals = true
+	m.Update(tui.ConfigSavedMsg{})
 	content := ansi.Strip(fi.View().Content)
 	if !strings.Contains(content, "3/120") || !strings.Contains(content, "Archive") || !strings.Contains(content, " 45 ") {
 		t.Fatalf("the sidebar does not show the fetched totals:\n%s", content)
 	}
-	for _, line := range strings.Split(content, "\n") {
-		if strings.Contains(line, "Work") && (strings.Contains(line, "/") || !strings.Contains(line, " 5 ")) {
-			t.Fatalf("Work row %q, want only its unread count 5", line)
-		}
+	if line := workRow(content); strings.Contains(line, "/") || !strings.Contains(line, " 5 ") {
+		t.Fatalf("Work row %q, want only its unread count 5", line)
 	}
+
+	m.config.ShowFolderTotals = false
+	m.Update(tui.ConfigSavedMsg{})
+	hidden("with the option turned off again")
 }

@@ -880,13 +880,34 @@ func sidebarRow(t *testing.T, fi *FolderInbox, folder string) string {
 	return ""
 }
 
-// TestFolderSidebarShowsTotalAndUnreadCounts: a folder with unread mail
-// shows unread/total, one with none shows its total, and a folder whose
-// total is not known yet (the cached list at startup) keeps the bare
-// unread count.
+// TestFolderSidebarHidesTotalsByDefault: with show_folder_totals off, the
+// default, the sidebar shows only unread counts, as before totals were
+// fetched, even once the folder totals are known.
+func TestFolderSidebarHidesTotalsByDefault(t *testing.T) {
+	one := []config.Account{{ID: "a1", Email: "me@example.com", Name: "Me"}}
+	fi := newLayoutFolderInbox(t, []string{"INBOX", "Archive", "Work"}, one, nil, 120, 30)
+	fi.SetUnreadCounts(map[string]int{"INBOX": 3, "Work": 2})
+	fi.SetTotalCounts(map[string]int{"INBOX": 120, "Archive": 45, "Work": 9})
+
+	if got := sidebarRow(t, fi, "Archive"); strings.ContainsAny(got, "0123456789") {
+		t.Errorf("Archive row %q, want no count", got)
+	}
+	if got := sidebarRow(t, fi, folderDisplayName("INBOX")); !strings.HasSuffix(strings.TrimRight(got, " │"), " 3") || strings.Contains(got, "/") {
+		t.Errorf("INBOX row %q, want only its unread count 3", got)
+	}
+	if got := sidebarRow(t, fi, "Work"); !strings.HasSuffix(strings.TrimRight(got, " │"), " 2") || strings.Contains(got, "/") {
+		t.Errorf("Work row %q, want only its unread count 2", got)
+	}
+}
+
+// TestFolderSidebarShowsTotalAndUnreadCounts: with show_folder_totals on, a
+// folder with unread mail shows unread/total, one with none shows its total,
+// and a folder whose total is not known yet (the cached list at startup)
+// keeps the bare unread count.
 func TestFolderSidebarShowsTotalAndUnreadCounts(t *testing.T) {
 	one := []config.Account{{ID: "a1", Email: "me@example.com", Name: "Me"}}
 	fi := newLayoutFolderInbox(t, []string{"INBOX", "Archive", "Sent", "Work"}, one, nil, 120, 30)
+	fi.SetShowFolderTotals(true)
 	fi.SetUnreadCounts(map[string]int{"INBOX": 3, "Work": 2})
 	fi.SetTotalCounts(map[string]int{"INBOX": 120, "Archive": 45})
 
