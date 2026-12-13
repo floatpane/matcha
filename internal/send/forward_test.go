@@ -1,11 +1,19 @@
 package send
 
 import (
+	"bytes"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
+	"net/textproto"
 	"strings"
 	"testing"
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/sender"
 	"github.com/floatpane/matcha/tui"
 )
 
@@ -126,5 +134,104 @@ func TestSendEmailBlocksOnFailedForwardedAttachment(t *testing.T) {
 	}
 	if svc.queued {
 		t.Fatal("email was queued without its attachment")
+	}
+}
+
+type capturingService struct {
+	recordingService
+	plain, html string
+	images      map[string][]byte
+	attachments map[string][]byte
+}
+
+func (c *capturingService) QueueEmail(_ string, _, _, _ []string, _ string, body, htmlBody string, images, attachments map[string][]byte, _ string, _ []string, _, _, _, _ bool, _ int, _ []byte) (string, error) {
+	c.plain, c.html, c.images, c.attachments = body, htmlBody, images, attachments
+	return "job", nil
+}
+
+// buildQueued sends msg through SendEmailCmd and builds the MIME message the
+// daemon would deliver for what was queued.
+func buildQueued(t *testing.T, msg tui.SendEmailMsg) *mail.Message {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	svc := &capturingService{}
+	account := config.Account{ID: "a", Email: "a@example.com"}
+	deps := &Dependencies{Service: svc, Config: &config.Config{Accounts: []config.Account{account}}}
+	msg.AccountID = "a"
+	msg.To = "b@example.com"
+	if res, ok := SendEmailCmd(deps, msg)().(tui.EmailQueuedMsg); !ok {
+		t.Fatalf("SendEmailCmd = %#v, want EmailQueuedMsg", res)
+	}
+	raw, err := sender.BuildEmail(&account, []string{"b@example.com"}, nil, nil, msg.Subject, svc.plain, svc.html, svc.images, svc.attachments, "", nil, false, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// walkParts returns the decoded body of every leaf part keyed by media type.
+func walkParts(t *testing.T, header textproto.MIMEHeader, body io.Reader) map[string]string {
+	t.Helper()
+	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(mediaType, "multipart/") {
+		out := map[string]string{}
+		mr := multipart.NewReader(body, params["boundary"])
+		for {
+			p, err := mr.NextPart()
+			if err == io.EOF {
+				return out
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range walkParts(t, p.Header, p) {
+				out[k] = v
+			}
+		}
+	}
+	if header.Get("Content-Transfer-Encoding") == "quoted-printable" {
+		body = quotedprintable.NewReader(body)
+	}
+	b, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{mediaType: string(b)}
+}
+
+// A forward whose note and header are plain text still carries the
+// original's HTML; it must not be dropped by the plain-text shortcut.
+func TestForwardOfHTMLEmailKeepsHTMLPart(t *testing.T) {
+	f := NewForwardedMessage(fetcher.Email{
+		From:         "ann@example.com",
+		To:           []string{"bob@example.com"},
+		Subject:      "Offer",
+		Body:         "<p>See <a href=\"https://example.com/deal\">the deal</a></p>",
+		BodyMIMEType: "text/html",
+	}, nil)
+	m := buildQueued(t, tui.SendEmailMsg{Subject: "Fwd: Offer", Body: "fyi", Forwarded: f})
+
+	parts := walkParts(t, textproto.MIMEHeader(m.Header), m.Body)
+	if !strings.Contains(parts["text/html"], `<a href="https://example.com/deal">the deal</a>`) {
+		t.Fatalf("original HTML missing, parts: %#v", parts)
+	}
+	if !strings.Contains(parts["text/plain"], "fyi") {
+		t.Fatalf("note missing from plain part: %#v", parts)
+	}
+}
+
+// An ordinary plain email stays a single text/plain part.
+func TestPlainEmailStaysPlainTextOnly(t *testing.T) {
+	m := buildQueued(t, tui.SendEmailMsg{Subject: "hi", Body: "just some text\n\nsecond paragraph"})
+
+	if ct := m.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("Content-Type = %q, want text/plain", ct)
 	}
 }

@@ -296,9 +296,14 @@ func containsMarkup(body string) bool {
 }
 
 // detectPlaintextOnly returns true when the body contains only plain text
-// (no images, no attachments, no markdown/HTML formatting that requires multipart).
-func detectPlaintextOnly(body string, images, attachments map[string][]byte) bool {
+// (no images, no attachments, no markdown/HTML formatting that requires
+// multipart) and htmlBody adds nothing: it is empty or just the rendering of
+// body. Any other HTML, such as a forwarded original, must be sent.
+func detectPlaintextOnly(body, htmlBody string, images, attachments map[string][]byte) bool {
 	if len(images) > 0 || len(attachments) > 0 {
+		return false
+	}
+	if htmlBody != "" && htmlBody != string(clib.MarkdownToHTML([]byte(body))) {
 		return false
 	}
 	return !containsMarkup(body)
@@ -362,7 +367,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 	var innerBodyBytes []byte
 
 	// Detect plaintext-only mode
-	plaintextOnly := detectPlaintextOnly(plainBody, images, attachments)
+	plaintextOnly := detectPlaintextOnly(plainBody, htmlBody, images, attachments)
 
 	// If plaintext-only mode is requested, build a single text/plain part (or a multipart/signed wrapper when signing)
 	if plaintextOnly {
