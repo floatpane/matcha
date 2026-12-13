@@ -23,10 +23,17 @@ type moveServer struct {
 	copyFails bool
 	hang      bool
 	hangLogin bool
+	listFails bool
 
-	mu    sync.Mutex
-	cmds  []string
-	conns sync.WaitGroup
+	// selectDelay holds every SELECT for this long; maxBusy is the most
+	// connections that were inside a SELECT at the same moment.
+	selectDelay time.Duration
+
+	mu      sync.Mutex
+	cmds    []string
+	conns   sync.WaitGroup
+	busy    int
+	maxBusy int
 }
 
 func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
@@ -36,6 +43,11 @@ func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
 		t.Fatalf("starting test IMAP server: %v", err)
 	}
 	t.Cleanup(func() { listener.Close() })
+	t.Cleanup(func() {
+		specialMailboxes.Lock()
+		clear(specialMailboxes.names)
+		specialMailboxes.Unlock()
+	})
 
 	cert := newTestTLSCertificate(t)
 	go func() {
@@ -84,6 +96,19 @@ func (s *moveServer) commands(t *testing.T) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.cmds)
+}
+
+// count returns how many received commands start with verb.
+func (s *moveServer) count(verb string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, cmd := range s.cmds {
+		if strings.HasPrefix(strings.ToUpper(cmd), verb) {
+			n++
+		}
+	}
+	return n
 }
 
 // mutations returns the commands that copy, move, flag or expunge messages.
@@ -147,9 +172,23 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 			reader = bufio.NewReader(tlsConn)
 			writer = bufio.NewWriter(tlsConn)
 		case "SELECT":
+			if s.selectDelay > 0 {
+				s.mu.Lock()
+				s.busy++
+				s.maxBusy = max(s.maxBusy, s.busy)
+				s.mu.Unlock()
+				time.Sleep(s.selectDelay)
+				s.mu.Lock()
+				s.busy--
+				s.mu.Unlock()
+			}
 			write("* 3 EXISTS")
 			write("%s OK [READ-WRITE] SELECT completed", tag)
 		case "LIST":
+			if s.listFails {
+				write("%s NO LIST failed", tag)
+				continue
+			}
 			for _, entry := range s.list {
 				write("* LIST %s", entry)
 			}

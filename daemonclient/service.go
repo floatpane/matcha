@@ -751,15 +751,9 @@ func (s *directService) MarkRead(accountID, folder string, uids []uint32) error 
 	if err != nil {
 		return err
 	}
-	for _, uid := range uids {
-		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
-		err := p.MarkAsRead(ctx, folder, uid)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	defer cancel()
+	return p.MarkAsRead(ctx, folder, uids)
 }
 
 func (s *directService) MarkUnread(accountID, folder string, uids []uint32) error {
@@ -767,15 +761,9 @@ func (s *directService) MarkUnread(accountID, folder string, uids []uint32) erro
 	if err != nil {
 		return err
 	}
-	for _, uid := range uids {
-		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
-		err := p.MarkAsUnread(ctx, folder, uid)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	defer cancel()
+	return p.MarkAsUnread(ctx, folder, uids)
 }
 
 func (s *directService) FetchFolders(accountID string) ([]backend.Folder, error) {

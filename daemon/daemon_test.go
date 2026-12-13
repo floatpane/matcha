@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -277,36 +278,55 @@ func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {
 	}
 }
 
-// deadlineProvider records how much of its time limit each mark-read call
-// started with.
-type deadlineProvider struct {
+// markProvider records every mark-read call it receives.
+type markProvider struct {
 	backend.Provider
-	left []time.Duration
+	calls  []string
+	uids   [][]uint32
+	budget []time.Duration
 }
 
-func (p *deadlineProvider) MarkAsRead(ctx context.Context, _ string, _ uint32) error {
+func (p *markProvider) record(ctx context.Context, call string, uids []uint32) error {
 	deadline, _ := ctx.Deadline()
-	p.left = append(p.left, time.Until(deadline))
-	time.Sleep(100 * time.Millisecond)
+	p.calls = append(p.calls, call)
+	p.uids = append(p.uids, uids)
+	p.budget = append(p.budget, time.Until(deadline))
 	return nil
 }
 
-// TestMarkReadGivesEachEmailItsOwnTimeLimit: each email is marked over its
-// own connection, so a long list must not run out of one shared time limit.
-func TestMarkReadGivesEachEmailItsOwnTimeLimit(t *testing.T) {
-	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
-	p := &deadlineProvider{}
-	d.providers["a"] = p
-	params, _ := json.Marshal(daemonrpc.MarkReadParams{AccountID: "a", Folder: "INBOX", UIDs: []uint32{1, 2, 3}, Read: true})
-	if _, err := d.handleMarkRead(context.Background(), nil, params); err != nil {
-		t.Fatal(err)
-	}
-	if len(p.left) != 3 {
-		t.Fatalf("%d emails marked, want 3", len(p.left))
-	}
-	for i, left := range p.left {
-		if left < mutateTimeout-50*time.Millisecond {
-			t.Errorf("email %d started with %s of its time limit left, want a fresh one", i+1, left)
+func (p *markProvider) MarkAsRead(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "read", uids)
+}
+
+func (p *markProvider) MarkAsUnread(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "unread", uids)
+}
+
+// TestMarkReadMakesOneProviderCall: a list of emails is one call (one
+// connection, one time limit), not one call per email.
+func TestMarkReadMakesOneProviderCall(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		want := "unread"
+		if read {
+			want = "read"
 		}
+		t.Run(want, func(t *testing.T) {
+			d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
+			p := &markProvider{}
+			d.providers["a"] = p
+			params, _ := json.Marshal(daemonrpc.MarkReadParams{AccountID: "a", Folder: "INBOX", UIDs: []uint32{1, 2, 3}, Read: read})
+			if _, err := d.handleMarkRead(context.Background(), nil, params); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.calls) != 1 || p.calls[0] != want {
+				t.Fatalf("provider calls = %v, want one %q call", p.calls, want)
+			}
+			if !slices.Equal(p.uids[0], []uint32{1, 2, 3}) {
+				t.Errorf("uids = %v, want [1 2 3]", p.uids[0])
+			}
+			if p.budget[0] < mutateTimeout-time.Second {
+				t.Errorf("call started with %s of its time limit left", p.budget[0])
+			}
+		})
 	}
 }

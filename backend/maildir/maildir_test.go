@@ -165,7 +165,7 @@ func TestMarkAsReadAddsSeenFlag(t *testing.T) {
 		t.Fatalf("FetchEmails setup: %v / %d", err, len(emails))
 	}
 
-	if err := p.MarkAsRead(context.Background(), "INBOX", emails[0].UID); err != nil {
+	if err := p.MarkAsRead(context.Background(), "INBOX", []uint32{emails[0].UID}); err != nil {
 		t.Fatalf("MarkAsRead: %v", err)
 	}
 
