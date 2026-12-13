@@ -346,30 +346,34 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 			}
 			// Otherwise let inbox handle (or parent)
 		case kb.Folder.Move:
-			// Start move-to-folder flow, unless there is no other folder
-			// to move to: the overlay would then draw nothing, and take the
-			// keys unseen.
-			if len(m.moveFolderChoices()) == 0 {
-				break
-			}
+			// Start move-to-folder flow, unless the email's account has no
+			// other folder to move to: the overlay would then draw nothing,
+			// and take the keys unseen.
 			if m.inbox.visualMode && len(m.inbox.selectedUIDs) > 0 {
 				// Batch move
+				acctID := ""
+				for _, id := range m.inbox.selectedUIDs {
+					acctID = id
+					break
+				}
+				if len(m.moveFolderChoices(acctID)) == 0 {
+					break
+				}
 				m.movingEmail = true
 				m.clearHover()
 				m.moveTargetIdx = 0
 				m.moveUIDs = make([]uint32, len(m.inbox.selectionOrder))
 				copy(m.moveUIDs, m.inbox.selectionOrder)
-				m.moveAccountID = ""
-				for _, acctID := range m.inbox.selectedUIDs {
-					m.moveAccountID = acctID
-					break
-				}
+				m.moveAccountID = acctID
 				m.moveSourceFolder = m.currentFolder
 				return m, nil
 			}
 			// Single move
 			selectedItem, ok := m.inbox.list.SelectedItem().(item)
 			if ok && selectedItem.uid != 0 {
+				if len(m.moveFolderChoices(selectedItem.accountID)) == 0 {
+					break
+				}
 				m.movingEmail = true
 				m.clearHover()
 				m.moveTargetIdx = 0
@@ -548,7 +552,7 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if press := m.overlayHit.hintPress(msg); press != "" {
 		return m, hintPressCmd(press)
 	}
-	switch action, idx := m.overlayHit.mouse(msg, m.moveTargetIdx, len(m.moveFolderChoices())); action {
+	switch action, idx := m.overlayHit.mouse(msg, m.moveTargetIdx, len(m.moveFolderChoices(m.moveAccountID))); action {
 	case overlayMouseSelect:
 		m.moveTargetIdx = idx
 		return m, nil
@@ -568,18 +572,18 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "up", kb.Global.NavUp:
 			m.moveTargetIdx--
 			if m.moveTargetIdx < 0 {
-				m.moveTargetIdx = len(m.moveFolderChoices()) - 1
+				m.moveTargetIdx = len(m.moveFolderChoices(m.moveAccountID)) - 1
 			}
 			return m, nil
 		case keyDown, kb.Global.NavDown:
 			m.moveTargetIdx++
-			choices := m.moveFolderChoices()
+			choices := m.moveFolderChoices(m.moveAccountID)
 			if m.moveTargetIdx >= len(choices) {
 				m.moveTargetIdx = 0
 			}
 			return m, nil
 		case keyEnter:
-			choices := m.moveFolderChoices()
+			choices := m.moveFolderChoices(m.moveAccountID)
 			if len(choices) > 0 && m.moveTargetIdx < len(choices) {
 				destFolder := choices[m.moveTargetIdx]
 				m.closeMoveOverlay()
@@ -730,10 +734,16 @@ func (m *FolderInbox) getJumpList() []int {
 	return all
 }
 
-// moveFolderChoices returns all folders except the current one.
-func (m *FolderInbox) moveFolderChoices() []string {
+// moveFolderChoices returns the folders of the account the emails to move
+// belong to, except the current one. On the ALL tab m.folders lists the
+// folders of every account, which the emails' account may not have.
+func (m *FolderInbox) moveFolderChoices(accountID string) []string {
+	folders, ok := m.accountFolders[accountID]
+	if !ok {
+		folders = m.folders
+	}
 	var choices []string
-	for _, f := range m.folders {
+	for _, f := range sortFolders(folders) {
 		if f != m.currentFolder {
 			choices = append(choices, f)
 		}
