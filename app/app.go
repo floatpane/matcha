@@ -1758,6 +1758,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		m.folderInbox.SetUnreadCounts(unread)
 		m.setFolderInboxDefaults()
+		// The service may already run (e.g. after a send from the menu), so
+		// ensureService below would not hand the new inbox to the managers.
+		m.updateSubordinates()
 		m.loadFolderInboxCache(emailstore.FolderInbox)
 		m.current = m.folderInbox
 		m.updateCurrentWindowSize()

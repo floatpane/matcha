@@ -213,4 +213,27 @@ func TestUndoInTheActionsFolderRestoresItsOwnEmails(t *testing.T) {
 	if got := m.store.GetEmailByUIDAndAccount(5, "a"); got == nil || got.Subject != "inbox mail" {
 		t.Fatalf("UID 5 resolves to %+v, want INBOX's email", got)
 	}
+	if n := inboxEmailCount(m.folderInbox); n != 1 {
+		t.Fatalf("after undo the list holds %d emails, want INBOX's one", n)
+	}
+}
+
+// TestActionsAfterOpeningTheInboxWithARunningService: the service can start
+// before the inbox opens (a send from the menu), and the inbox opened then
+// must still reach the action manager.
+func TestActionsAfterOpeningTheInboxWithARunningService(t *testing.T) {
+	useFreshHome(t)
+	m := newTestModel(t)
+	m.config = &config.Config{Accounts: []config.Account{{ID: "a", Email: "me@example.com"}}}
+	m.service = &actionService{}
+	m.updateSubordinates() // what starting the service from the menu does
+	m.Update(tui.GoToInboxMsg{})
+
+	inbox := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "read", IsRead: true}}
+	m.store.SetFolder("INBOX", inbox)
+	m.folderInbox.SetEmails(inbox, m.config.Accounts)
+	m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "INBOX"})
+	if n := inboxEmailCount(m.folderInbox); n != 0 || len(m.store.Emails) != 0 {
+		t.Fatalf("after the delete the list holds %d and the store %d emails, want none", n, len(m.store.Emails))
+	}
 }
