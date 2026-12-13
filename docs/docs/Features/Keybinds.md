@@ -102,6 +102,8 @@ When viewing an email, the palette also includes:
   a TUI file browser on other platforms. The format choices are:
   - **Export as HTML** — a self-contained HTML file.
   - **Export as Markdown** — a Markdown file.
+  - **Export as plain text** — only the readable body as a `.txt` file, without
+    headers. An HTML-only email is converted to text.
   - **Export as EML** — the original RFC822 message verbatim as an `.eml` file,
     with all headers and body content unchanged.
 - **Open in browser** — saves the original email as HTML to a temporary file and

@@ -145,6 +145,133 @@ func TestEmailToMarkdown(t *testing.T) {
 	}
 }
 
+func TestEmailToText(t *testing.T) {
+	htmlOnly := []byte("From: sender@example.com\r\n" +
+		"Subject: HTML only\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n" +
+		"\r\n" +
+		"<html><head><style>p { color: red; }</style></head>" +
+		"<body><h1>Hello</h1><p>This is a <b>test</b> &amp; more.</p></body></html>\r\n")
+
+	tests := []struct {
+		name  string
+		raw   []byte
+		email fetcher.Email
+		want  string
+	}{
+		{
+			name:  "multipart/alternative uses the text part",
+			raw:   sampleRawEmail(),
+			email: sampleEmail(),
+			want:  "Hello, this is a test email.\nIt has multiple lines.\n",
+		},
+		{
+			name:  "html-only is converted to text",
+			raw:   htmlOnly,
+			email: fetcher.Email{Subject: "HTML only"},
+			want:  "Hello\nThis is a test & more.\n",
+		},
+		{
+			name:  "big5 text is decoded",
+			raw:   singlePart("text/plain; charset=big5", "base64", "pKSk5Q=="),
+			email: fetcher.Email{Subject: "Big5"},
+			want:  "中文\n",
+		},
+		{
+			name:  "latin1 quoted-printable text is decoded",
+			raw:   singlePart("text/plain; charset=iso-8859-1", "quoted-printable", "Caf=E9"),
+			email: fetcher.Email{Subject: "Latin1"},
+			want:  "Café\n",
+		},
+		{
+			name:  "big5 html-only is decoded",
+			raw:   singlePart("text/html; charset=big5", "base64", "PHA+pKSk5TwvcD4="),
+			email: fetcher.Email{Subject: "Big5"},
+			want:  "中文\n",
+		},
+		{
+			name:  "latin1 quoted-printable html-only is decoded",
+			raw:   singlePart("text/html; charset=iso-8859-1", "quoted-printable", "<p>Caf=E9</p>"),
+			email: fetcher.Email{Subject: "Latin1"},
+			want:  "Café\n",
+		},
+		{
+			name: "big5 text part of a multipart message is decoded",
+			raw: []byte("From: sender@example.com\r\n" +
+				"MIME-Version: 1.0\r\n" +
+				"Content-Type: multipart/alternative; boundary=b\r\n" +
+				"\r\n" +
+				"--b\r\n" +
+				"Content-Type: text/plain; charset=big5\r\n" +
+				"Content-Transfer-Encoding: base64\r\n" +
+				"\r\n" +
+				"pKSk5Q==\r\n" +
+				"--b\r\n" +
+				"Content-Type: text/html; charset=big5\r\n" +
+				"Content-Transfer-Encoding: base64\r\n" +
+				"\r\n" +
+				"PHA+pKSk5TwvcD4=\r\n" +
+				"--b--\r\n"),
+			email: fetcher.Email{Subject: "Big5"},
+			want:  "中文\n",
+		},
+		{
+			name: "a text attachment is not the body",
+			raw: []byte("From: sender@example.com\r\n" +
+				"MIME-Version: 1.0\r\n" +
+				"Content-Type: multipart/mixed; boundary=b\r\n" +
+				"\r\n" +
+				"--b\r\n" +
+				"Content-Type: text/html; charset=utf-8\r\n" +
+				"\r\n" +
+				"<p>See the log.</p>\r\n" +
+				"--b\r\n" +
+				"Content-Type: text/plain; charset=utf-8\r\n" +
+				"Content-Disposition: attachment; filename=log.txt\r\n" +
+				"\r\n" +
+				"log line\r\n" +
+				"--b--\r\n"),
+			email: fetcher.Email{Subject: "Log"},
+			want:  "See the log.\n",
+		},
+		{
+			name:  "falls back to the parsed html body",
+			raw:   nil,
+			email: fetcher.Email{Body: "<p>One</p><p>Two</p>", BodyMIMEType: "text/html"},
+			want:  "One\nTwo\n",
+		},
+		{
+			name:  "falls back to the parsed text body",
+			raw:   nil,
+			email: fetcher.Email{Body: "Plain body", BodyMIMEType: "text/plain"},
+			want:  "Plain body\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := EmailToText(tt.raw, tt.email)
+			if err != nil {
+				t.Fatalf("EmailToText failed: %v", err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("EmailToText() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// singlePart builds a single-part message with the given content type,
+// transfer encoding and body.
+func singlePart(contentType, encoding, body string) []byte {
+	return []byte("From: sender@example.com\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: " + contentType + "\r\n" +
+		"Content-Transfer-Encoding: " + encoding + "\r\n" +
+		"\r\n" +
+		body + "\r\n")
+}
+
 func TestSuggestFilename(t *testing.T) {
 	tests := []struct {
 		subject string
@@ -155,6 +282,8 @@ func TestSuggestFilename(t *testing.T) {
 		{"Test Email", "markdown", "Test Email.md"},
 		{"Test Email", "md", "Test Email.md"},
 		{"Test Email", "eml", "Test Email.eml"},
+		{"Test Email", "text", "Test Email.txt"},
+		{"Test Email", "txt", "Test Email.txt"},
 		{"", "html", "email.html"},
 		{"Re: Hello/World", "html", "Re- Hello-World.html"},
 		{"Test:Email*With?Bad\"Chars<>|", "html", "Test-Email-With-Bad-Chars---.html"},

@@ -260,6 +260,12 @@ func decodeReaderWithCharset(reader io.Reader, charset string) ([]byte, error) {
 	return io.ReadAll(transformReader)
 }
 
+// DecodeCharset converts text in the named charset to UTF-8 the same way
+// message bodies are decoded. An unknown charset is read as UTF-8.
+func DecodeCharset(data []byte, charset string) ([]byte, error) {
+	return decodeReaderWithCharset(bytes.NewReader(data), strings.ToLower(charset))
+}
+
 // lookupCharsetEncoding resolves a charset name, falling back to UTF-8.
 func lookupCharsetEncoding(charset string) encoding.Encoding {
 	if enc, err := ianaindex.IANA.Encoding(charset); err == nil && enc != nil {

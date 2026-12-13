@@ -270,11 +270,12 @@ func EmailExportCommands(ev *tui.EmailView, folderInbox *tui.FolderInbox) []tui.
 	formatCommands := []tui.PaletteCommand{
 		{Title: "Export as HTML", Keywords: "export save html file", Action: exportAction("html")},
 		{Title: "Export as Markdown", Keywords: "export save markdown md file", Action: exportAction("markdown")},
+		{Title: "Export as plain text", Keywords: "export save plain text txt body file", Action: exportAction("text")},
 		{Title: "Export as EML", Keywords: "export save eml raw rfc822 original file", Action: exportAction("eml")},
 	}
 
 	return []tui.PaletteCommand{
-		{Title: "Export as…", Keywords: "export save html markdown md eml raw rfc822 original file", Action: func() tea.Msg {
+		{Title: "Export as…", Keywords: "export save html markdown md plain text txt eml raw rfc822 original file", Action: func() tea.Msg {
 			return tui.OpenPaletteMsg{Commands: formatCommands}
 		}},
 		{Title: "Open in browser", Keywords: "open browser web view original", Action: openInBrowserAction},

@@ -336,3 +336,31 @@ func TestHandleMouseClickOnAKeyHintPressesItsKey(t *testing.T) {
 		}
 	}
 }
+
+func TestExportOffersPlainText(t *testing.T) {
+	ev := tui.NewEmailView(fetcher.Email{Subject: "Report", Body: "hi", BodyMIMEType: "text/plain"}, 0, 80, 24, tui.MailboxInbox, false)
+	var formats []tui.PaletteCommand
+	for _, c := range EmailExportCommands(ev, nil) {
+		if c.Title == "Export as…" {
+			open, ok := c.Action().(tui.OpenPaletteMsg)
+			if !ok {
+				t.Fatal("Export as… does not open the format palette")
+			}
+			formats = open.Commands
+		}
+	}
+	for _, c := range formats {
+		if c.Title != "Export as plain text" {
+			continue
+		}
+		msg, ok := c.Action().(tui.GoToSaveFilePickerMsg)
+		if !ok {
+			t.Fatal("Export as plain text does not open the save picker")
+		}
+		if msg.Format != "text" || msg.SuggestedName != "Report.txt" {
+			t.Fatalf("got format %q and name %q, want text and Report.txt", msg.Format, msg.SuggestedName)
+		}
+		return
+	}
+	t.Fatal("the export palette does not offer plain text")
+}
