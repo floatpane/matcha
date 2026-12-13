@@ -27,6 +27,11 @@ const (
 	// SMTPDialTimeout bounds SMTP TCP + TLS handshake and plain TCP dial
 	// used by sender/sender.go.
 	SMTPDialTimeout = 30 * time.Second
+	// SMTPSessionTimeout bounds a whole SMTP conversation (EHLO through QUIT)
+	// after dialing in sender/sender.go, plus a second per 16 KiB of message
+	// so large attachments still upload on slow links; a server that stalls
+	// cannot hang a send forever.
+	SMTPSessionTimeout = 5 * time.Minute
 	// IMAPBatchActionTimeout bounds bulk IMAP operations (delete/archive/move) from main (main.go).
 	IMAPBatchActionTimeout = 60 * time.Second
 	// IMAPSearchTimeout bounds server-side IMAP search queries from main (main.go).
