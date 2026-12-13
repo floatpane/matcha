@@ -13,15 +13,17 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/floatpane/matcha/config"
 )
 
 // DictsDir returns the directory where dictionaries are stored.
 func DictsDir() (string, error) {
-	home, err := os.UserHomeDir()
+	cfgDir, err := config.GetConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("cannot find home directory: %w", err)
+		return "", fmt.Errorf("cannot find config directory: %w", err)
 	}
-	dir := filepath.Join(home, ".config", "matcha", "dicts")
+	dir := filepath.Join(cfgDir, "dicts")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", fmt.Errorf("cannot create dicts directory: %w", err)
 	}

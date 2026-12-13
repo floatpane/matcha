@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"uuid"
@@ -446,12 +447,27 @@ func GetConfigDir() (string, error) {
 }
 
 // configDir returns the path to the configuration directory (internal).
+// On Linux and other Unix systems an absolute XDG_CONFIG_HOME is honoured
+// ($XDG_CONFIG_HOME/matcha); otherwise, and always on macOS and Windows, it
+// is ~/.config/matcha. An existing ~/.config/matcha is kept while
+// $XDG_CONFIG_HOME/matcha does not exist, so current setups are not orphaned.
 func configDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "matcha"), nil
+	legacy := filepath.Join(home, ".config", "matcha")
+	xdg := os.Getenv("XDG_CONFIG_HOME")
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || !filepath.IsAbs(xdg) {
+		return legacy, nil
+	}
+	dir := filepath.Join(xdg, "matcha")
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy, nil
+		}
+	}
+	return dir, nil
 }
 
 // GetCacheDir returns the path to the cache directory (exported).
