@@ -574,13 +574,16 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	}
 
 	rawMsg, err := deliverEmail(acct, entry.Params)
+	// Done with the outbox now: a stop during the slow steps below must not
+	// make the next start send the email again.
+	removeOutboxEntry(entry.ID)
 	if err != nil {
 		d.reportSendFailure(entry, err)
 		return
 	}
 
 	if acct.ServiceProvider != "gmail" {
-		if err := fetcher.AppendToSentMailbox(acct, rawMsg); err != nil {
+		if err := appendToSent(acct, rawMsg); err != nil {
 			log.Printf("daemon: append to sent failed for %s: %v", entry.ID, err)
 		}
 	}
@@ -593,6 +596,10 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 		}
 	}
 }
+
+// appendToSent copies a sent email to the account's Sent folder; tests
+// replace it to avoid the network.
+var appendToSent = fetcher.AppendToSentMailbox
 
 // deliverEmail sends p through acct and returns the raw message that went
 // out. Tests replace it to avoid the network.

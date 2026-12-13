@@ -202,10 +202,6 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 			return tui.EmailResultMsg{Err: err}
 		}
 
-		if jobID == "" {
-			// Sent on the spot (no daemon): nothing is left to undo.
-			return tui.EmailResultMsg{}
-		}
 		return tui.EmailQueuedMsg{JobID: jobID, DelaySeconds: delaySeconds}
 	}
 }

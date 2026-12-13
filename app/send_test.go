@@ -60,8 +60,8 @@ func TestDelayExpiryLeavesTheDraftToTheDaemon(t *testing.T) {
 	}
 }
 
-// With no daemon the email is sent before the app hears back, so the draft
-// goes with the successful result.
+// With no daemon the email is sent before the app hears back (it reports no
+// job), so its draft goes once the notice is over, as before.
 func TestDirectSendDeletesTheDraftOnSuccess(t *testing.T) {
 	useFreshHome(t)
 	m := newConfiguredModel(t)
@@ -75,11 +75,15 @@ func TestDirectSendDeletesTheDraftOnSuccess(t *testing.T) {
 	m.pendingDraftID = draft.ID
 	m.previousModel = composer
 
-	m.Update(tui.EmailResultMsg{})
+	m.Update(tui.EmailQueuedMsg{JobID: "", DelaySeconds: 5})
+	m.Update(tui.EmailDelayExpiredMsg{JobID: ""})
 	backgroundWrites.Wait()
 
 	if draftSaved(draft.ID) {
 		t.Fatal("the draft of an email that was sent survived")
+	}
+	if m.current != composer {
+		t.Fatal("the end of the notice moved the user away from what they were doing")
 	}
 }
 

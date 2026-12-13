@@ -19,9 +19,10 @@ const (
 )
 
 // outboxDir returns the directory holding one file per queued email, so a
-// queued email outlives the daemon.
+// queued email outlives the daemon. It sits with the drafts in the cache
+// directory, not with the settings, which people often keep in git.
 func outboxDir() (string, error) {
-	dir, err := config.GetConfigDir()
+	dir, err := config.GetCacheDir()
 	if err != nil {
 		return "", err
 	}

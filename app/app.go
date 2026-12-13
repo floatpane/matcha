@@ -3019,9 +3019,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.pendingJobID = ""
 			m.sendNotice = ""
 			m.previousModel = nil
-			// The daemon deletes the draft once the email is sent; if it
-			// fails, the draft is what is left.
-			m.pendingDraftID = ""
+			if msg.JobID == "" {
+				// Without the daemon the email was sent before it was
+				// reported, so its draft can go.
+				m.finishDraftAfterSend()
+			} else {
+				// The daemon deletes the draft once the email is sent; if it
+				// fails, the draft is what is left.
+				m.pendingDraftID = ""
+			}
 			if m.plugins != nil {
 				m.plugins.CallHook(plugin.HookEmailSendAfter)
 			}

@@ -29,7 +29,7 @@ func newOutboxDaemon(t *testing.T) *Daemon {
 func isolateOutbox(t *testing.T) string {
 	t.Helper()
 	testhome.Use(t, t.TempDir())
-	dir, err := config.GetConfigDir()
+	dir, err := config.GetCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,4 +251,23 @@ func TestOutbox_SentWithMissingDraftIsFine(t *testing.T) {
 	if !delivered {
 		t.Fatal("email was not delivered")
 	}
+}
+
+// TestOutbox_FileGoesRightAfterDelivery: a stop while the sent email is
+// still being copied to the Sent folder must not send it again on restart.
+func TestOutbox_FileGoesRightAfterDelivery(t *testing.T) {
+	dir := isolateOutbox(t)
+	d := New(&config.Config{Accounts: []config.Account{{ID: outboxAccountID, Email: "user@example.com"}}})
+	id := queueEmail(t, d, 0, "")
+	stubDelivery(t, func(daemonrpc.SendEmailParams) error { return nil })
+	orig := appendToSent
+	t.Cleanup(func() { appendToSent = orig })
+	appendToSent = func(*config.Account, []byte) error {
+		if _, err := os.Stat(filepath.Join(dir, id+".json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("outbox file while copying to Sent: err = %v, want it gone", err)
+		}
+		return nil
+	}
+
+	d.sendOutboxEntry(outboxEntry(d, id))
 }

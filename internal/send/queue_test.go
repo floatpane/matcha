@@ -30,16 +30,6 @@ func queueMessage(t *testing.T, svc *queueService) tea.Msg {
 	return SendEmailCmd(deps, tui.SendEmailMsg{To: "b@example.com", Subject: "s", Body: "b", AccountID: "a", DraftID: "draft-1"})()
 }
 
-// The direct service sends at once and returns no job: there is nothing to
-// undo, so the email must not be offered an undo window.
-func TestSendEmailDirectSendHasNoUndoWindow(t *testing.T) {
-	svc := &queueService{}
-	msg := queueMessage(t, svc)
-	if res, ok := msg.(tui.EmailResultMsg); !ok || res.Err != nil {
-		t.Fatalf("a direct send returned %#v, want a successful EmailResultMsg", msg)
-	}
-}
-
 func TestSendEmailQueuedJobOpensUndoWindowAndCarriesDraft(t *testing.T) {
 	svc := &queueService{jobID: "job-1"}
 	msg := queueMessage(t, svc)
