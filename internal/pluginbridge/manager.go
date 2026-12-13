@@ -12,8 +12,8 @@ import (
 // Store is the interface required by the plugin bridge for marking read/unread
 // state and updating local email stores.
 type Store interface {
-	MarkEmailAsReadInStores(uid uint32, accountID string)
-	MarkEmailAsUnreadInStores(uid uint32, accountID string)
+	MarkEmailAsReadInStores(uid uint32, accountID, folder string)
+	MarkEmailAsUnreadInStores(uid uint32, accountID, folder string)
 }
 
 // FlagCmdBuilder creates the backend commands that apply plugin flag ops.
@@ -94,10 +94,10 @@ func (m *Manager) FlagCmds() []tea.Cmd {
 			continue
 		}
 		if op.Read {
-			m.store.MarkEmailAsReadInStores(op.UID, op.AccountID)
+			m.store.MarkEmailAsReadInStores(op.UID, op.AccountID, op.Folder)
 			cmds = append(cmds, m.cmdBuilder.MarkEmailAsReadCmd(account, op.UID, op.AccountID, op.Folder))
 		} else {
-			m.store.MarkEmailAsUnreadInStores(op.UID, op.AccountID)
+			m.store.MarkEmailAsUnreadInStores(op.UID, op.AccountID, op.Folder)
 			cmds = append(cmds, m.cmdBuilder.MarkEmailAsUnreadCmd(account, op.UID, op.AccountID, op.Folder))
 		}
 	}
