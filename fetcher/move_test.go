@@ -1,0 +1,326 @@
+package fetcher
+
+import (
+	"bufio"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/floatpane/matcha/config"
+)
+
+// moveServer is a fake IMAP server that records the commands it receives.
+type moveServer struct {
+	caps      string
+	list      []string
+	copyFails bool
+
+	mu    sync.Mutex
+	cmds  []string
+	conns sync.WaitGroup
+}
+
+func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("starting test IMAP server: %v", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	cert := newTestTLSCertificate(t)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			srv.conns.Add(1)
+			go func() {
+				defer srv.conns.Done()
+				srv.serve(conn, cert)
+			}()
+		}
+	}()
+
+	host, portText, _ := net.SplitHostPort(listener.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	return &config.Account{
+		ID:              "test-account",
+		Email:           "user@example.com",
+		Password:        "password",
+		ServiceProvider: "custom",
+		IMAPServer:      host,
+		IMAPPort:        port,
+		Insecure:        true,
+		CatchAll:        true,
+		SC:              &config.SessionCache{},
+	}
+}
+
+// commands returns the commands received once every connection has closed,
+// so commands the client pipelined before closing are included.
+func (s *moveServer) commands(t *testing.T) []string {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		s.conns.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the client to disconnect")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.cmds)
+}
+
+// mutations returns the commands that copy, move, flag or expunge messages.
+func (s *moveServer) mutations(t *testing.T) []string {
+	var out []string
+	for _, cmd := range s.commands(t) {
+		f := strings.Fields(strings.ToUpper(cmd))
+		if f[0] == "UID" {
+			f = f[1:]
+		}
+		if len(f) > 0 && slices.Contains([]string{"COPY", "MOVE", "STORE", "EXPUNGE"}, f[0]) {
+			out = append(out, cmd)
+		}
+	}
+	return out
+}
+
+func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
+	defer conn.Close()
+
+	reader := bufio.NewReader(conn)
+	writer := bufio.NewWriter(conn)
+	write := func(format string, args ...any) {
+		fmt.Fprintf(writer, format+"\r\n", args...)
+		writer.Flush()
+	}
+
+	write("* OK matcha test server")
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		line = strings.TrimRight(line, "\r\n")
+		tag, cmd, _ := strings.Cut(line, " ")
+		fields := strings.Fields(strings.ToUpper(cmd))
+		if len(fields) == 0 {
+			return
+		}
+		s.mu.Lock()
+		s.cmds = append(s.cmds, cmd)
+		s.mu.Unlock()
+
+		verb := fields[0]
+		if verb == "UID" && len(fields) > 1 {
+			verb = fields[1]
+		}
+		switch verb {
+		case "CAPABILITY":
+			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS %s", s.caps)
+			write("%s OK CAPABILITY completed", tag)
+		case "STARTTLS":
+			write("%s OK BEGIN TLS negotiation", tag)
+			tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
+			if err := tlsConn.Handshake(); err != nil {
+				return
+			}
+			reader = bufio.NewReader(tlsConn)
+			writer = bufio.NewWriter(tlsConn)
+		case "SELECT":
+			write("* 3 EXISTS")
+			write("%s OK [READ-WRITE] SELECT completed", tag)
+		case "LIST":
+			for _, entry := range s.list {
+				write("* LIST %s", entry)
+			}
+			write("%s OK LIST completed", tag)
+		case "COPY":
+			if s.copyFails {
+				write("%s NO [TRYCREATE] no such mailbox", tag)
+				continue
+			}
+			write("%s OK COPY completed", tag)
+		case "LOGOUT":
+			write("* BYE logging out")
+			write("%s OK LOGOUT completed", tag)
+			return
+		default:
+			write("%s OK completed", tag)
+		}
+	}
+}
+
+func assertSequence(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("commands = %q, want prefixes %q", got, want)
+	}
+	for i := range want {
+		if !strings.HasPrefix(strings.ToUpper(got[i]), want[i]) {
+			t.Fatalf("command %d = %q, want prefix %q (all: %q)", i, got[i], want[i], got)
+		}
+	}
+}
+
+var moveCallSites = map[string]func(*config.Account) error{
+	"MoveEmailsToFolder": func(a *config.Account) error {
+		return MoveEmailsToFolder(a, []uint32{5}, "INBOX", "Projects")
+	},
+	"MoveEmailToFolder": func(a *config.Account) error {
+		return MoveEmailToFolder(a, 5, "INBOX", "Projects")
+	},
+	"DeleteEmailFromMailbox": func(a *config.Account) error {
+		return DeleteEmailFromMailbox(a, "INBOX", 5)
+	},
+	"DeleteEmailsFromMailbox": func(a *config.Account) error {
+		return DeleteEmailsFromMailbox(a, "INBOX", []uint32{5, 6})
+	},
+	"ArchiveEmailFromMailbox": func(a *config.Account) error {
+		return ArchiveEmailFromMailbox(a, "INBOX", 5)
+	},
+	"ArchiveEmailsFromMailbox": func(a *config.Account) error {
+		return ArchiveEmailsFromMailbox(a, "INBOX", []uint32{5, 6})
+	},
+}
+
+// TestMoveWithoutMoveCapabilityKeepsMessagesWhenCopyFails: go-imap's COPY +
+// STORE + EXPUNGE fallback is pipelined, so a failed COPY used to still
+// delete the messages.
+func TestMoveWithoutMoveCapabilityKeepsMessagesWhenCopyFails(t *testing.T) {
+	for name, call := range moveCallSites {
+		t.Run(name, func(t *testing.T) {
+			srv := &moveServer{caps: "UIDPLUS", copyFails: true}
+			account := startMoveIMAPServer(t, srv)
+
+			if err := call(account); err == nil {
+				t.Fatal("expected an error when COPY fails")
+			}
+			assertSequence(t, srv.mutations(t), "UID COPY")
+		})
+	}
+}
+
+func TestMoveWithoutMoveCapabilityCopiesThenExpungesByUID(t *testing.T) {
+	for name, call := range moveCallSites {
+		t.Run(name, func(t *testing.T) {
+			srv := &moveServer{caps: "UIDPLUS"}
+			account := startMoveIMAPServer(t, srv)
+
+			if err := call(account); err != nil {
+				t.Fatalf("move: %v", err)
+			}
+			assertSequence(t, srv.mutations(t), "UID COPY", "UID STORE", "UID EXPUNGE")
+		})
+	}
+}
+
+func TestMoveWithoutMoveOrUIDPlusFallsBackToPlainExpunge(t *testing.T) {
+	srv := &moveServer{}
+	account := startMoveIMAPServer(t, srv)
+
+	if err := MoveEmailsToFolder(account, []uint32{5}, "INBOX", "Projects"); err != nil {
+		t.Fatalf("MoveEmailsToFolder: %v", err)
+	}
+	assertSequence(t, srv.mutations(t), "UID COPY", "UID STORE", "EXPUNGE")
+}
+
+func TestMoveUsesMoveCommandWhenAdvertised(t *testing.T) {
+	srv := &moveServer{caps: "MOVE UIDPLUS"}
+	account := startMoveIMAPServer(t, srv)
+
+	if err := MoveEmailsToFolder(account, []uint32{5}, "INBOX", "Projects"); err != nil {
+		t.Fatalf("MoveEmailsToFolder: %v", err)
+	}
+	assertSequence(t, srv.mutations(t), "UID MOVE")
+}
+
+// TestDeleteInTrashExpungesOnlyTheDeletedUIDs: a plain EXPUNGE also removes
+// every other message already flagged \Deleted in the folder.
+func TestDeleteInTrashExpungesOnlyTheDeletedUIDs(t *testing.T) {
+	srv := &moveServer{
+		caps: "MOVE UIDPLUS",
+		list: []string{`(\HasNoChildren \Trash) "/" "Bin"`},
+	}
+	account := startMoveIMAPServer(t, srv)
+
+	if err := DeleteEmailsFromMailbox(account, "Bin", []uint32{5, 6}); err != nil {
+		t.Fatalf("DeleteEmailsFromMailbox: %v", err)
+	}
+	assertSequence(t, srv.mutations(t), "UID STORE", "UID EXPUNGE")
+}
+
+func TestDeleteInTrashWithoutUIDPlusUsesPlainExpunge(t *testing.T) {
+	srv := &moveServer{
+		caps: "MOVE",
+		list: []string{`(\HasNoChildren \Trash) "/" "Bin"`},
+	}
+	account := startMoveIMAPServer(t, srv)
+
+	if err := DeleteEmailFromMailbox(account, "Bin", 5); err != nil {
+		t.Fatalf("DeleteEmailFromMailbox: %v", err)
+	}
+	assertSequence(t, srv.mutations(t), "UID STORE", "EXPUNGE")
+}
+
+func TestArchiveMovesToArchiveSpecialUseMailbox(t *testing.T) {
+	archives := map[string]func(*config.Account) error{
+		"single": func(a *config.Account) error { return ArchiveEmailFromMailbox(a, "INBOX", 5) },
+		"batch":  func(a *config.Account) error { return ArchiveEmailsFromMailbox(a, "INBOX", []uint32{5, 6}) },
+	}
+	for name, archive := range archives {
+		t.Run(name, func(t *testing.T) {
+			srv := &moveServer{
+				caps: "MOVE UIDPLUS",
+				list: []string{
+					`(\HasNoChildren) "/" "INBOX"`,
+					`(\HasNoChildren \Archive) "/" "Archives"`,
+				},
+			}
+			account := startMoveIMAPServer(t, srv)
+
+			if err := archive(account); err != nil {
+				t.Fatalf("archive: %v", err)
+			}
+			got := srv.mutations(t)
+			assertSequence(t, got, "UID MOVE")
+			if !strings.HasSuffix(got[0], ` "Archives"`) {
+				t.Errorf("command = %q, want destination Archives", got[0])
+			}
+		})
+	}
+}
+
+func TestArchiveFallsBackToDefaultMailboxWithoutArchiveAttribute(t *testing.T) {
+	srv := &moveServer{
+		caps: "MOVE UIDPLUS",
+		list: []string{`(\HasNoChildren) "/" "INBOX"`},
+	}
+	account := startMoveIMAPServer(t, srv)
+
+	if err := ArchiveEmailFromMailbox(account, "INBOX", 5); err != nil {
+		t.Fatalf("ArchiveEmailFromMailbox: %v", err)
+	}
+	cmds := srv.commands(t)
+	if !slices.ContainsFunc(cmds, func(c string) bool { return strings.HasPrefix(strings.ToUpper(c), "LIST") }) {
+		t.Errorf("never looked up the \\Archive mailbox: %q", cmds)
+	}
+	got := srv.mutations(t)
+	assertSequence(t, got, "UID MOVE")
+	if !strings.HasSuffix(got[0], ` "Archive"`) {
+		t.Errorf("command = %q, want destination Archive", got[0])
+	}
+}
