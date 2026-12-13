@@ -45,6 +45,9 @@ type accountIdle struct {
 	mu      sync.Mutex
 	exists  uint32
 	uidNext uint32 // 0 until the first SELECT reports one
+	// uidValidity is the SELECT's UIDVALIDITY: UIDNEXT values only compare
+	// within one.
+	uidValidity uint32
 }
 
 // NewIdleWatcher creates a new IDLE watcher. Updates are sent to the notify channel.
@@ -245,7 +248,7 @@ func (a *accountIdle) idleOnce() error {
 	if err != nil {
 		return err
 	}
-	if a.resync(selectData.NumMessages, uint32(selectData.UIDNext)) {
+	if a.resync(selectData.NumMessages, uint32(selectData.UIDNext), selectData.UIDValidity) {
 		wake()
 	}
 
@@ -286,7 +289,7 @@ func (a *accountIdle) idleOnce() error {
 // setExists records an EXISTS count and reports whether it exceeds the
 // tracked one. UIDNEXT is advanced by the same amount: it is not resent
 // during IDLE, and UIDs grow by at least one per message, so the estimate
-// never exceeds the server's value and a reconnect cannot miss mail.
+// never exceeds the server's value and a reconnect does not miss mail.
 func (a *accountIdle) setExists(n uint32) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -300,10 +303,11 @@ func (a *accountIdle) setExists(n uint32) bool {
 
 // resync adopts a fresh SELECT's counters and reports whether UIDNEXT moved
 // past the previous session's, meaning mail arrived while disconnected.
-func (a *accountIdle) resync(exists, uidNext uint32) bool {
+func (a *accountIdle) resync(exists, uidNext, uidValidity uint32) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	grew := a.uidNext != 0 && uidNext > a.uidNext
+	grew := a.uidNext != 0 && uidValidity == a.uidValidity && uidNext > a.uidNext
+	a.uidValidity = uidValidity
 	a.exists = exists
 	a.uidNext = uidNext
 	return grew
