@@ -55,6 +55,10 @@ type Store struct {
 	Emails       []fetcher.Email
 	EmailsByAcct map[string][]fetcher.Email
 	FolderEmails map[string][]fetcher.Email
+
+	// mirrorFolder is the folder Emails and EmailsByAcct mirror, as of the
+	// last SetFolder.
+	mirrorFolder string
 }
 
 func NewStore() *Store {
@@ -77,6 +81,7 @@ func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
 		s.FolderEmails = make(map[string][]fetcher.Email)
 	}
 	s.FolderEmails[folderName] = emails
+	s.mirrorFolder = folderName
 	s.EmailsByAcct = make(map[string][]fetcher.Email)
 	for _, e := range emails {
 		s.EmailsByAcct[e.AccountID] = append(s.EmailsByAcct[e.AccountID], e)
@@ -175,56 +180,40 @@ func (s *Store) AddEmailToStoresIfMissing(email fetcher.Email, _ tui.MailboxKind
 	s.Emails = FlattenAndSort(s.EmailsByAcct)
 }
 
-func (s *Store) MarkEmailAsReadInStores(uid uint32, accountID string) {
-	for i := range s.Emails {
-		if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
-			s.Emails[i].IsRead = true
-			break
-		}
-	}
-	if emails, ok := s.EmailsByAcct[accountID]; ok {
-		for i := range emails {
-			if emails[i].UID == uid {
-				emails[i].IsRead = true
-				break
-			}
-		}
-	}
-	for folderName, folderEmails := range s.FolderEmails {
-		for i := range folderEmails {
-			if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
-				folderEmails[i].IsRead = true
-				s.FolderEmails[folderName] = folderEmails
-				SaveFolderEmailsAsync(folderName, folderEmails)
-				break
-			}
-		}
-	}
+// MarkEmailAsReadInStores marks the email in folder read. UIDs are only unique
+// per folder, so only that folder's list, and the mirrors while they show it,
+// change.
+func (s *Store) MarkEmailAsReadInStores(uid uint32, accountID, folder string) {
+	s.setRead(uid, accountID, folder, true)
 }
 
-func (s *Store) MarkEmailAsUnreadInStores(uid uint32, accountID string) {
-	for i := range s.Emails {
-		if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
-			s.Emails[i].IsRead = false
-			break
+// MarkEmailAsUnreadInStores is MarkEmailAsReadInStores for marking unread.
+func (s *Store) MarkEmailAsUnreadInStores(uid uint32, accountID, folder string) {
+	s.setRead(uid, accountID, folder, false)
+}
+
+func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
+	if s.mirrorFolder == folder {
+		for i := range s.Emails {
+			if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
+				s.Emails[i].IsRead = read
+				break
+			}
 		}
-	}
-	if emails, ok := s.EmailsByAcct[accountID]; ok {
+		emails := s.EmailsByAcct[accountID]
 		for i := range emails {
 			if emails[i].UID == uid {
-				emails[i].IsRead = false
+				emails[i].IsRead = read
 				break
 			}
 		}
 	}
-	for folderName, folderEmails := range s.FolderEmails {
-		for i := range folderEmails {
-			if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
-				folderEmails[i].IsRead = false
-				s.FolderEmails[folderName] = folderEmails
-				SaveFolderEmailsAsync(folderName, folderEmails)
-				break
-			}
+	folderEmails := s.FolderEmails[folder]
+	for i := range folderEmails {
+		if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
+			folderEmails[i].IsRead = read
+			SaveFolderEmailsAsync(folder, folderEmails)
+			break
 		}
 	}
 }

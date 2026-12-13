@@ -141,3 +141,87 @@ func TestSaveFolderEmailsAsyncNewestWins(t *testing.T) {
 		t.Fatalf("stale snapshot overwrote newest: %d emails", got)
 	}
 }
+
+// newStoreWithSameUID holds UID 5 of account "a" with the given read state in
+// INBOX and in Trash, the mirrors (Emails, EmailsByAcct) showing mirrored.
+func newStoreWithSameUID(t *testing.T, mirrored string, isRead bool) *Store {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Cleanup(WaitForBackgroundWrites)
+	s := NewStore()
+	for _, folder := range []string{"INBOX", "Trash"} {
+		if folder != mirrored {
+			s.SetFolder(folder, []fetcher.Email{{UID: 5, AccountID: "a", IsRead: isRead}})
+		}
+	}
+	s.SetFolder(mirrored, []fetcher.Email{{UID: 5, AccountID: "a", IsRead: isRead}})
+	return s
+}
+
+// requireFolderRead checks the read state of UID 5 in folder's own list.
+func requireFolderRead(t *testing.T, s *Store, folder string, want bool) {
+	t.Helper()
+	if got := s.FolderEmails[folder][0].IsRead; got != want {
+		t.Errorf("%s: IsRead = %v, want %v", folder, got, want)
+	}
+}
+
+// requireMirrorsRead checks the read state of UID 5 in the mirrors.
+func requireMirrorsRead(t *testing.T, s *Store, want bool) {
+	t.Helper()
+	if got := s.Emails[0].IsRead; got != want {
+		t.Errorf("Emails: IsRead = %v, want %v", got, want)
+	}
+	if got := s.EmailsByAcct["a"][0].IsRead; got != want {
+		t.Errorf("EmailsByAcct: IsRead = %v, want %v", got, want)
+	}
+}
+
+func TestMarkReadLeavesTheSameUIDInOtherFoldersAlone(t *testing.T) {
+	s := newStoreWithSameUID(t, "Trash", false)
+	s.MarkEmailAsReadInStores(5, "a", "INBOX")
+	WaitForBackgroundWrites()
+
+	requireFolderRead(t, s, "INBOX", true)
+	requireFolderRead(t, s, "Trash", false)
+	requireMirrorsRead(t, s, false)
+	if got := LoadFolderEmailsFromCache("Trash"); len(got) != 0 {
+		t.Errorf("the cache of Trash was written: %+v", got)
+	}
+	if got := LoadFolderEmailsFromCache("INBOX"); len(got) != 1 || !got[0].IsRead {
+		t.Errorf("the cache of INBOX = %+v, want the email read", got)
+	}
+}
+
+func TestMarkReadUpdatesTheMirrorsOfItsFolder(t *testing.T) {
+	s := newStoreWithSameUID(t, "INBOX", false)
+	s.MarkEmailAsReadInStores(5, "a", "INBOX")
+
+	requireFolderRead(t, s, "INBOX", true)
+	requireFolderRead(t, s, "Trash", false)
+	requireMirrorsRead(t, s, true)
+}
+
+func TestMarkUnreadLeavesTheSameUIDInOtherFoldersAlone(t *testing.T) {
+	s := newStoreWithSameUID(t, "Trash", true)
+	s.MarkEmailAsUnreadInStores(5, "a", "INBOX")
+	WaitForBackgroundWrites()
+
+	requireFolderRead(t, s, "INBOX", false)
+	requireFolderRead(t, s, "Trash", true)
+	requireMirrorsRead(t, s, true)
+	if got := LoadFolderEmailsFromCache("Trash"); len(got) != 0 {
+		t.Errorf("the cache of Trash was written: %+v", got)
+	}
+}
+
+func TestMarkUnreadUpdatesTheMirrorsOfItsFolder(t *testing.T) {
+	s := newStoreWithSameUID(t, "INBOX", true)
+	s.MarkEmailAsUnreadInStores(5, "a", "INBOX")
+
+	requireFolderRead(t, s, "INBOX", false)
+	requireFolderRead(t, s, "Trash", true)
+	requireMirrorsRead(t, s, false)
+}

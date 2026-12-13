@@ -1110,11 +1110,11 @@ func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
 	return tea.Batch(m.fetchFolder(folderName), m.pluginNotifyCmd())
 }
 
-func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, folder string, suppress bool) tea.Cmd {
-	if suppress {
+func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, folder string, skip bool) tea.Cmd {
+	if skip {
 		return nil
 	}
-	m.store.MarkEmailAsReadInStores(uid, accountID)
+	m.store.MarkEmailAsReadInStores(uid, accountID, folder)
 	listCmd := m.markInboxRowRead(uid, accountID)
 	account := m.config.GetAccountByID(accountID)
 	if account != nil {
@@ -2308,7 +2308,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.current = m.folderInbox
 			m.updateCurrentWindowSize()
 			folderName := cmp.Or(ev.GetFolder(), m.folderName())
-			markReadCmd := m.markEmailReadAndQueue(email.AccountID, email.UID, folderName, false)
+			markReadCmd := m.markEmailReadAndQueue(email.AccountID, email.UID, folderName, email.IsRead)
 			return m, tea.Batch(append(m.pluginFlagCmds(), markReadCmd, func() tea.Msg {
 				return tui.UpdatePreviewMsg{UID: email.UID, AccountID: email.AccountID, Folder: folderName}
 			})...)
@@ -2558,7 +2558,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.config.EnableSplitPane && m.folderInbox != nil {
 			m.folderInbox.OpenSplitPreview(msg.UID, msg.AccountID, email)
 			m.current = m.folderInbox
-			cmd = m.markEmailReadAndQueue(msg.AccountID, msg.UID, folderName, suppressRead)
+			cmd = m.markEmailReadAndQueue(msg.AccountID, msg.UID, folderName, suppressRead || email.IsRead)
 			return m, tea.Batch(append(m.pluginFlagCmds(), cmd, func() tea.Msg {
 				return tui.UpdatePreviewMsg{UID: msg.UID, AccountID: msg.AccountID, Folder: folderName}
 			})...)
@@ -2640,7 +2640,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		var markReadCmd tea.Cmd
 		pluginSuppressed := m.plugins != nil && m.plugins.TakeAutoReadSuppressed()
 		if !email.IsRead && !pluginSuppressed {
-			m.store.MarkEmailAsReadInStores(msg.UID, msg.AccountID)
+			m.store.MarkEmailAsReadInStores(msg.UID, msg.AccountID, bodyFolder)
 			rowCmd := m.markInboxRowRead(msg.UID, msg.AccountID)
 			account := m.config.GetAccountByID(msg.AccountID)
 			if account != nil {
@@ -3269,17 +3269,19 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, tea.Batch(flushCmd, m.actionManager.StartActionGracePeriod(pa, notice))
 
 	case tui.EmailMarkedReadMsg:
+		m.syncUnreadBadge()
 		if msg.Err != nil {
 			log.Printf("Error marking email as read: %v", msg.Err)
+			return m, m.showErrorCmd(fmt.Sprintf("Could not mark the email as read: %v", msg.Err))
 		}
-		m.syncUnreadBadge()
 		return m, nil
 
 	case tui.EmailMarkedUnreadMsg:
+		m.syncUnreadBadge()
 		if msg.Err != nil {
 			log.Printf("Error marking email as unread: %v", msg.Err)
+			return m, m.showErrorCmd(fmt.Sprintf("Could not mark the email as unread: %v", msg.Err))
 		}
-		m.syncUnreadBadge()
 		return m, nil
 
 	case tui.EmailActionDoneMsg:
