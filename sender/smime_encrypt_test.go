@@ -1,6 +1,7 @@
 package sender
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/floatpane/matcha/config"
 	"go.mozilla.org/pkcs7"
 )
@@ -138,6 +141,45 @@ func TestBuildEmail_SMIMESignEncryptMultipart(t *testing.T) {
 	for _, want := range []string{"multipart/signed", "bold", `filename="report.txt"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("decrypted entity missing %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestBuildEmail_SMIMEEncryptWithPGPSignStaysEncrypted: PGP-signing an
+// S/MIME-encrypted email must sign the encrypted message, never the
+// plaintext it was built from.
+func TestBuildEmail_SMIMEEncryptWithPGPSignStaysEncrypted(t *testing.T) {
+	acct, _, _ := newSMIMETestAccount(t)
+	entity, err := openpgp.NewEntity("Test", "", smimeTestEmail, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key bytes.Buffer
+	w, err := armor.Encode(&key, openpgp.PrivateKeyType, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entity.SerializePrivate(w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	acct.PGPPrivateKey = filepath.Join(t.TempDir(), "key.asc")
+	if err := os.WriteFile(acct.PGPPrivateKey, key.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, body := range map[string]string{"multipart": "**secret** words", "plaintext": "secret words"} {
+		raw, err := BuildEmail(acct, []string{smimeTestEmail}, nil, nil, "subj", body, "", nil, nil, "", nil, false, true, true, false)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(string(raw), "secret") {
+			t.Errorf("%s: the body was sent in clear:\n%s", name, raw)
+		}
+		if !strings.Contains(string(raw), "application/pkcs7-mime") || !strings.Contains(string(raw), "Subject: subj") {
+			t.Errorf("%s: the S/MIME envelope or the headers are missing:\n%s", name, raw)
 		}
 	}
 }
