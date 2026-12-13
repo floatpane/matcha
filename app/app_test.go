@@ -530,11 +530,25 @@ func TestConnectingToDaemonReloadsItsConfig(t *testing.T) {
 			startCmds(cmd)
 
 			eventually(t, "the reload count settles", func() bool { return fake.reloadCount() == tc.want })
+			// Sending reports the same service ready again: no second reload.
+			_, cmd = m.Update(serviceReadyMsg{svc: m.service})
+			startCmds(cmd)
 			time.Sleep(50 * time.Millisecond)
 			if got := fake.reloadCount(); got != tc.want {
 				t.Fatalf("%d config reloads, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSettingsSavedWithoutServiceMarkTheDaemonStale: with no service to tell,
+// saved settings must reach the daemon on the next connection.
+func TestSettingsSavedWithoutServiceMarkTheDaemonStale(t *testing.T) {
+	m := newConfiguredModel(t)
+	m.daemonMayBeStale = false
+	m.reloadService()
+	if !m.daemonMayBeStale {
+		t.Fatal("settings saved with no service did not mark the daemon for a reload")
 	}
 }
 
