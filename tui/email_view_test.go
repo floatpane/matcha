@@ -1444,4 +1444,16 @@ func TestEmailViewActionsCarryItsFolder(t *testing.T) {
 			t.Fatalf("%s carries folder %q, want Trash", name, folder)
 		}
 	}
+
+	ev := NewEmailView(layoutEmailWithExtras(), 0, 100, 30, MailboxInbox, true)
+	ev.SetFolder("Trash")
+	if fwd, ok := ev.handleComposeAction(config.Keybinds.Email.Forward); !ok || fwd.(ForwardEmailMsg).Folder != "Trash" {
+		t.Fatalf("forward = %+v, want folder Trash", fwd)
+	}
+	if len(ev.email.Attachments) == 0 {
+		t.Fatal("the test email has no attachment")
+	}
+	if dl, ok := ev.downloadAttachmentCmd()().(DownloadAttachmentMsg); !ok || dl.Folder != "Trash" {
+		t.Fatalf("download = %+v, want folder Trash", dl)
+	}
 }

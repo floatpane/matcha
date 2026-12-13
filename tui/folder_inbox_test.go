@@ -948,8 +948,9 @@ func TestFolderInboxActionsKeepTheFolderTheyWereIssuedIn(t *testing.T) {
 	}
 }
 
-// TestFolderInboxMoveOverlayCapturesItsSource: the move command runs after
-// the overlay state is cleared, so it must not read that state lazily.
+// TestFolderInboxMoveOverlayCapturesItsSource: the move command runs on
+// another goroutine, by when a later move may have overwritten the overlay
+// state, so it must not read that state lazily.
 func TestFolderInboxMoveOverlayCapturesItsSource(t *testing.T) {
 	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
 	for _, batch := range []bool{false, true} {

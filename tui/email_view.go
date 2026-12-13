@@ -306,7 +306,7 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	case kb.Email.ReplyAll:
 		return ReplyAllEmailMsg{Email: m.email}, true
 	case kb.Email.Forward:
-		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox}, true
+		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
 	}
 	return nil, false
 }
@@ -420,6 +420,7 @@ func (m *EmailView) downloadAttachmentCmd() tea.Cmd {
 		AccountID: m.accountID,
 		Mailbox:   m.mailbox,
 		Encoding:  selected.Encoding,
+		Folder:    m.folder,
 	}
 	return func() tea.Msg { return msg }
 }

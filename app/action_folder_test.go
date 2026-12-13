@@ -193,3 +193,24 @@ func TestPreviewRequestFetchesFromItsFolder(t *testing.T) {
 		t.Fatalf("preview request issued %+v, want the cached INBOX body", msgs[0])
 	}
 }
+
+// TestUndoInTheActionsFolderRestoresItsOwnEmails: an action handled while
+// another folder was shown, then undone back in its own folder, must leave
+// the stores mirroring that folder, not the one shown when it was handled.
+func TestUndoInTheActionsFolderRestoresItsOwnEmails(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "INBOX"})
+	m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := m.folderInbox.GetCurrentFolder(); got != "INBOX" {
+		t.Fatalf("the list shows %q, want INBOX", got)
+	}
+	m.fetchCurrentFolderEmails("INBOX")
+	m.actionManager.RestorePendingAction()
+
+	if len(m.store.Emails) != 1 || m.store.Emails[0].Subject != "inbox mail" {
+		t.Fatalf("after undo in INBOX the store holds %+v, want INBOX's one email", m.store.Emails)
+	}
+	if got := m.store.GetEmailByUIDAndAccount(5, "a"); got == nil || got.Subject != "inbox mail" {
+		t.Fatalf("UID 5 resolves to %+v, want INBOX's email", got)
+	}
+}

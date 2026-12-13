@@ -2830,7 +2830,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			accountID = m.config.GetFirstAccount().ID
 		}
 		msg.AccountID = accountID
-		cmd := send.LoadForwardAttachmentsCmd(m.config, msg, m.folderName())
+		cmd := send.LoadForwardAttachmentsCmd(m.config, msg, cmp.Or(msg.Folder, m.folderName()))
 		return m, tea.Batch(cmd, m.showInfoCmd("Loading attachments to forward..."))
 
 	case tui.ForwardReadyMsg:

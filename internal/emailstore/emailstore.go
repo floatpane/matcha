@@ -37,8 +37,6 @@ type PendingAction struct {
 	FolderName string
 	DestFolder string
 	Mailbox    tui.MailboxKind
-	EmailsSnap []fetcher.Email
-	AcctSnap   []fetcher.Email
 	FolderSnap []fetcher.Email
 }
 
@@ -67,22 +65,11 @@ func NewStore() *Store {
 	}
 }
 
-func (s *Store) CloneAccount(accountID string) []fetcher.Email {
-	if s.EmailsByAcct == nil {
-		return nil
-	}
-	return slices.Clone(s.EmailsByAcct[accountID])
-}
-
 func (s *Store) CloneFolder(folderName string) []fetcher.Email {
 	if s.FolderEmails == nil {
 		return nil
 	}
 	return slices.Clone(s.FolderEmails[folderName])
-}
-
-func (s *Store) CloneEmails() []fetcher.Email {
-	return slices.Clone(s.Emails)
 }
 
 func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
@@ -453,7 +440,7 @@ func LoadFolderEmailsFromCache(folderName string) []fetcher.Email {
 	return CacheToEmails(cached)
 }
 
-func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, emailsSnap, acctSnap, folderSnap []fetcher.Email) *PendingAction {
+func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, folderSnap []fetcher.Email) *PendingAction {
 	return &PendingAction{
 		JobID:      fmt.Sprintf("action-%d", time.Now().UnixNano()),
 		Kind:       kind,
@@ -462,8 +449,6 @@ func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uin
 		FolderName: folderName,
 		DestFolder: destFolder,
 		Mailbox:    mailbox,
-		EmailsSnap: emailsSnap,
-		AcctSnap:   acctSnap,
 		FolderSnap: folderSnap,
 	}
 }

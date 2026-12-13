@@ -294,6 +294,7 @@ type ForwardEmailMsg struct {
 	Email     fetcher.Email
 	AccountID string
 	Mailbox   MailboxKind
+	Folder    string // see ViewEmailMsg.Folder
 }
 
 // ForwardReadyMsg opens a composer with the original message attached.
