@@ -21,6 +21,7 @@ Your selection is saved to `config.json` and persists across sessions.
 | **Ocean**            | Cool blue palette                                                       |
 | **Peach**            | Warm orange and peach tones                                             |
 | **Catppuccin Mocha** | Based on the popular [Catppuccin](https://catppuccin.com/) color scheme |
+| **Dracula**          | Based on the popular [Dracula](https://draculatheme.com/) color scheme  |
 
 ## Custom Themes
 
@@ -28,11 +29,11 @@ You can create your own themes by adding JSON files to `~/.config/matcha/themes/
 
 ### Example Custom Theme
 
-Create a file like `~/.config/matcha/themes/dracula.json`:
+Create a file like `~/.config/matcha/themes/my-theme.json`:
 
 ```json
 {
-  "name": "Dracula",
+  "name": "My Theme",
   "accent": "#BD93F9",
   "accent_dark": "#6272A4",
   "accent_text": "#F8F8F2",
@@ -83,7 +84,7 @@ These keys can be left out. When they are missing, empty or not a valid color, M
 
 ```json
 {
-  "name": "Dracula",
+  "name": "My Theme",
   "accent": "#BD93F9",
   "border": "#44475A",
   "selection_bg": "#44475A",

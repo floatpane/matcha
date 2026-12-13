@@ -201,6 +201,23 @@ var CatppuccinMocha = Theme{
 	Contrast:   lipgloss.Color("#1E1E2E"),
 }
 
+var Dracula = Theme{
+	Name:       "Dracula",
+	Accent:     lipgloss.Color("#BD93F9"),
+	AccentDark: lipgloss.Color("#6272A4"),
+	AccentText: lipgloss.Color("#F8F8F2"),
+	Secondary:  lipgloss.Color("#6272A4"),
+	SubtleText: lipgloss.Color("#6272A4"),
+	MutedText:  lipgloss.Color("#F8F8F2"),
+	DimText:    lipgloss.Color("#F8F8F2"),
+	Danger:     lipgloss.Color("#FF5555"),
+	Warning:    lipgloss.Color("#FFB86C"),
+	Tip:        lipgloss.Color("#F1FA8C"),
+	Link:       lipgloss.Color("#8BE9FD"),
+	Directory:  lipgloss.Color("#BD93F9"),
+	Contrast:   lipgloss.Color("#282A36"),
+}
+
 var Native = Theme{
 	Name:       "Native",
 	Accent:     lipgloss.Color("42"),
@@ -227,6 +244,7 @@ var BuiltinThemes = []Theme{
 	Ocean,
 	Peach,
 	CatppuccinMocha,
+	Dracula,
 }
 
 // ActiveTheme is the currently active theme used for styling.
