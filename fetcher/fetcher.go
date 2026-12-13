@@ -853,9 +853,16 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		return decodeAttachmentData(rawBytes, encoding)
 	}
 
+	// The sender comes from the From header, not ENVELOPE: iCloud can send
+	// envelopes go-imap cannot parse, which drops the connection (#1797).
+	fromSection := &imap.FetchItemBodySection{
+		Specifier:    imap.PartSpecifierHeader,
+		HeaderFields: []string{"From"},
+		Peek:         true,
+	}
 	fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
 		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
-		Envelope:      true,
+		BodySection:   []*imap.FetchItemBodySection{fromSection},
 	})
 	bsMsgs, err := fetchCmd.Collect()
 	if err != nil {
@@ -874,8 +881,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	msg := bsMsgs[0]
 
 	var senderEmail string
-	if msg.Envelope != nil && len(msg.Envelope.From) > 0 {
-		senderEmail = msg.Envelope.From[0].Addr()
+	if from := envelopeFromHeader(msg.FindBodySection(fromSection)).From; len(from) > 0 {
+		senderEmail = from[0].Addr()
 	}
 
 	var plainPartID, plainPartEncoding string
