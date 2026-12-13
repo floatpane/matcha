@@ -384,6 +384,11 @@ func (d *Daemon) handleQueueEmail(_ context.Context, _ *daemonrpc.Conn, params j
 		SendAt: time.Now().Add(time.Duration(args.DelaySeconds) * time.Second),
 	}
 
+	if err := saveOutboxEntry(entry); err != nil {
+		// Still sent from memory, but lost if the daemon exits first.
+		log.Printf("daemon: could not persist queued email %s: %v", id, err)
+	}
+
 	d.outboxMu.Lock()
 	d.outbox[id] = entry
 	d.outboxMu.Unlock()
@@ -409,6 +414,7 @@ func (d *Daemon) handleCancelEmail(_ context.Context, _ *daemonrpc.Conn, params 
 	if !exists {
 		return nil, fmt.Errorf("job %s not found", args.JobID)
 	}
+	removeOutboxEntry(args.JobID)
 
 	log.Printf("daemon: cancelled email %s", args.JobID)
 	return true, nil

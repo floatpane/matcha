@@ -24,7 +24,7 @@ func (s *stubService) CancelEmail(string) error           { return nil }
 func (s *stubService) Subscribe(string, string) error     { return nil }
 func (s *stubService) Unsubscribe(string, string) error   { return nil }
 func (s *stubService) RefreshFolder(string, string) error { return nil }
-func (s *stubService) QueueEmail(string, []string, []string, []string, string, string, string, map[string][]byte, map[string][]byte, string, []string, bool, bool, bool, bool, int, []byte) (string, error) {
+func (s *stubService) QueueEmail(string, []string, []string, []string, string, string, string, map[string][]byte, map[string][]byte, string, []string, bool, bool, bool, bool, int, []byte, string) (string, error) {
 	s.queued.Add(1)
 	return "job", nil
 }
@@ -44,7 +44,7 @@ func TestStartServiceDoesNotBlock(t *testing.T) {
 	// Operations wait for the connection instead of failing.
 	done := make(chan string)
 	go func() {
-		id, _ := s.QueueEmail("a", nil, nil, nil, "", "", "", nil, nil, "", nil, false, false, false, false, 0, nil)
+		id, _ := s.QueueEmail("a", nil, nil, nil, "", "", "", nil, nil, "", nil, false, false, false, false, 0, nil, "")
 		done <- id
 	}()
 	select {
