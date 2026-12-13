@@ -38,6 +38,16 @@ import (
 	"go.mozilla.org/pkcs7"
 )
 
+// requireEncrypted mirrors smtp.PlainAuth: credentials may only be sent over
+// TLS, or to a local server. Without TLS nothing in server can be trusted,
+// since an attacker may have stripped STARTTLS from the EHLO reply.
+func requireEncrypted(server *smtp.ServerInfo) error {
+	if server.TLS || server.Name == "localhost" || server.Name == "127.0.0.1" || server.Name == "::1" {
+		return nil
+	}
+	return errors.New("unencrypted connection")
+}
+
 // xoauth2Auth implements the SMTP XOAUTH2 authentication mechanism for OAuth2.
 // See https://developers.google.com/gmail/imap/xoauth2-protocol
 type xoauth2Auth struct {
@@ -45,6 +55,9 @@ type xoauth2Auth struct {
 }
 
 func (a *xoauth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if err := requireEncrypted(server); err != nil {
+		return "", nil, err
+	}
 	resp := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", a.username, a.token)
 	return "XOAUTH2", []byte(resp), nil
 }
@@ -64,6 +77,9 @@ type loginAuth struct {
 }
 
 func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if err := requireEncrypted(server); err != nil {
+		return "", nil, err
+	}
 	return "LOGIN", nil, nil
 }
 
