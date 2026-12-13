@@ -211,6 +211,7 @@ type fakeService struct {
 	queued       int
 	draftIDs     []string
 	listens      int
+	reloads      int
 }
 
 func newFakeService(daemon bool) *fakeService {
@@ -264,7 +265,18 @@ func (f *fakeService) Close() error {
 	f.closed++
 	return nil
 }
-func (f *fakeService) ReloadConfig() error { return nil }
+func (f *fakeService) ReloadConfig() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reloads++
+	return nil
+}
+
+func (f *fakeService) reloadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reloads
+}
 
 func (f *fakeService) snapshot() (subs, unsubs []string, closed int) {
 	f.mu.Lock()
@@ -503,6 +515,49 @@ func TestOpeningInboxDoesNotWaitForTheService(t *testing.T) {
 	m.Update(serviceReadyMsg{svc: m.service})
 	if _, listens := fake.counts(); listens != 1 {
 		t.Fatalf("%d event listeners after a second ready message, want 1", listens)
+	}
+}
+
+// The daemon outlives app sessions, so it may hold settings from before they
+// were changed on the home or settings screens; connecting makes it re-read them.
+func TestConnectingToDaemonReloadsItsConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		daemon bool
+		want   int
+	}{{"daemon", true, 1}, {"direct", false, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeService(tc.daemon)
+			release := useSlowService(t, fake)
+			m := newConfiguredModel(t)
+
+			cmd := updateQuickly(t, m, tui.GoToInboxMsg{})
+			msgs := startCmds(cmd)
+			release()
+			ready := awaitMsg[serviceReadyMsg](t, msgs, nil)
+			_, cmd = m.Update(ready)
+			startCmds(cmd)
+
+			eventually(t, "the reload count settles", func() bool { return fake.reloadCount() == tc.want })
+			// Sending reports the same service ready again: no second reload.
+			_, cmd = m.Update(serviceReadyMsg{svc: m.service})
+			startCmds(cmd)
+			time.Sleep(50 * time.Millisecond)
+			if got := fake.reloadCount(); got != tc.want {
+				t.Fatalf("%d config reloads, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsSavedWithoutServiceMarkTheDaemonStale: with no service to tell,
+// saved settings must reach the daemon on the next connection.
+func TestSettingsSavedWithoutServiceMarkTheDaemonStale(t *testing.T) {
+	m := newConfiguredModel(t)
+	m.daemonMayBeStale = false
+	m.reloadService()
+	if !m.daemonMayBeStale {
+		t.Fatal("settings saved with no service did not mark the daemon for a reload")
 	}
 }
 

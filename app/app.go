@@ -211,6 +211,10 @@ type Model struct {
 	// inboxOpen is set from entering the inbox until the service is shut
 	// down (esc to the menu); only then do folders get watched.
 	inboxOpen bool
+	// daemonMayBeStale is set while a running daemon may hold older settings
+	// than the disk: at start (it outlives the app) and after settings were
+	// saved with no service to tell. The next daemon connection reloads them.
+	daemonMayBeStale bool
 
 	// sendsInFlight holds, by send id, the composer of each email whose
 	// send command has not reported back yet (nil for other senders).
@@ -240,21 +244,22 @@ func NewModel(cfg *config.Config, mailtoURL *url.URL, plugins *plugin.Manager, s
 	idleUpdates := make(chan fetcher.IdleUpdate, 16)
 	store := emailstore.NewStore()
 	m := &Model{
-		config:        cfg,
-		plugins:       plugins,
-		store:         store,
-		idleUpdates:   idleUpdates,
-		idleWatcher:   fetcher.NewIdleWatcher(idleUpdates),
-		providers:     make(map[string]backend.Provider),
-		mailtoURL:     mailtoURL,
-		showLogPanel:  showLogPanel,
-		logCh:         logCh,
-		logPanel:      logPanel,
-		palette:       palette.New(),
-		graphics:      tui.NewGraphicsPainter(),
-		subs:          newFolderSubscriptions(),
-		actionManager: emailactions.NewManager(emailactions.Dependencies{Config: cfg}, store, nil),
-		pluginBridge:  pluginbridge.NewManager(plugins, store, cfg, nil),
+		config:           cfg,
+		plugins:          plugins,
+		store:            store,
+		idleUpdates:      idleUpdates,
+		idleWatcher:      fetcher.NewIdleWatcher(idleUpdates),
+		providers:        make(map[string]backend.Provider),
+		mailtoURL:        mailtoURL,
+		showLogPanel:     showLogPanel,
+		logCh:            logCh,
+		logPanel:         logPanel,
+		palette:          palette.New(),
+		graphics:         tui.NewGraphicsPainter(),
+		subs:             newFolderSubscriptions(),
+		daemonMayBeStale: true,
+		actionManager:    emailactions.NewManager(emailactions.Dependencies{Config: cfg}, store, nil),
+		pluginBridge:     pluginbridge.NewManager(plugins, store, cfg, nil),
 	}
 
 	m.updateCurrentFromConfig(cfg, mailtoURL)
@@ -985,6 +990,8 @@ func (m *Model) reloadService() {
 				log.Printf("config reload: %v", err)
 			}
 		}()
+	} else {
+		m.daemonMayBeStale = true
 	}
 	// Without the daemon, IDLE runs here on a copy of the old settings.
 	m.forgetDirectWatches()
@@ -1837,6 +1844,16 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case serviceReadyMsg:
 		if msg.svc != m.service {
 			return m, nil // shut down while it was starting
+		}
+		if msg.svc.IsDaemon() && m.daemonMayBeStale {
+			// The daemon may predate settings saved while there was no
+			// service to tell; make it re-read them from disk.
+			m.daemonMayBeStale = false
+			go func() {
+				if err := msg.svc.ReloadConfig(); err != nil {
+					log.Printf("config reload: %v", err)
+				}
+			}()
 		}
 		if m.inboxOpen && m.folderInbox != nil {
 			return m, m.watchFolder(m.folderInbox.GetCurrentFolder())
