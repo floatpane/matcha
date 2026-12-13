@@ -13,18 +13,32 @@ import (
 	"github.com/floatpane/matcha/tui"
 )
 
-// useFetchRecorder replaces the folder fetch with one that records the folders
-// it was asked for and does nothing else.
-func useFetchRecorder(t *testing.T) *[]string {
+// fetchStartedMsg is what a recorded fetch reports when it runs.
+type fetchStartedMsg struct{ folder string }
+
+// useFetchRecorder replaces the folder fetch with one that only reports that
+// it ran.
+func useFetchRecorder(t *testing.T) {
 	t.Helper()
-	var fetched []string
 	previous := fetchFolderEmails
 	fetchFolderEmails = func(_ *config.Config, folder string) tea.Cmd {
-		fetched = append(fetched, folder)
-		return func() tea.Msg { return nil }
+		return func() tea.Msg { return fetchStartedMsg{folder} }
 	}
 	t.Cleanup(func() { fetchFolderEmails = previous })
-	return &fetched
+}
+
+// started runs cmds and counts the folder fetches among what they do, so a
+// fetch only counts when the command that starts it is handed back.
+func started(cmds ...tea.Cmd) int {
+	n := 0
+	for _, cmd := range cmds {
+		for _, msg := range runBatch(cmd) {
+			if _, ok := msg.(fetchStartedMsg); ok {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func newFetchTestModel(t *testing.T) *Model {
@@ -52,90 +66,97 @@ func daemonEvent(t *testing.T, typ string, data any) *daemonrpc.Event {
 
 func TestDaemonNewMailDoesNotFetchTheShownFolder(t *testing.T) {
 	useFreshHome(t)
-	fetched := useFetchRecorder(t)
+	useFetchRecorder(t)
 	m := newFetchTestModel(t)
 
-	m.handleDaemonEvent(daemonEvent(t, daemonrpc.EventNewMail, daemonrpc.NewMailEvent{AccountID: "a", Folder: "INBOX"}))
-	if len(*fetched) != 0 {
-		t.Fatalf("new mail started %d fetches (%v), want none: the sync that follows fetches", len(*fetched), *fetched)
+	newMail := daemonEvent(t, daemonrpc.EventNewMail, daemonrpc.NewMailEvent{AccountID: "a", Folder: "INBOX"})
+	if n := started(m.handleDaemonEvent(newMail)...); n != 0 {
+		t.Fatalf("new mail started %d fetches, want none: the sync that follows fetches", n)
 	}
 }
 
 func TestSyncCompleteWhileFetchingQueuesOneFollowUp(t *testing.T) {
 	useFreshHome(t)
-	fetched := useFetchRecorder(t)
+	useFetchRecorder(t)
 	m := newFetchTestModel(t)
 	sync := daemonEvent(t, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX"})
 
-	m.handleDaemonEvent(sync)
-	m.handleDaemonEvent(sync)
-	m.handleDaemonEvent(sync)
-	if len(*fetched) != 1 {
-		t.Fatalf("%d fetches of INBOX ran at once, want 1", len(*fetched))
+	n := started(m.handleDaemonEvent(sync)...)
+	n += started(m.handleDaemonEvent(sync)...)
+	n += started(m.handleDaemonEvent(sync)...)
+	if n != 1 {
+		t.Fatalf("%d fetches of INBOX ran at once, want 1", n)
 	}
 
-	_, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"})
-	runBatch(cmd)
-	if len(*fetched) != 2 {
-		t.Fatalf("%d fetches after the first result, want exactly 1 follow-up (2 in all)", len(*fetched))
+	if _, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"}); started(cmd) != 1 {
+		t.Fatal("the first result did not start exactly 1 follow-up")
 	}
-
-	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"})
-	if len(*fetched) != 2 {
-		t.Fatalf("%d fetches after the follow-up result, want no more than 2", len(*fetched))
+	if _, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"}); started(cmd) != 0 {
+		t.Fatal("the follow-up's result started another fetch")
 	}
-
-	m.handleDaemonEvent(sync)
-	if len(*fetched) != 3 {
-		t.Fatalf("%d fetches after the folder went idle, want a new one (3 in all)", len(*fetched))
+	if n := started(m.handleDaemonEvent(sync)...); n != 1 {
+		t.Fatalf("%d fetches after the folder went idle, want a new one", n)
 	}
 }
 
 func TestFetchResultStartsFollowUpWithoutFolderScreen(t *testing.T) {
 	useFreshHome(t)
-	fetched := useFetchRecorder(t)
+	useFetchRecorder(t)
 	m := newFetchTestModel(t)
 	sync := daemonEvent(t, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX"})
-	m.handleDaemonEvent(sync)
-	m.handleDaemonEvent(sync)
-	if len(*fetched) != 1 {
-		t.Fatalf("%d fetches at once, want 1", len(*fetched))
+	if n := started(m.handleDaemonEvent(sync)...) + started(m.handleDaemonEvent(sync)...); n != 1 {
+		t.Fatalf("%d fetches at once, want 1", n)
 	}
 
 	m.folderInbox = nil
-	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"})
-	if len(*fetched) != 2 {
-		t.Fatalf("%d fetches, want the queued follow-up to start even without a folder screen (2)", len(*fetched))
+	if _, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"}); started(cmd) != 1 {
+		t.Fatal("the queued follow-up did not start without a folder screen")
+	}
+}
+
+func TestFetchResultForAnotherFolderStartsItsFollowUp(t *testing.T) {
+	useFreshHome(t)
+	useFetchRecorder(t)
+	m := newFetchTestModel(t)
+	sync := daemonEvent(t, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX"})
+	started(m.handleDaemonEvent(sync)...)
+	started(m.handleDaemonEvent(sync)...)
+
+	if _, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX", Errors: map[string]error{"a": nil}}); started(cmd) != 1 {
+		t.Fatal("the queued follow-up did not start")
+	}
+	m.folderInbox = tui.NewFolderInbox([]string{"INBOX", "Archive"}, nil)
+	started(m.fetchFolder("Archive"))
+	started(m.fetchFolder("Archive"))
+	if _, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Archive"}); started(cmd) != 1 {
+		t.Fatal("a result for a folder not on screen did not start its follow-up")
 	}
 }
 
 func TestStaleFetchDoesNotBlockNewOnes(t *testing.T) {
 	useFreshHome(t)
-	fetched := useFetchRecorder(t)
+	useFetchRecorder(t)
 	m := newFetchTestModel(t)
 	sync := daemonEvent(t, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX"})
 
-	m.handleDaemonEvent(sync)
+	started(m.handleDaemonEvent(sync)...)
 	m.fetchStarted["INBOX"] = time.Now().Add(-fetchStaleAfter - time.Second)
-	m.handleDaemonEvent(sync)
-	if len(*fetched) != 2 {
-		t.Fatalf("%d fetches with the first one hung past the limit, want a new one (2)", len(*fetched))
+	if n := started(m.handleDaemonEvent(sync)...); n != 1 {
+		t.Fatalf("%d fetches with the first one hung past the limit, want a new one", n)
 	}
 }
 
 func TestQueuedRefreshKeepsIndicatorUntilFollowUpReturns(t *testing.T) {
 	useFreshHome(t)
-	fetched := useFetchRecorder(t)
+	useFetchRecorder(t)
 	m := newFetchTestModel(t)
-	m.handleDaemonEvent(daemonEvent(t, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX"}))
+	started(m.handleDaemonEvent(daemonEvent(t, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX"}))...)
 
-	m.Update(tui.RequestRefreshMsg{FolderName: "INBOX"})
-	if len(*fetched) != 1 {
-		t.Fatalf("%d fetches, want the refresh queued behind the running one (1)", len(*fetched))
+	if _, cmd := m.Update(tui.RequestRefreshMsg{FolderName: "INBOX"}); started(cmd) != 0 {
+		t.Fatal("the refresh ran next to the running fetch instead of queueing")
 	}
-	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"})
-	if len(*fetched) != 2 {
-		t.Fatalf("%d fetches, want the refresh to run after the first returns (2)", len(*fetched))
+	if _, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX"}); started(cmd) != 1 {
+		t.Fatal("the refresh did not run after the first fetch returned")
 	}
 	if !refreshing(m) {
 		t.Fatal("refresh indicator ended while the queued refresh was still to return")
