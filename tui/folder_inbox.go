@@ -382,10 +382,14 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		}
 
 	case InboxKeyMsg:
-		focus := m.focusedPane
+		focus, wasVisual := m.focusedPane, m.inbox.visualMode
 		m.focusedPane = FocusInbox
 		model, cmd := m.update(msg.Key)
-		if m.previewPane != nil || m.previewedUID != 0 {
+		// Visual mode is driven by the keys that follow, so the list keeps
+		// focus once it starts; search, filter and the move overlay take
+		// keys whatever the focus.
+		startedVisual := !wasVisual && m.inbox.visualMode
+		if !startedVisual && (m.previewPane != nil || m.previewedUID != 0) {
 			m.focusedPane = focus
 		}
 		return model, cmd
