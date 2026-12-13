@@ -359,7 +359,7 @@ func TestBuildEmailPGPKeepsFoldedReferences(t *testing.T) {
 		PGPPrivateKey: armoredKeyFile(t, entity, true),
 		PGPPublicKey:  armoredKeyFile(t, entity, false),
 	}
-	// The first ID is as long as an Outlook one, so the header starts folded.
+	// The first ID is as long as an Outlook one, so the header folds after it.
 	refs := []string{"<DM6PR12MB4202C0FFEE0123456789ABCDEF01@DM6PR12MB4202.namprd12.prod.outlook.com>", "<r2@host.example.com>", "<r3-with-a-longer-local-part@host.example.com>"}
 	want := append(append([]string{}, refs...), "<abc@host>")
 
@@ -423,12 +423,14 @@ func TestFoldedHeaderKeepsTheFirstIDOnTheNameLine(t *testing.T) {
 	}
 }
 
-func TestBuildEmailKeepsGroupRecipients(t *testing.T) {
-	raw, err := BuildEmail(&config.Account{Email: "me@example.com"}, []string{"undisclosed-recipients:;"}, nil, nil, "s", "hello", "", nil, nil, "", nil, false, false, false, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "\r\nTo: undisclosed-recipients:;\r\n") {
-		t.Errorf("the group was not kept:\n%s", headerBlock(t, raw))
+func TestBuildEmailKeepsRecipientsWithNothingToEncode(t *testing.T) {
+	for _, to := range []string{"undisclosed-recipients:;", `"john doe"@example.com`} {
+		raw, err := BuildEmail(&config.Account{Email: "me@example.com"}, []string{to}, nil, nil, "s", "hello", "", nil, nil, "", nil, false, false, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "\r\nTo: "+to+"\r\n") {
+			t.Errorf("To %q was not kept as given:\n%s", to, headerBlock(t, raw))
+		}
 	}
 }

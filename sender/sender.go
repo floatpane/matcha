@@ -159,6 +159,10 @@ func formatAddressList(addrs []string) string {
 			out = append(out, entry) // e.g. a group such as "undisclosed-recipients:;"
 			continue
 		}
+		if len(parsed) == 1 && parsed[0].Name == "" {
+			out = append(out, entry) // nothing to encode; keeps a quoted local part
+			continue
+		}
 		for _, a := range parsed {
 			if a.Name == "" {
 				out = append(out, a.Address)
