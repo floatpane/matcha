@@ -1,0 +1,195 @@
+package app
+
+import (
+	"slices"
+	"sync"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/daemonclient"
+	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/tui"
+)
+
+// actionService records the folder each delete, archive and move was sent to.
+type actionService struct {
+	daemonclient.Service
+	mu    sync.Mutex
+	calls []string
+}
+
+func (s *actionService) record(call string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, call)
+}
+
+func (s *actionService) DeleteEmails(account, folder string, uids []uint32) error {
+	s.record("delete " + account + "/" + folder)
+	return nil
+}
+
+func (s *actionService) ArchiveEmails(account, folder string, uids []uint32) error {
+	s.record("archive " + account + "/" + folder)
+	return nil
+}
+
+func (s *actionService) MoveEmails(account string, uids []uint32, src, dst string) error {
+	s.record("move " + account + " " + src + "->" + dst)
+	return nil
+}
+
+// newTrashShownModel is a model whose list shows Trash while INBOX also holds
+// an email with the same UID, as when the user tabbed over to Trash after
+// pressing a key in INBOX.
+func newTrashShownModel(t *testing.T) (*Model, *actionService) {
+	t.Helper()
+	useFreshHome(t)
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	m := newTestModel(t)
+	m.config = &config.Config{Accounts: accounts}
+	svc := &actionService{}
+	m.service = svc
+	inbox := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "inbox mail"}}
+	trash := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "trash mail"}, {UID: 6, AccountID: "a", Subject: "more trash"}}
+	m.store.FolderEmails["INBOX"] = inbox
+	m.store.FolderEmails["Trash"] = trash
+	m.store.Emails = slices.Clone(trash)
+	m.store.EmailsByAcct["a"] = slices.Clone(trash)
+	m.folderInbox = tui.NewFolderInbox([]string{"INBOX", "Trash"}, accounts)
+	m.folderInbox.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := m.folderInbox.GetCurrentFolder(); got != "Trash" {
+		t.Fatalf("the list shows %q, want Trash", got)
+	}
+	m.folderInbox.SetEmails(trash, accounts)
+	m.current = m.folderInbox
+	m.updateSubordinates()
+	return m, svc
+}
+
+// expireAction ends the grace period of the pending action and runs the
+// service call it releases.
+func expireAction(t *testing.T, m *Model) {
+	t.Helper()
+	pa := m.actionManager.PendingAction()
+	if pa == nil {
+		t.Fatal("the action was not held for its grace period")
+	}
+	_, cmd := m.Update(tui.ActionGracePeriodExpiredMsg{JobID: pa.JobID})
+	if cmd == nil {
+		t.Fatal("the expired grace period released no action")
+	}
+	cmd()
+}
+
+func requireUntouchedTrash(t *testing.T, m *Model) {
+	t.Helper()
+	if n := inboxEmailCount(m.folderInbox); n != 2 {
+		t.Fatalf("the list of Trash holds %d emails, want both of its own", n)
+	}
+	if len(m.store.Emails) != 2 || len(m.store.EmailsByAcct["a"]) != 2 {
+		t.Fatalf("the stores mirroring Trash lost emails: %d and %d left", len(m.store.Emails), len(m.store.EmailsByAcct["a"]))
+	}
+	if n := len(m.store.FolderEmails["Trash"]); n != 2 {
+		t.Fatalf("Trash lost emails: %d left", n)
+	}
+}
+
+func TestActionsRunInTheFolderTheyWereIssuedIn(t *testing.T) {
+	tests := []struct {
+		name string
+		msg  tea.Msg
+		want string
+	}{
+		{"delete", tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "INBOX"}, "delete a/INBOX"},
+		{"archive", tui.ArchiveEmailMsg{UID: 5, AccountID: "a", Folder: "INBOX"}, "archive a/INBOX"},
+		{"batch delete", tui.BatchDeleteEmailsMsg{UIDs: []uint32{5}, AccountID: "a", Folder: "INBOX"}, "delete a/INBOX"},
+		{"batch archive", tui.BatchArchiveEmailsMsg{UIDs: []uint32{5}, AccountID: "a", Folder: "INBOX"}, "archive a/INBOX"},
+		{"move", tui.MoveEmailToFolderMsg{UID: 5, AccountID: "a", SourceFolder: "INBOX", DestFolder: "Archive"}, "move a INBOX->Archive"},
+		{"batch move", tui.BatchMoveEmailsMsg{UIDs: []uint32{5}, AccountID: "a", SourceFolder: "INBOX", DestFolder: "Archive"}, "move a INBOX->Archive"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, svc := newTrashShownModel(t)
+			m.Update(tt.msg)
+			pa := m.actionManager.PendingAction()
+			if pa == nil {
+				t.Fatal("the action was not held for its grace period")
+			}
+			if pa.FolderName != "INBOX" {
+				t.Fatalf("the action is held on folder %q, want INBOX", pa.FolderName)
+			}
+			requireUntouchedTrash(t, m)
+			expireAction(t, m)
+			if !slices.Equal(svc.calls, []string{tt.want}) {
+				t.Fatalf("service calls = %v, want [%s]", svc.calls, tt.want)
+			}
+			requireUntouchedTrash(t, m)
+		})
+	}
+}
+
+func TestActionInTheShownFolderRemovesItsRow(t *testing.T) {
+	m, svc := newTrashShownModel(t)
+	m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "Trash"})
+	if n := inboxEmailCount(m.folderInbox); n != 1 {
+		t.Fatalf("the list holds %d emails after deleting one, want 1", n)
+	}
+	if len(m.store.Emails) != 1 || len(m.store.FolderEmails["Trash"]) != 1 {
+		t.Fatalf("the stores hold %d and %d emails after deleting one, want 1", len(m.store.Emails), len(m.store.FolderEmails["Trash"]))
+	}
+	expireAction(t, m)
+	if !slices.Equal(svc.calls, []string{"delete a/Trash"}) {
+		t.Fatalf("service calls = %v, want [delete a/Trash]", svc.calls)
+	}
+}
+
+func TestStaleViewEmailIsIgnored(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	m.config.EnableSplitPane = true
+	before := m.current
+	stale := fetcher.Email{UID: 5, AccountID: "a", Subject: "inbox mail"}
+	_, cmd := m.Update(tui.ViewEmailMsg{UID: 5, AccountID: "a", Folder: "INBOX", Email: &stale})
+	if cmd != nil {
+		t.Fatalf("a message from another folder's list issued %d messages", len(runBatch(cmd)))
+	}
+	if m.current != before || m.folderInbox.HasSplitPreview() {
+		t.Fatal("a message from another folder's list opened an email")
+	}
+	if len(m.store.Emails) != 2 {
+		t.Fatalf("the store holds %d emails, want the 2 of Trash", len(m.store.Emails))
+	}
+}
+
+func TestViewEmailInTheShownFolderPreviewsIt(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	m.config.EnableSplitPane = true
+	_, cmd := m.Update(tui.ViewEmailMsg{UID: 6, AccountID: "a", Folder: "Trash"})
+	var preview *tui.UpdatePreviewMsg
+	for _, msg := range runBatch(cmd) {
+		if p, ok := msg.(tui.UpdatePreviewMsg); ok {
+			preview = &p
+		}
+	}
+	if preview == nil || preview.Folder != "Trash" || preview.UID != 6 {
+		t.Fatalf("preview request = %+v, want UID 6 of Trash", preview)
+	}
+}
+
+func TestPreviewRequestFetchesFromItsFolder(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	body := config.CachedEmailBody{UID: 777, AccountID: "a", Body: "from inbox"}
+	if err := config.SaveEmailBody("INBOX", body, m.config.GetBodyCacheThreshold()); err != nil {
+		t.Fatal(err)
+	}
+	_, cmd := m.Update(tui.UpdatePreviewMsg{UID: 777, AccountID: "a", Folder: "INBOX"})
+	msgs := runBatch(cmd)
+	if len(msgs) != 1 {
+		t.Fatalf("preview request issued %v, want the cached INBOX body", msgs)
+	}
+	if got, ok := msgs[0].(tui.PreviewBodyFetchedMsg); !ok || got.Folder != "INBOX" || got.Body != "from inbox" {
+		t.Fatalf("preview request issued %+v, want the cached INBOX body", msgs[0])
+	}
+}

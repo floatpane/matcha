@@ -1414,3 +1414,34 @@ func TestEmailViewHeaderUsesTheDateFormat(t *testing.T) {
 		t.Error("the open preview kept the old date layout")
 	}
 }
+
+// TestEmailViewActionsCarryItsFolder: delete and archive name the folder the
+// email was opened from, whatever folder is shown when the command runs.
+func TestEmailViewActionsCarryItsFolder(t *testing.T) {
+	RebuildStyles()
+	kb := config.Keybinds.Email
+	for name, key := range map[string]string{"delete": kb.Delete, "archive": kb.Archive} {
+		ev := NewEmailView(layoutEmailWithExtras(), 0, 100, 30, MailboxInbox, true)
+		ev.SetFolder("Trash")
+		press, ok := keyPressFromString(key)
+		if !ok {
+			t.Fatalf("%q is not a key", key)
+		}
+		_, cmd := ev.Update(press)
+		if cmd == nil {
+			t.Fatalf("%s key issued no command", name)
+		}
+		var folder string
+		switch msg := cmd().(type) {
+		case DeleteEmailMsg:
+			folder = msg.Folder
+		case ArchiveEmailMsg:
+			folder = msg.Folder
+		default:
+			t.Fatalf("%s key issued %T", name, msg)
+		}
+		if folder != "Trash" {
+			t.Fatalf("%s carries folder %q, want Trash", name, folder)
+		}
+	}
+}

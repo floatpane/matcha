@@ -113,7 +113,7 @@ func (m *Manager) RestorePendingAction() {
 	// restoring them after a folder switch put INBOX's emails under, e.g.,
 	// Archive, and later actions then hit the wrong messages.
 	m.store.FolderEmails[pa.FolderName] = pa.FolderSnap
-	stillInFolder := m.folderInbox == nil || m.folderInbox.GetCurrentFolder() == pa.FolderName
+	stillInFolder := m.shows(pa.FolderName)
 	if stillInFolder {
 		m.store.Emails = pa.EmailsSnap
 		m.store.EmailsByAcct[pa.AccountID] = pa.AcctSnap
@@ -152,13 +152,21 @@ func (m *Manager) OnGracePeriodExpired(msg tui.ActionGracePeriodExpiredMsg) tea.
 	return nil
 }
 
+// shows reports whether folderName is the folder on screen, the one
+// store.Emails and store.EmailsByAcct mirror.
+func (m *Manager) shows(folderName string) bool {
+	return m.folderInbox == nil || m.folderInbox.GetCurrentFolder() == folderName
+}
+
 func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string) (*emailstore.PendingAction, string) {
 	emailsSnap := m.store.CloneEmails()
 	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
-	m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	if m.shows(folderName) {
+		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	}
 	m.store.RemoveFolderEmail(folderName, msg.UID, msg.AccountID)
 
 	pa := emailstore.NewPendingAction(
@@ -182,7 +190,9 @@ func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName stri
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
-	m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	if m.shows(folderName) {
+		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	}
 	m.store.RemoveFolderEmail(folderName, msg.UID, msg.AccountID)
 
 	pa := emailstore.NewPendingAction(
@@ -205,7 +215,9 @@ func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName st
 	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
-	m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	if m.shows(folderName) {
+		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
+	}
 	m.store.RemoveFolderEmail(folderName, msg.UID, msg.AccountID)
 
 	pa := emailstore.NewPendingAction(
@@ -229,8 +241,10 @@ func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folde
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
-	for _, uid := range msg.UIDs {
-		m.store.RemoveEmailFromStores(uid, msg.AccountID)
+	if m.shows(folderName) {
+		for _, uid := range msg.UIDs {
+			m.store.RemoveEmailFromStores(uid, msg.AccountID)
+		}
 	}
 	m.store.RemoveFolderEmails(folderName, msg.AccountID, msg.UIDs)
 
@@ -258,8 +272,10 @@ func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, fol
 	folderSnap := m.store.CloneFolder(folderName)
 
 	m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
-	for _, uid := range msg.UIDs {
-		m.store.RemoveEmailFromStores(uid, msg.AccountID)
+	if m.shows(folderName) {
+		for _, uid := range msg.UIDs {
+			m.store.RemoveEmailFromStores(uid, msg.AccountID)
+		}
 	}
 	m.store.RemoveFolderEmails(folderName, msg.AccountID, msg.UIDs)
 
@@ -286,8 +302,10 @@ func (m *Manager) HandleBatchMoveEmailsMsg(msg tui.BatchMoveEmailsMsg, folderNam
 	acctSnap := m.store.CloneAccount(msg.AccountID)
 	folderSnap := m.store.CloneFolder(folderName)
 
-	for _, uid := range msg.UIDs {
-		m.store.RemoveEmailFromStores(uid, msg.AccountID)
+	if m.shows(folderName) {
+		for _, uid := range msg.UIDs {
+			m.store.RemoveEmailFromStores(uid, msg.AccountID)
+		}
 	}
 	m.store.RemoveFolderEmails(folderName, msg.AccountID, msg.UIDs)
 

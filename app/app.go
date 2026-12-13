@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1071,7 +1072,7 @@ func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
 	return tea.Batch(fetchcmd.FetchFolderEmailsCmd(m.config, folderName), m.pluginNotifyCmd())
 }
 
-func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, suppress bool) tea.Cmd {
+func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, folder string, suppress bool) tea.Cmd {
 	if suppress {
 		return nil
 	}
@@ -1079,7 +1080,7 @@ func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, suppress boo
 	listCmd := m.markInboxRowRead(uid, accountID)
 	account := m.config.GetAccountByID(accountID)
 	if account != nil {
-		return tea.Batch(listCmd, fetchcmd.MarkEmailAsReadCmd(account, uid, accountID, m.folderName()))
+		return tea.Batch(listCmd, fetchcmd.MarkEmailAsReadCmd(account, uid, accountID, folder))
 	}
 	return listCmd
 }
@@ -1974,8 +1975,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if account == nil {
 			return m, nil
 		}
-		folderName := m.folderName()
-		if m.folderInbox != nil {
+		folderName := cmp.Or(msg.SourceFolder, m.folderName())
+		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
 			m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
 		}
 		flushCmd := m.batchActionCmd()
@@ -1986,7 +1987,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox == nil {
 			return m, nil
 		}
-		folderName := m.folderName()
+		folderName := cmp.Or(msg.Folder, m.folderName())
 		if cached := config.GetCachedEmailBody(folderName, msg.UID, msg.AccountID, m.config.GetBodyCacheThreshold()); cached != nil {
 			attachments := m.cachedAttachmentsToFetcher(cached.Attachments)
 			return m, func() tea.Msg {
@@ -2244,6 +2245,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			emailIndex := m.store.GetEmailIndex(email.UID, email.AccountID)
 			sz := m.currentWindowSize()
 			emailView := tui.NewEmailView(email, emailIndex, sz.Width, sz.Height, mailbox, m.config.DisableImages)
+			emailView.SetFolder(previewPane.GetFolder())
 			emailView.SetDateFormat(m.config.GetDateFormat())
 			emailView.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 			m.current = emailView
@@ -2260,9 +2262,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.folderInbox.OpenSplitPreview(email.UID, email.AccountID, &email)
 			m.current = m.folderInbox
 			m.updateCurrentWindowSize()
-			markReadCmd := m.markEmailReadAndQueue(email.AccountID, email.UID, false)
+			folderName := cmp.Or(ev.GetFolder(), m.folderName())
+			markReadCmd := m.markEmailReadAndQueue(email.AccountID, email.UID, folderName, false)
 			return m, tea.Batch(append(m.pluginFlagCmds(), markReadCmd, func() tea.Msg {
-				return tui.UpdatePreviewMsg{UID: email.UID, AccountID: email.AccountID}
+				return tui.UpdatePreviewMsg{UID: email.UID, AccountID: email.AccountID, Folder: folderName}
 			})...)
 		}
 		return m, nil
@@ -2488,6 +2491,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.current.Init()
 
 	case tui.ViewEmailMsg:
+		folderName := cmp.Or(msg.Folder, m.folderName())
+		if folderName != m.folderName() {
+			return m, nil
+		}
 		email := msg.Email
 		if email == nil {
 			email = m.store.GetEmailByUIDAndAccount(msg.UID, msg.AccountID)
@@ -2497,7 +2504,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if email == nil {
 			return m, nil
 		}
-		folderName := m.folderName()
 		suppressRead := false
 		if m.plugins != nil {
 			t := m.plugins.EmailToTable(email.UID, email.From, email.To, email.Subject, email.Date, email.IsRead, email.AccountID, folderName)
@@ -2507,9 +2513,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.config.EnableSplitPane && m.folderInbox != nil {
 			m.folderInbox.OpenSplitPreview(msg.UID, msg.AccountID, email)
 			m.current = m.folderInbox
-			cmd = m.markEmailReadAndQueue(msg.AccountID, msg.UID, suppressRead)
+			cmd = m.markEmailReadAndQueue(msg.AccountID, msg.UID, folderName, suppressRead)
 			return m, tea.Batch(append(m.pluginFlagCmds(), cmd, func() tea.Msg {
-				return tui.UpdatePreviewMsg{UID: msg.UID, AccountID: msg.AccountID}
+				return tui.UpdatePreviewMsg{UID: msg.UID, AccountID: msg.AccountID, Folder: folderName}
 			})...)
 		}
 		if cached := config.GetCachedEmailBody(folderName, msg.UID, msg.AccountID, m.config.GetBodyCacheThreshold()); cached != nil {
@@ -2600,6 +2606,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		emailIndex := m.store.GetEmailIndex(msg.UID, msg.AccountID)
 		sz := m.currentWindowSize()
 		emailView := tui.NewEmailView(*email, emailIndex, sz.Width, sz.Height, msg.Mailbox, m.config.DisableImages)
+		emailView.SetFolder(bodyFolder)
 		emailView.SetDateFormat(m.config.GetDateFormat())
 		emailView.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
 		m.current = emailView
@@ -3186,10 +3193,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			return m, nil
 		}
-		folderName := m.folderName()
+		folderName := cmp.Or(msg.Folder, m.folderName())
 		if m.folderInbox != nil {
 			m.current = m.folderInbox
-			m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
+			if m.folderInbox.GetCurrentFolder() == folderName {
+				m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
+			}
 		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleDeleteEmailMsg(msg, folderName)
@@ -3203,10 +3212,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			return m, nil
 		}
-		folderName := m.folderName()
+		folderName := cmp.Or(msg.Folder, m.folderName())
 		if m.folderInbox != nil {
 			m.current = m.folderInbox
-			m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
+			if m.folderInbox.GetCurrentFolder() == folderName {
+				m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
+			}
 		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleArchiveEmailMsg(msg, folderName)
@@ -3241,8 +3252,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			return m, nil
 		}
-		folderName := m.folderName()
-		if m.folderInbox != nil {
+		folderName := cmp.Or(msg.Folder, m.folderName())
+		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
 			m.folderInbox.GetInbox().RemoveEmails(msg.UIDs, msg.AccountID)
 		}
 		flushCmd := m.batchActionCmd()
@@ -3257,8 +3268,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			return m, nil
 		}
-		folderName := m.folderName()
-		if m.folderInbox != nil {
+		folderName := cmp.Or(msg.Folder, m.folderName())
+		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
 			m.folderInbox.GetInbox().RemoveEmails(msg.UIDs, msg.AccountID)
 		}
 		flushCmd := m.batchActionCmd()
@@ -3273,8 +3284,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if account == nil {
 			return m, nil
 		}
-		folderName := m.folderName()
-		if m.folderInbox != nil {
+		folderName := cmp.Or(msg.SourceFolder, m.folderName())
+		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
 			m.folderInbox.GetInbox().RemoveEmails(msg.UIDs, msg.AccountID)
 		}
 		flushCmd := m.batchActionCmd()

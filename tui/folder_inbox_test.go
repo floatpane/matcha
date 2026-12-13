@@ -866,3 +866,146 @@ func TestInboxKeyVisualModeKeepsListFocus(t *testing.T) {
 		t.Fatalf("after visual mode from the palette and %q, %d emails are selected, want 2", kb.Global.NavDown, n)
 	}
 }
+
+func pressKey(t *testing.T, key string) tea.KeyPressMsg {
+	t.Helper()
+	press, ok := keyPressFromString(key)
+	if !ok {
+		t.Fatalf("%q is not a key", key)
+	}
+	return press
+}
+
+// switchToFolder moves the folder screen to folder the way a tab key does,
+// without running the fetch it asks for.
+func switchToFolder(t *testing.T, fi *FolderInbox, folder string) {
+	t.Helper()
+	idx := slices.Index(fi.folders, folder)
+	if idx < 0 {
+		t.Fatalf("folder %q is not listed in %v", folder, fi.folders)
+	}
+	fi.activeFolderIdx = idx
+	fi.switchFolder()
+}
+
+// TestFolderInboxActionsKeepTheFolderTheyWereIssuedIn: UIDs are only unique
+// per folder, and the commands run on another goroutine, so a folder switch
+// that lands before one runs must not move the action to the new folder.
+func TestFolderInboxActionsKeepTheFolderTheyWereIssuedIn(t *testing.T) {
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	kb := config.Keybinds
+	tests := []struct {
+		name string
+		keys []string
+		want func(tea.Msg) (string, bool)
+	}{
+		{"delete", []string{kb.Inbox.Delete}, func(m tea.Msg) (string, bool) {
+			d, ok := m.(DeleteEmailMsg)
+			return d.Folder, ok
+		}},
+		{"archive", []string{kb.Inbox.Archive}, func(m tea.Msg) (string, bool) {
+			a, ok := m.(ArchiveEmailMsg)
+			return a.Folder, ok
+		}},
+		{"batch delete", []string{kb.Inbox.VisualMode, kb.Inbox.Delete}, func(m tea.Msg) (string, bool) {
+			d, ok := m.(BatchDeleteEmailsMsg)
+			return d.Folder, ok
+		}},
+		{"batch archive", []string{kb.Inbox.VisualMode, kb.Inbox.Archive}, func(m tea.Msg) (string, bool) {
+			a, ok := m.(BatchArchiveEmailsMsg)
+			return a.Folder, ok
+		}},
+		{"view", []string{keyEnter}, func(m tea.Msg) (string, bool) {
+			v, ok := m.(ViewEmailMsg)
+			return v.Folder, ok
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fi := newLayoutFolderInbox(t, []string{"INBOX", "Trash"}, accounts, layoutTestEmails(3, "a1"), 160, 30)
+			var cmd tea.Cmd
+			for _, key := range tt.keys {
+				_, cmd = fi.Update(pressKey(t, key))
+			}
+			if cmd == nil {
+				t.Fatalf("keys %v issued no command", tt.keys)
+			}
+			switchToFolder(t, fi, "Trash")
+			var folder string
+			var found bool
+			for _, msg := range collectMsgs(cmd) {
+				if f, ok := tt.want(msg); ok {
+					folder, found = f, true
+				}
+			}
+			if !found {
+				t.Fatalf("keys %v did not issue the %s message", tt.keys, tt.name)
+			}
+			if folder != "INBOX" {
+				t.Fatalf("%s carries folder %q, want INBOX, the folder it was issued in", tt.name, folder)
+			}
+		})
+	}
+}
+
+// TestFolderInboxMoveOverlayCapturesItsSource: the move command runs after
+// the overlay state is cleared, so it must not read that state lazily.
+func TestFolderInboxMoveOverlayCapturesItsSource(t *testing.T) {
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	for _, batch := range []bool{false, true} {
+		fi := newLayoutFolderInbox(t, []string{"INBOX", "Archive"}, accounts, layoutTestEmails(3, "a1"), 160, 30)
+		fi.movingEmail = true
+		fi.moveAccountID = "a1"
+		fi.moveSourceFolder = "INBOX"
+		fi.moveUID = 2
+		if batch {
+			fi.moveUIDs = []uint32{1, 2}
+		}
+		_, cmd := fi.updateMoveOverlay(tea.KeyPressMsg{Code: tea.KeyEnter})
+		fi.moveAccountID, fi.moveSourceFolder, fi.moveUID = "", "", 0
+		switch msg := cmd().(type) {
+		case MoveEmailToFolderMsg:
+			if batch || msg.UID != 2 || msg.AccountID != "a1" || msg.SourceFolder != "INBOX" {
+				t.Fatalf("move = %+v, want UID 2 of a1 from INBOX", msg)
+			}
+		case BatchMoveEmailsMsg:
+			if !batch || len(msg.UIDs) != 2 || msg.AccountID != "a1" || msg.SourceFolder != "INBOX" {
+				t.Fatalf("batch move = %+v, want UIDs 1, 2 of a1 from INBOX", msg)
+			}
+		default:
+			t.Fatalf("overlay issued %T", msg)
+		}
+	}
+}
+
+// TestFolderInboxPreviewActionsCarryTheirFolder: a preview left open across
+// a folder switch still belongs to the folder its email came from.
+func TestFolderInboxPreviewActionsCarryTheirFolder(t *testing.T) {
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	emails := layoutTestEmails(3, "a1")
+	for name, key := range map[string]string{"delete": config.Keybinds.Email.Delete, "archive": config.Keybinds.Email.Archive} {
+		fi := newLayoutFolderInbox(t, []string{"INBOX", "Trash"}, accounts, emails, 160, 30)
+		fi.OpenSplitPreview(emails[0].UID, emails[0].AccountID, nil)
+		fi.Update(PreviewBodyFetchedMsg{UID: emails[0].UID, AccountID: "a1", Body: "body", BodyMIMEType: "text/plain", Folder: "INBOX"})
+		if fi.previewPane == nil {
+			t.Fatal("the preview did not open")
+		}
+		switchToFolder(t, fi, "Trash")
+		_, cmd := fi.Update(pressKey(t, key))
+		if cmd == nil {
+			t.Fatalf("%s key in the preview issued no command", name)
+		}
+		var folder string
+		switch msg := cmd().(type) {
+		case DeleteEmailMsg:
+			folder = msg.Folder
+		case ArchiveEmailMsg:
+			folder = msg.Folder
+		default:
+			t.Fatalf("%s key in the preview issued %T", name, msg)
+		}
+		if folder != "INBOX" {
+			t.Fatalf("%s from the preview carries folder %q, want INBOX", name, folder)
+		}
+	}
+}
