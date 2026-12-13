@@ -1924,10 +1924,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			previous = emailstore.LoadFolderEmailsFromCache(msg.FolderName)
 		}
 		// Accounts whose fetch failed keep their known mail instead of vanishing.
-		emails := emailstore.MergeFolderFetch(previous, msg.Emails, msg.Errors)
+		// Mail an action removed stays out while the server may still list it.
+		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, msg.Errors)
+		emails := emailstore.MergeFolderFetch(previous, fetched, msg.Errors)
 		if m.plugins != nil {
 			// Only mail that actually arrived, not the whole folder on every refresh.
-			for _, email := range emailstore.NewEmails(previous, msg.Emails) {
+			for _, email := range emailstore.NewEmails(previous, fetched) {
 				t := m.plugins.EmailToTable(email.UID, email.From, email.To, email.Subject, email.Date, email.IsRead, email.AccountID, msg.FolderName)
 				m.plugins.CallHook(plugin.HookEmailReceived, t)
 			}
@@ -1964,6 +1966,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {
 			return m, nil
 		}
+		msg.Emails = m.actionManager.FilterPage(msg.FolderName, msg.Emails)
 		_, fetchCmd := m.folderInbox.Update(msg)
 		m.store.AppendToFolder(msg.FolderName, msg.Emails)
 		m.cacheFolderEmailBodies(msg.FolderName, m.store.FolderEmails[msg.FolderName], nil)
@@ -3298,8 +3301,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case tui.BatchEmailActionDoneMsg:
 		if msg.Err != nil {
 			log.Printf("Batch %s failed: %v", msg.Action, msg.Err)
-			return m, m.showErrorCmd(msg.Err.Error())
+			errCmd := m.showErrorCmd(msg.Err.Error())
+			if folder := m.actionManager.ActionDone(msg); folder != "" {
+				return m, tea.Batch(errCmd, fetchcmd.FetchFolderEmailsCmd(m.config, folder))
+			}
+			return m, errCmd
 		}
+		m.actionManager.ActionDone(msg)
 		return m, nil
 
 	case tui.DownloadAttachmentMsg:

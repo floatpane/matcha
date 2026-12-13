@@ -12,11 +12,13 @@ import (
 	"github.com/floatpane/matcha/tui"
 )
 
-// actionService records the folder each delete, archive and move was sent to.
+// actionService records the folder each delete, archive and move was sent to
+// and fails them with err when set.
 type actionService struct {
 	daemonclient.Service
 	mu    sync.Mutex
 	calls []string
+	err   error
 }
 
 func (s *actionService) record(call string) {
@@ -27,17 +29,17 @@ func (s *actionService) record(call string) {
 
 func (s *actionService) DeleteEmails(account, folder string, uids []uint32) error {
 	s.record("delete " + account + "/" + folder)
-	return nil
+	return s.err
 }
 
 func (s *actionService) ArchiveEmails(account, folder string, uids []uint32) error {
 	s.record("archive " + account + "/" + folder)
-	return nil
+	return s.err
 }
 
 func (s *actionService) MoveEmails(account string, uids []uint32, src, dst string) error {
 	s.record("move " + account + " " + src + "->" + dst)
-	return nil
+	return s.err
 }
 
 // newTrashShownModel is a model whose list shows Trash while INBOX also holds
