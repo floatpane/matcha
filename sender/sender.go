@@ -812,7 +812,9 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 	}
 
 	// The deadline covers the whole session, including after STARTTLS wraps conn.
-	if err = conn.SetDeadline(time.Now().Add(smtpSessionTimeout)); err != nil {
+	// Large emails on slow links get longer: one more second per 16 KiB.
+	limit := smtpSessionTimeout + time.Duration(len(rawMsg)/(16<<10))*time.Second
+	if err = conn.SetDeadline(time.Now().Add(limit)); err != nil {
 		conn.Close() //nolint:errcheck,gosec
 		return err
 	}

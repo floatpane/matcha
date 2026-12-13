@@ -3,7 +3,9 @@ package sender
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,8 +153,8 @@ func TestDeliverRawTimesOutOnStalledServer(t *testing.T) {
 
 			select {
 			case err := <-done:
-				if err == nil {
-					t.Fatal("expected a timeout error from a stalled server, got nil")
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("expected a timeout error from a stalled server, got %v", err)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("DeliverRaw did not return: SMTP session has no deadline")
@@ -200,8 +202,8 @@ func TestSendCalendarReplyTimesOutOnStalledServer(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("expected a timeout error from a stalled server, got nil")
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("expected a timeout error from a stalled server, got %v", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("SendCalendarReply did not return: SMTP session has no deadline")
