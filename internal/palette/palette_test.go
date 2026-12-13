@@ -104,6 +104,45 @@ func TestKeyActionPressesTheKeyWithoutTyping(t *testing.T) {
 	}
 }
 
+// TestRefreshCommandDoesNotReplyFromPreview is issue #1815: with an email in
+// the focused split preview, picking Refresh in the palette replied to it,
+// since the preview binds the refresh key to reply.
+func TestRefreshCommandDoesNotReplyFromPreview(t *testing.T) {
+	email := fetcher.Email{UID: 1, AccountID: "a1", Subject: "hi"}
+	fi := tui.NewFolderInbox([]string{"INBOX"}, nil)
+	fi.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	fi.SetEmails([]fetcher.Email{email}, nil)
+	fi.OpenSplitPreview(email.UID, email.AccountID, &email)
+	fi.Update(tui.PreviewBodyFetchedMsg{UID: email.UID, AccountID: email.AccountID, Body: "body", BodyMIMEType: "text/plain"})
+	if fi.GetPreviewPane() == nil {
+		t.Fatal("preview did not open")
+	}
+
+	p := New()
+	p.Open(BuildCommands(fi, nil, nil), 100, 30)
+	p.HandleKey(KeyMsgFromBinding("r"))
+	action := p.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if action == nil {
+		t.Fatal("enter should run the selected command")
+	}
+	msg := action()
+	if press, ok := msg.(tui.HintPressMsg); ok {
+		msg = press.Key // as the app root does
+	}
+	_, cmd := fi.Update(msg)
+	if cmd == nil {
+		t.Fatal("Refresh did nothing")
+	}
+	switch msg := cmd().(type) {
+	case tui.RequestRefreshMsg:
+		if msg.FolderName != "INBOX" {
+			t.Fatalf("refreshed folder %q, want INBOX", msg.FolderName)
+		}
+	default:
+		t.Fatalf("Refresh produced %T, want RequestRefreshMsg", msg)
+	}
+}
+
 // TestHandleMouseClickRunsCommand clicks a command row of the centered
 // palette and expects its action to run and the palette to close.
 func TestHandleMouseClickRunsCommand(t *testing.T) {

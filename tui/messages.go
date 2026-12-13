@@ -1,6 +1,7 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	calendar "github.com/floatpane/go-icalendar"
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
@@ -664,6 +665,14 @@ type SwitchFolderMsg struct {
 
 // JumpToFolderMsg signals opening the jump-to-folder picker from command palette.
 type JumpToFolderMsg struct{}
+
+// InboxKeyMsg presses Key on the mail list, even while the split preview has
+// focus: the command palette's inbox commands are meant for the list, and the
+// preview binds the same keys to other actions (r refreshes the list but
+// replies in the preview).
+type InboxKeyMsg struct {
+	Key tea.KeyPressMsg
+}
 
 // FolderEmailsFetchedMsg signals that emails from a folder have been fetched.
 type FolderEmailsFetchedMsg struct {
