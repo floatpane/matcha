@@ -1,9 +1,12 @@
 package pluginbridge
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/tui"
 	lua "github.com/yuin/gopher-lua"
@@ -26,14 +29,18 @@ type defaultFlagCmdBuilder struct{}
 
 func (defaultFlagCmdBuilder) MarkEmailAsReadCmd(account *config.Account, uid uint32, accountID string, folderName string) tea.Cmd {
 	return func() tea.Msg {
-		err := fetcher.MarkEmailAsReadInMailbox(account, folderName, uid)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		defer cancel()
+		err := fetcher.MarkEmailAsReadInMailbox(ctx, account, folderName, uid)
 		return tui.EmailMarkedReadMsg{UID: uid, AccountID: accountID, Err: err}
 	}
 }
 
 func (defaultFlagCmdBuilder) MarkEmailAsUnreadCmd(account *config.Account, uid uint32, accountID string, folderName string) tea.Cmd {
 	return func() tea.Msg {
-		err := fetcher.MarkEmailAsUnreadInMailbox(account, folderName, uid)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		defer cancel()
+		err := fetcher.MarkEmailAsUnreadInMailbox(ctx, account, folderName, uid)
 		return tui.EmailMarkedUnreadMsg{UID: uid, AccountID: accountID, Err: err}
 	}
 }

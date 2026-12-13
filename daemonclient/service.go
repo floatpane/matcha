@@ -20,6 +20,7 @@ import (
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/internal/loglevel"
 	"github.com/floatpane/matcha/sender"
 )
@@ -720,7 +721,9 @@ func (s *directService) DeleteEmails(accountID, folder string, uids []uint32) er
 	if err != nil {
 		return err
 	}
-	return p.DeleteEmails(context.Background(), folder, uids)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	defer cancel()
+	return p.DeleteEmails(ctx, folder, uids)
 }
 
 func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) error {
@@ -728,7 +731,9 @@ func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) e
 	if err != nil {
 		return err
 	}
-	return p.ArchiveEmails(context.Background(), folder, uids)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	defer cancel()
+	return p.ArchiveEmails(ctx, folder, uids)
 }
 
 func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst string) error {
@@ -736,7 +741,9 @@ func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst str
 	if err != nil {
 		return err
 	}
-	return p.MoveEmails(context.Background(), uids, src, dst)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	defer cancel()
+	return p.MoveEmails(ctx, uids, src, dst)
 }
 
 func (s *directService) MarkRead(accountID, folder string, uids []uint32) error {
@@ -745,7 +752,10 @@ func (s *directService) MarkRead(accountID, folder string, uids []uint32) error 
 		return err
 	}
 	for _, uid := range uids {
-		if err := p.MarkAsRead(context.Background(), folder, uid); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		err := p.MarkAsRead(ctx, folder, uid)
+		cancel()
+		if err != nil {
 			return err
 		}
 	}
@@ -758,7 +768,10 @@ func (s *directService) MarkUnread(accountID, folder string, uids []uint32) erro
 		return err
 	}
 	for _, uid := range uids {
-		if err := p.MarkAsUnread(context.Background(), folder, uid); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		err := p.MarkAsUnread(ctx, folder, uid)
+		cancel()
+		if err != nil {
 			return err
 		}
 	}

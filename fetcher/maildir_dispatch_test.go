@@ -1,6 +1,7 @@
 package fetcher
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -159,7 +160,7 @@ func TestFetcherMarkAsReadMaildir(t *testing.T) {
 		t.Fatalf("expected one unread email, got %+v", emails)
 	}
 
-	if err := MarkEmailAsReadInMailbox(acct, "INBOX", emails[0].UID); err != nil {
+	if err := MarkEmailAsReadInMailbox(context.Background(), acct, "INBOX", emails[0].UID); err != nil {
 		t.Fatalf("MarkEmailAsReadInMailbox: %v", err)
 	}
 

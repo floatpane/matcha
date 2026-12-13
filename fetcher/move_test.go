@@ -2,6 +2,7 @@ package fetcher
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -20,6 +21,7 @@ type moveServer struct {
 	caps      string
 	list      []string
 	copyFails bool
+	hang      bool
 
 	mu    sync.Mutex
 	cmds  []string
@@ -128,6 +130,9 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 		if verb == "UID" && len(fields) > 1 {
 			verb = fields[1]
 		}
+		if s.hang && (verb == "STORE" || verb == "MOVE") {
+			continue
+		}
 		switch verb {
 		case "CAPABILITY":
 			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS %s", s.caps)
@@ -178,22 +183,22 @@ func assertSequence(t *testing.T, got []string, want ...string) {
 
 var moveCallSites = map[string]func(*config.Account) error{
 	"MoveEmailsToFolder": func(a *config.Account) error {
-		return MoveEmailsToFolder(a, []uint32{5}, "INBOX", "Projects")
+		return MoveEmailsToFolder(context.Background(), a, []uint32{5}, "INBOX", "Projects")
 	},
 	"MoveEmailToFolder": func(a *config.Account) error {
-		return MoveEmailToFolder(a, 5, "INBOX", "Projects")
+		return MoveEmailToFolder(context.Background(), a, 5, "INBOX", "Projects")
 	},
 	"DeleteEmailFromMailbox": func(a *config.Account) error {
-		return DeleteEmailFromMailbox(a, "INBOX", 5)
+		return DeleteEmailFromMailbox(context.Background(), a, "INBOX", 5)
 	},
 	"DeleteEmailsFromMailbox": func(a *config.Account) error {
-		return DeleteEmailsFromMailbox(a, "INBOX", []uint32{5, 6})
+		return DeleteEmailsFromMailbox(context.Background(), a, "INBOX", []uint32{5, 6})
 	},
 	"ArchiveEmailFromMailbox": func(a *config.Account) error {
-		return ArchiveEmailFromMailbox(a, "INBOX", 5)
+		return ArchiveEmailFromMailbox(context.Background(), a, "INBOX", 5)
 	},
 	"ArchiveEmailsFromMailbox": func(a *config.Account) error {
-		return ArchiveEmailsFromMailbox(a, "INBOX", []uint32{5, 6})
+		return ArchiveEmailsFromMailbox(context.Background(), a, "INBOX", []uint32{5, 6})
 	},
 }
 
@@ -232,7 +237,7 @@ func TestMoveWithoutMoveOrUIDPlusFallsBackToPlainExpunge(t *testing.T) {
 	srv := &moveServer{}
 	account := startMoveIMAPServer(t, srv)
 
-	if err := MoveEmailsToFolder(account, []uint32{5}, "INBOX", "Projects"); err != nil {
+	if err := MoveEmailsToFolder(context.Background(), account, []uint32{5}, "INBOX", "Projects"); err != nil {
 		t.Fatalf("MoveEmailsToFolder: %v", err)
 	}
 	assertSequence(t, srv.mutations(t), "UID COPY", "UID STORE", "EXPUNGE")
@@ -242,7 +247,7 @@ func TestMoveUsesMoveCommandWhenAdvertised(t *testing.T) {
 	srv := &moveServer{caps: "MOVE UIDPLUS"}
 	account := startMoveIMAPServer(t, srv)
 
-	if err := MoveEmailsToFolder(account, []uint32{5}, "INBOX", "Projects"); err != nil {
+	if err := MoveEmailsToFolder(context.Background(), account, []uint32{5}, "INBOX", "Projects"); err != nil {
 		t.Fatalf("MoveEmailsToFolder: %v", err)
 	}
 	assertSequence(t, srv.mutations(t), "UID MOVE")
@@ -257,7 +262,7 @@ func TestDeleteInTrashExpungesOnlyTheDeletedUIDs(t *testing.T) {
 	}
 	account := startMoveIMAPServer(t, srv)
 
-	if err := DeleteEmailsFromMailbox(account, "Bin", []uint32{5, 6}); err != nil {
+	if err := DeleteEmailsFromMailbox(context.Background(), account, "Bin", []uint32{5, 6}); err != nil {
 		t.Fatalf("DeleteEmailsFromMailbox: %v", err)
 	}
 	assertSequence(t, srv.mutations(t), "UID STORE", "UID EXPUNGE")
@@ -270,7 +275,7 @@ func TestDeleteInTrashWithoutUIDPlusUsesPlainExpunge(t *testing.T) {
 	}
 	account := startMoveIMAPServer(t, srv)
 
-	if err := DeleteEmailFromMailbox(account, "Bin", 5); err != nil {
+	if err := DeleteEmailFromMailbox(context.Background(), account, "Bin", 5); err != nil {
 		t.Fatalf("DeleteEmailFromMailbox: %v", err)
 	}
 	assertSequence(t, srv.mutations(t), "UID STORE", "EXPUNGE")
@@ -278,8 +283,10 @@ func TestDeleteInTrashWithoutUIDPlusUsesPlainExpunge(t *testing.T) {
 
 func TestArchiveMovesToArchiveSpecialUseMailbox(t *testing.T) {
 	archives := map[string]func(*config.Account) error{
-		"single": func(a *config.Account) error { return ArchiveEmailFromMailbox(a, "INBOX", 5) },
-		"batch":  func(a *config.Account) error { return ArchiveEmailsFromMailbox(a, "INBOX", []uint32{5, 6}) },
+		"single": func(a *config.Account) error { return ArchiveEmailFromMailbox(context.Background(), a, "INBOX", 5) },
+		"batch": func(a *config.Account) error {
+			return ArchiveEmailsFromMailbox(context.Background(), a, "INBOX", []uint32{5, 6})
+		},
 	}
 	for name, archive := range archives {
 		t.Run(name, func(t *testing.T) {
@@ -311,7 +318,7 @@ func TestArchiveFallsBackToDefaultMailboxWithoutArchiveAttribute(t *testing.T) {
 	}
 	account := startMoveIMAPServer(t, srv)
 
-	if err := ArchiveEmailFromMailbox(account, "INBOX", 5); err != nil {
+	if err := ArchiveEmailFromMailbox(context.Background(), account, "INBOX", 5); err != nil {
 		t.Fatalf("ArchiveEmailFromMailbox: %v", err)
 	}
 	cmds := srv.commands(t)
