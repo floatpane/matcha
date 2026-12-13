@@ -603,6 +603,10 @@ func (m *Model) notifyNewMail(accountID, folderName string) {
 // startService starts the mail service in the background (a seam for tests).
 var startService = daemonclient.StartService
 
+// cachedEmailBody looks an email body up in the on-disk cache (a seam for
+// tests). The first call loads the whole cache, so it must not run in Update.
+var cachedEmailBody = config.GetCachedEmailBody
+
 // fetchFolderEmails fetches a folder for every account (a seam for tests).
 var fetchFolderEmails = fetchcmd.FetchFolderEmailsCmd
 
@@ -749,6 +753,18 @@ func (m *Model) handleDaemonEvent(event *daemonrpc.Event) []tea.Cmd {
 		}
 	}
 	return cmds
+}
+
+// cachedBodyCmd answers from the body cache, or else runs fetch. The lookup
+// can load the whole cache from disk, so it runs in the command, not in Update.
+func (m *Model) cachedBodyCmd(folder string, uid uint32, accountID string, fromCache func(*config.CachedEmailBody, []fetcher.Attachment) tea.Msg, fetch tea.Cmd) tea.Cmd {
+	threshold := m.config.GetBodyCacheThreshold()
+	return func() tea.Msg {
+		if cached := cachedEmailBody(folder, uid, accountID, threshold); cached != nil {
+			return fromCache(cached, m.cachedAttachmentsToFetcher(cached.Attachments))
+		}
+		return fetch()
+	}
 }
 
 func (m *Model) cachedAttachmentsToFetcher(cached []config.CachedAttachment) []fetcher.Attachment {
@@ -2037,9 +2053,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		folderName := cmp.Or(msg.Folder, m.folderName())
-		if cached := config.GetCachedEmailBody(folderName, msg.UID, msg.AccountID, m.config.GetBodyCacheThreshold()); cached != nil {
-			attachments := m.cachedAttachmentsToFetcher(cached.Attachments)
-			return m, func() tea.Msg {
+		return m, m.cachedBodyCmd(folderName, msg.UID, msg.AccountID,
+			func(cached *config.CachedEmailBody, attachments []fetcher.Attachment) tea.Msg {
 				return tui.PreviewBodyFetchedMsg{
 					UID:          msg.UID,
 					Body:         cached.Body,
@@ -2048,9 +2063,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 					AccountID:    msg.AccountID,
 					Folder:       folderName,
 				}
-			}
-		}
-		return m, fetchcmd.FetchPreviewBodyCmd(m.config, msg.UID, msg.AccountID, folderName)
+			},
+			fetchcmd.FetchPreviewBodyCmd(m.config, msg.UID, msg.AccountID, folderName))
 
 	case tui.PreviewBodyFetchedMsg:
 		if msg.Err != nil {
@@ -2567,9 +2581,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				return tui.UpdatePreviewMsg{UID: msg.UID, AccountID: msg.AccountID, Folder: folderName}
 			})...)
 		}
-		if cached := config.GetCachedEmailBody(folderName, msg.UID, msg.AccountID, m.config.GetBodyCacheThreshold()); cached != nil {
-			attachments := m.cachedAttachmentsToFetcher(cached.Attachments)
-			return m, func() tea.Msg {
+		m.current = tui.NewStatus("Fetching email content...")
+		m.updateCurrentWindowSize()
+		bodyCmd := m.cachedBodyCmd(folderName, msg.UID, msg.AccountID,
+			func(cached *config.CachedEmailBody, attachments []fetcher.Attachment) tea.Msg {
 				return tui.EmailBodyFetchedMsg{
 					UID:          msg.UID,
 					Body:         cached.Body,
@@ -2579,11 +2594,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 					Mailbox:      msg.Mailbox,
 					Folder:       folderName,
 				}
-			}
-		}
-		m.current = tui.NewStatus("Fetching email content...")
-		m.updateCurrentWindowSize()
-		return m, tea.Batch(append(m.pluginFlagCmds(), m.current.Init(), fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, folderName, msg.Mailbox), m.pluginNotifyCmd())...)
+			},
+			fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, folderName, msg.Mailbox))
+		return m, tea.Batch(append(m.pluginFlagCmds(), m.current.Init(), bodyCmd, m.pluginNotifyCmd())...)
 
 	case tui.FolderEmailsPageFailedMsg:
 		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() != msg.FolderName {
