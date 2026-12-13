@@ -64,6 +64,37 @@ func TestEnvelopeFromHeaderKeepsFieldsAroundBadMessageID(t *testing.T) {
 	}
 }
 
+func TestLooseMessageID(t *testing.T) {
+	for in, want := range map[string]string{
+		`<"61FED97D.4359142F@"@mirc.com>`: `"61FED97D.4359142F@"@mirc.com`,
+		`junk <a@b>`:                      "",
+		`<bad> <good@x>`:                  "",
+		`(comment)`:                       "",
+		`<MESSAGE_ID>`:                    "",
+		"<x\ry@z>":                        "",
+	} {
+		if got := looseMessageID(in); got != want {
+			t.Errorf("looseMessageID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestEnvelopeFromHeaderDecodesNamesInAnyCharset: go-message alone fails the
+// whole address list on a name in a charset other than UTF-8 or Latin-1.
+func TestEnvelopeFromHeaderDecodesNamesInAnyCharset(t *testing.T) {
+	raw := "From: =?windows-1252?Q?Jos=E9?= <jose@example.com>\r\n" +
+		"To: =?x-unknown?Q?abc?= <user@me.com>\r\n\r\n"
+
+	env := envelopeFromHeader([]byte(raw))
+
+	if len(env.From) != 1 || env.From[0].Name != "José" || env.From[0].Addr() != "jose@example.com" {
+		t.Errorf("From = %+v", env.From)
+	}
+	if len(env.To) != 1 || env.To[0].Addr() != "user@me.com" {
+		t.Errorf("To = %+v", env.To)
+	}
+}
+
 // TestFetchMailboxEmailsSurvivesUnparsableEnvelope replays iCloud's reply
 // from #1797: an ENVELOPE with unescaped quotes in the Message-ID makes
 // go-imap drop the connection, and the folder must still load.

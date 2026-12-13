@@ -3,6 +3,9 @@ package fetcher
 import (
 	"bufio"
 	"bytes"
+	"io"
+	"mime"
+	netmail "net/mail"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -11,6 +14,7 @@ import (
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-message/textproto"
 	"github.com/floatpane/matcha/config"
+	"golang.org/x/text/transform"
 )
 
 var envelopeHeaderSection = &imap.FetchItemBodySection{
@@ -71,15 +75,35 @@ func envelopeFromHeader(raw []byte) *imap.Envelope {
 	env.InReplyTo, _ = h.MsgIDList("In-Reply-To")
 	var err error
 	if env.MessageID, err = h.MessageID(); err != nil {
-		// Keep IDs like <"a@"@example.com> (a quoted local part) for replies
-		// and threading, even though they do not parse.
-		env.MessageID = strings.Trim(strings.TrimSpace(h.Get("Message-Id")), "<>")
+		env.MessageID = looseMessageID(h.Get("Message-Id"))
 	}
 	return env
 }
 
+// looseMessageID returns the ID of a Message-ID header go-message rejects,
+// such as <"a@"@example.com> (a quoted local part), when it still looks like
+// one ID: it has an @ and no spaces, control characters or brackets.
+func looseMessageID(v string) string {
+	id := strings.Trim(strings.TrimSpace(v), "<>")
+	if !strings.Contains(id, "@") || strings.ContainsFunc(id, func(r rune) bool {
+		return r <= ' ' || r == 0x7f || r == '<' || r == '>'
+	}) {
+		return ""
+	}
+	return id
+}
+
+// addressParser decodes display names in every charset message bodies are
+// decoded in. go-message only knows UTF-8 and Latin-1, and fails the whole
+// list (the address included) on any other charset.
+var addressParser = netmail.AddressParser{WordDecoder: &mime.WordDecoder{
+	CharsetReader: func(charset string, input io.Reader) (io.Reader, error) {
+		return transform.NewReader(input, lookupCharsetEncoding(strings.ToLower(charset)).NewDecoder()), nil
+	},
+}}
+
 func headerAddresses(h mail.Header, key string) []imap.Address {
-	list, _ := h.AddressList(key)
+	list, _ := addressParser.ParseList(h.Get(key))
 	addrs := make([]imap.Address, 0, len(list))
 	for _, a := range list {
 		addr := imap.Address{Name: a.Name, Mailbox: a.Address}
