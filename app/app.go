@@ -103,6 +103,11 @@ const staleWatch = "\x00stale"
 
 const maxBodyFetchRetries = 3
 
+// fetchStaleAfter is how long a folder fetch may run before it is taken for
+// hung (a connection can stall without ever failing) and stops holding back
+// new ones.
+const fetchStaleAfter = 2 * time.Minute
+
 // Model is the main Bubble Tea application model that orchestrates the TUI.
 type Model struct {
 	current       tea.Model
@@ -194,6 +199,10 @@ type Model struct {
 	// directWatch is the folder each account's direct IDLE connection
 	// watches (no daemon), to avoid reconnecting for an unchanged folder.
 	directWatch map[string]string
+	// fetchStarted is when the fetch of each folder in flight began, and
+	// fetchWanted marks the folders another fetch was asked for meanwhile.
+	fetchStarted map[string]time.Time
+	fetchWanted  map[string]bool
 	// inboxOpen is set from entering the inbox until the service is shut
 	// down (esc to the menu); only then do folders get watched.
 	inboxOpen bool
@@ -589,6 +598,9 @@ func (m *Model) notifyNewMail(accountID, folderName string) {
 // startService starts the mail service in the background (a seam for tests).
 var startService = daemonclient.StartService
 
+// fetchFolderEmails fetches a folder for every account (a seam for tests).
+var fetchFolderEmails = fetchcmd.FetchFolderEmailsCmd
+
 // ensureService starts the mail service in the background when there is
 // none and returns a command that reports when it is ready. Connecting can
 // take seconds (the daemon may have to be started first), so it never runs
@@ -715,10 +727,8 @@ func (m *Model) handleDaemonEvent(event *daemonrpc.Event) []tea.Cmd {
 	case daemonrpc.EventNewMail:
 		var ev daemonrpc.NewMailEvent
 		if err := json.Unmarshal(event.Data, &ev); err == nil {
+			// The sync that follows reports the mail and fetches the folder.
 			m.notifyNewMail(ev.AccountID, ev.Folder)
-			if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == ev.Folder {
-				cmds = append(cmds, fetchcmd.FetchFolderEmailsCmd(m.config, ev.Folder))
-			}
 		}
 	case daemonrpc.EventSendFailed:
 		var ev daemonrpc.SendFailedEvent
@@ -729,7 +739,7 @@ func (m *Model) handleDaemonEvent(event *daemonrpc.Event) []tea.Cmd {
 		var ev daemonrpc.SyncCompleteEvent
 		if err := json.Unmarshal(event.Data, &ev); err == nil {
 			if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == ev.Folder {
-				cmds = append(cmds, fetchcmd.FetchFolderEmailsCmd(m.config, ev.Folder))
+				cmds = append(cmds, m.fetchFolder(ev.Folder))
 			}
 		}
 	}
@@ -1052,10 +1062,38 @@ func (m *Model) cacheFolderEmailBodies(folderName string, emails []fetcher.Email
 	emailstore.CacheFolderSnapshot(folderName, emails, failed, m.config.GetAccountIDs(), m.config.GetBodyCacheThreshold())
 }
 
+// fetchFolder fetches a folder unless one is already running for it, in which
+// case it only notes that another is wanted: folderFetched starts it once the
+// running one returns. So at most one fetch (one connection per account)
+// runs per folder and one waits behind it, however many events ask for it.
+func (m *Model) fetchFolder(folderName string) tea.Cmd {
+	if m.fetchStarted == nil {
+		m.fetchStarted = make(map[string]time.Time)
+		m.fetchWanted = make(map[string]bool)
+	}
+	if started, running := m.fetchStarted[folderName]; running && time.Since(started) < fetchStaleAfter {
+		m.fetchWanted[folderName] = true
+		return nil
+	}
+	delete(m.fetchWanted, folderName)
+	m.fetchStarted[folderName] = time.Now()
+	return fetchFolderEmails(m.config, folderName)
+}
+
+// folderFetched marks the fetch of a folder as returned and starts the one
+// asked for meanwhile, if any.
+func (m *Model) folderFetched(folderName string) tea.Cmd {
+	delete(m.fetchStarted, folderName)
+	if !m.fetchWanted[folderName] {
+		return nil
+	}
+	return m.fetchFolder(folderName)
+}
+
 func (m *Model) refreshFolderEmails(folderName string) tea.Cmd {
 	delete(m.store.FolderEmails, folderName)
 	m.folderInbox.SetRefreshing(true)
-	return fetchcmd.FetchFolderEmailsCmd(m.config, folderName)
+	return m.fetchFolder(folderName)
 }
 
 func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
@@ -1066,10 +1104,10 @@ func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
 	if diskCached := emailstore.LoadFolderEmailsFromCache(folderName); len(diskCached) > 0 {
 		m.store.FolderEmails[folderName] = diskCached
 		m.setFolderInboxEmails(folderName, diskCached)
-		return tea.Batch(fetchcmd.FetchFolderEmailsCmd(m.config, folderName), m.pluginNotifyCmd())
+		return tea.Batch(m.fetchFolder(folderName), m.pluginNotifyCmd())
 	}
 	m.folderInbox.SetLoadingEmails(true)
-	return tea.Batch(fetchcmd.FetchFolderEmailsCmd(m.config, folderName), m.pluginNotifyCmd())
+	return tea.Batch(m.fetchFolder(folderName), m.pluginNotifyCmd())
 }
 
 func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, folder string, suppress bool) tea.Cmd {
@@ -1770,7 +1808,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		batchCmds := []tea.Cmd{
 			m.current.Init(),
 			fetchcmd.FetchFoldersCmd(m.config),
-			fetchcmd.FetchFolderEmailsCmd(m.config, emailstore.FolderInbox),
+			m.fetchFolder(emailstore.FolderInbox),
 			// Connecting to the mail service can take seconds; mail loads
 			// meanwhile and new-mail notifications start once it is ready.
 			m.ensureService(),
@@ -1916,8 +1954,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, nil
 
 	case tui.FolderEmailsFetchedMsg:
+		followUp := m.folderFetched(msg.FolderName)
 		if m.folderInbox == nil {
-			return m, nil
+			return m, followUp
 		}
 		previous := m.store.FolderEmails[msg.FolderName]
 		if len(previous) == 0 {
@@ -1939,11 +1978,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			errCmd = m.showErrorCmd(fmt.Sprintf("Could not refresh %s for %d account(s); showing cached mail", msg.FolderName, len(msg.Errors)))
 		}
 		if m.folderInbox.GetCurrentFolder() != msg.FolderName {
-			return m, errCmd
+			return m, tea.Batch(errCmd, followUp)
 		}
 		m.setFolderInboxEmails(msg.FolderName, emails)
-		m.folderInbox.SetRefreshing(false)
-		return m, tea.Batch(append(m.pluginFlagCmds(), m.pluginNotifyCmd(), errCmd, m.folderInbox.ContinueUnreadFetch())...)
+		// A fetch queued behind this one ends the refresh when it returns.
+		if followUp == nil {
+			m.folderInbox.SetRefreshing(false)
+		}
+		return m, tea.Batch(append(m.pluginFlagCmds(), m.pluginNotifyCmd(), errCmd, m.folderInbox.ContinueUnreadFetch(), followUp)...)
 
 	case tui.FetchFolderMoreEmailsMsg:
 		if msg.AccountID == "" || m.config == nil || m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {
@@ -2065,13 +2107,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox == nil {
 			return m, nil
 		}
-		return m, fetchcmd.FetchFolderEmailsCmd(m.config, m.folderInbox.GetCurrentFolder())
+		return m, m.fetchFolder(m.folderInbox.GetCurrentFolder())
 
 	case tui.IdleNewMailMsg:
 		m.notifyNewMail(msg.AccountID, msg.FolderName)
 		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == msg.FolderName {
 			return m, tea.Batch(
-				fetchcmd.FetchFolderEmailsCmd(m.config, msg.FolderName),
+				m.fetchFolder(msg.FolderName),
 				idledaemon.ListenForIdleUpdates(m.idleUpdates),
 			)
 		}
