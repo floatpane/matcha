@@ -15,6 +15,7 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/floatpane/matcha/clib"
 	"github.com/floatpane/matcha/config"
 )
 
@@ -432,5 +433,26 @@ func TestBuildEmailKeepsRecipientsWithNothingToEncode(t *testing.T) {
 		if !strings.Contains(string(raw), "\r\nTo: "+to+"\r\n") {
 			t.Errorf("To %q was not kept as given:\n%s", to, headerBlock(t, raw))
 		}
+	}
+}
+
+func TestDetectPlaintextOnlyRequiresHTMLToAddNothing(t *testing.T) {
+	const body = "hello there\n\nsecond paragraph"
+	rendered := string(clib.MarkdownToHTML([]byte(body)))
+	for _, tc := range []struct {
+		name     string
+		htmlBody string
+		want     bool
+	}{
+		{"no html", "", true},
+		{"html is the rendered body", rendered, true},
+		{"extra html", rendered + "<p>forwarded</p>", false},
+		{"unrelated html", "<b>other</b>", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := detectPlaintextOnly(body, tc.htmlBody, nil, nil); got != tc.want {
+				t.Fatalf("detectPlaintextOnly = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
