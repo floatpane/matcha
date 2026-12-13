@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,35 @@ func BenchmarkInboxConstruction(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = NewInbox(emails, accounts)
+	}
+}
+
+// inboxBenchEmails returns n emails of one account with distinct senders and
+// subjects, the newest first.
+func inboxBenchEmails(n int) []fetcher.Email {
+	emails := make([]fetcher.Email, n)
+	for i := range emails {
+		emails[i] = fetcher.Email{
+			UID:       uint32(i + 1),
+			AccountID: "a",
+			From:      fmt.Sprintf("Sender %d <sender%d@example.com>", i, i),
+			Subject:   fmt.Sprintf("Subject line %d %s", i, strings.Repeat("y", 30)),
+			Date:      time.Now().Add(-time.Duration(i) * time.Minute),
+			IsRead:    i%3 == 0,
+		}
+	}
+	return emails
+}
+
+// BenchmarkInboxSetEmails5000 measures rebuilding the list of an existing
+// inbox from 5000 emails, as each folder load, refresh and tab switch does.
+func BenchmarkInboxSetEmails5000(b *testing.B) {
+	accounts := []config.Account{{ID: "a", Email: "a@example.com"}}
+	emails := inboxBenchEmails(5000)
+	inbox := NewInbox(emails, accounts)
+	b.ReportAllocs()
+	for b.Loop() {
+		inbox.SetEmails(emails, accounts)
 	}
 }
 

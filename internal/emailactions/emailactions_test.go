@@ -136,3 +136,47 @@ func TestUndoDeleteRestoresFolderCounter(t *testing.T) {
 		t.Fatalf("after undo, folder unread count = %d, want 1", got)
 	}
 }
+
+// TestActionsInAnotherFolderLeaveTheShownFoldersStores: store.Emails and
+// store.EmailsByAcct mirror the folder on screen, whose UIDs are not those
+// of the folder the action was issued in.
+func TestActionsInAnotherFolderLeaveTheShownFoldersStores(t *testing.T) {
+	handlers := map[string]func(*Manager){
+		"delete": func(m *Manager) {
+			m.HandleDeleteEmailMsg(tui.DeleteEmailMsg{UID: 5, AccountID: "acct-a"}, "Trash")
+		},
+		"archive": func(m *Manager) {
+			m.HandleArchiveEmailMsg(tui.ArchiveEmailMsg{UID: 5, AccountID: "acct-a"}, "Trash")
+		},
+		"move": func(m *Manager) {
+			m.HandleMoveEmailMsg(tui.MoveEmailToFolderMsg{UID: 5, AccountID: "acct-a", DestFolder: "Archive"}, "Trash")
+		},
+		"batch delete": func(m *Manager) {
+			m.HandleBatchDeleteEmailsMsg(tui.BatchDeleteEmailsMsg{UIDs: []uint32{5}, AccountID: "acct-a"}, "Trash")
+		},
+		"batch archive": func(m *Manager) {
+			m.HandleBatchArchiveEmailsMsg(tui.BatchArchiveEmailsMsg{UIDs: []uint32{5}, AccountID: "acct-a"}, "Trash")
+		},
+		"batch move": func(m *Manager) {
+			m.HandleBatchMoveEmailsMsg(tui.BatchMoveEmailsMsg{UIDs: []uint32{5}, AccountID: "acct-a", DestFolder: "Archive"}, "Trash")
+		},
+	}
+	for name, handle := range handlers {
+		t.Run(name, func(t *testing.T) {
+			mgr, _ := newCounterManager([]fetcher.Email{{UID: 5, AccountID: "acct-a"}}, 0)
+			mgr.store.FolderEmails["Trash"] = []fetcher.Email{{UID: 5, AccountID: "acct-a"}}
+
+			handle(mgr)
+
+			if len(mgr.store.Emails) != 1 || len(mgr.store.EmailsByAcct["acct-a"]) != 1 {
+				t.Fatalf("the shown folder's stores hold %d and %d emails, want 1 each", len(mgr.store.Emails), len(mgr.store.EmailsByAcct["acct-a"]))
+			}
+			if n := len(mgr.store.FolderEmails["Trash"]); n != 0 {
+				t.Fatalf("Trash still holds %d emails", n)
+			}
+			if n := len(mgr.store.FolderEmails[emailstore.FolderInbox]); n != 1 {
+				t.Fatalf("INBOX holds %d emails, want 1", n)
+			}
+		})
+	}
+}

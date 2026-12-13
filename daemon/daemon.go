@@ -148,8 +148,9 @@ func (d *Daemon) Run() error {
 
 	log.Printf("daemon: listening on %s (PID %d)", sockPath, os.Getpid())
 
-	// Initialize providers for all accounts.
-	d.initProviders()
+	// Connect the accounts in the background: requests build the provider
+	// they need on demand, and a slow server must not delay answering them.
+	go d.initProviders()
 
 	// Start IMAP IDLE watchers for all accounts.
 	d.startIdleWatchers()
@@ -245,21 +246,49 @@ func (d *Daemon) ReloadConfig() error {
 }
 
 func (d *Daemon) initProviders() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	for i := range d.config.Accounts {
-		acct := &d.config.Accounts[i]
-		if _, exists := d.providers[acct.ID]; exists {
-			continue
+	// Build outside d.mu: constructing some providers (JMAP) does network I/O,
+	// and every RPC handler needs d.mu to reach its provider.
+	d.mu.RLock()
+	cfg := d.config
+	var missing []config.Account
+	for _, acct := range cfg.Accounts {
+		if _, exists := d.providers[acct.ID]; !exists {
+			missing = append(missing, acct)
 		}
+	}
+	d.mu.RUnlock()
+
+	for i := range missing {
+		acct := &missing[i]
 		p, err := backend.New(acct)
 		if err != nil {
 			log.Printf("daemon: failed to create provider for %s: %v", acct.Email, err)
 			continue
 		}
-		d.providers[acct.ID] = p
+
+		d.mu.Lock()
+		_, exists := d.providers[acct.ID]
+		stale := d.config != cfg
+		if !exists && !stale {
+			d.providers[acct.ID] = p
+		}
+		d.mu.Unlock()
+
+		if exists || stale {
+			closeProvider(acct.ID, p)
+			if stale {
+				// ReloadConfig replaced the config and rebuilds its own providers.
+				return
+			}
+			continue
+		}
 		log.Printf("daemon: provider ready for %s (%s)", acct.Email, acct.Protocol)
+	}
+}
+
+func closeProvider(id string, p backend.Provider) {
+	if err := p.Close(); err != nil {
+		log.Printf("daemon: error closing provider %s: %v", id, err)
 	}
 }
 
@@ -325,26 +354,52 @@ func (d *Daemon) getProvider(accountID string) (backend.Provider, error) {
 
 // createProvider builds and stores a provider for a known account.
 func (d *Daemon) createProvider(accountID string) (backend.Provider, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	for {
+		d.mu.RLock()
+		cfg := d.config
+		existing, ok := d.providers[accountID]
+		var acct config.Account
+		found := false
+		if a := cfg.GetAccountByID(accountID); a != nil {
+			acct, found = *a, true
+		}
+		d.mu.RUnlock()
 
-	// Another caller may have won the race while the lock was released.
-	if p, ok := d.providers[accountID]; ok {
-		return p, nil
-	}
+		if ok {
+			return existing, nil
+		}
+		if !found {
+			return nil, fmt.Errorf("no provider for account %s: account not found in config", accountID)
+		}
 
-	acct := d.config.GetAccountByID(accountID)
-	if acct == nil {
-		return nil, fmt.Errorf("no provider for account %s: account not found in config", accountID)
-	}
+		// Build outside d.mu (may hit the network), bound to a private copy of
+		// the account.
+		p, err := backend.New(&acct)
+		if err != nil {
+			return nil, fmt.Errorf("create provider for %s: %w", acct.Email, err)
+		}
 
-	p, err := backend.New(acct)
-	if err != nil {
-		return nil, fmt.Errorf("create provider for %s: %w", acct.Email, err)
+		d.mu.Lock()
+		existing, ok = d.providers[accountID]
+		stale := d.config != cfg
+		if !ok && !stale {
+			d.providers[accountID] = p
+		}
+		d.mu.Unlock()
+
+		switch {
+		case stale:
+			// ReloadConfig replaced the config mid-build; start over against it.
+			closeProvider(accountID, p)
+		case ok:
+			// Another caller won the race.
+			closeProvider(accountID, p)
+			return existing, nil
+		default:
+			log.Printf("daemon: provider created on demand for %s (%s)", acct.Email, acct.Protocol)
+			return p, nil
+		}
 	}
-	d.providers[accountID] = p
-	log.Printf("daemon: provider created on demand for %s (%s)", acct.Email, acct.Protocol)
-	return p, nil
 }
 
 // getAccount returns the account config for the given ID.

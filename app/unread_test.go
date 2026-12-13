@@ -48,7 +48,7 @@ func findFolderFetch(cmd tea.Cmd) (tui.FetchFolderMoreEmailsMsg, bool) {
 
 func TestOpeningUnreadEmailUpdatesVisibleFilter(t *testing.T) {
 	m, folders := newUnreadFolderModel(t, fetcher.Email{UID: 7, AccountID: "a", Subject: "unread"})
-	m.markEmailReadAndQueue("a", 7, false)
+	m.markEmailReadAndQueue("a", 7, m.folderName(), false)
 
 	if selected := folders.GetInbox().GetSelectedEmail(); selected != nil {
 		t.Fatalf("opened message remains visible in unread view: %+v", selected)

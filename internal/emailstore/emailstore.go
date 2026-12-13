@@ -37,8 +37,6 @@ type PendingAction struct {
 	FolderName string
 	DestFolder string
 	Mailbox    tui.MailboxKind
-	EmailsSnap []fetcher.Email
-	AcctSnap   []fetcher.Email
 	FolderSnap []fetcher.Email
 }
 
@@ -67,22 +65,11 @@ func NewStore() *Store {
 	}
 }
 
-func (s *Store) CloneAccount(accountID string) []fetcher.Email {
-	if s.EmailsByAcct == nil {
-		return nil
-	}
-	return slices.Clone(s.EmailsByAcct[accountID])
-}
-
 func (s *Store) CloneFolder(folderName string) []fetcher.Email {
 	if s.FolderEmails == nil {
 		return nil
 	}
 	return slices.Clone(s.FolderEmails[folderName])
-}
-
-func (s *Store) CloneEmails() []fetcher.Email {
-	return slices.Clone(s.Emails)
 }
 
 func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
@@ -374,11 +361,21 @@ func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[s
 			uids[e.UID] = true
 		}
 	}
-	go func() {
+	backgroundWrites.Go(func() {
 		if err := config.PruneEmailBodyCacheByAccount(folderName, valid, bodyCacheThreshold); err != nil {
 			log.Printf("Error pruning body cache for %s: %v", folderName, err)
 		}
-	}()
+	})
+}
+
+// backgroundWrites tracks the cache writes started in the background.
+var backgroundWrites sync.WaitGroup
+
+// WaitForBackgroundWrites blocks until the cache writes started in the
+// background so far have finished, for tests that remove their home
+// directory afterwards.
+func WaitForBackgroundWrites() {
+	backgroundWrites.Wait()
 }
 
 // folderSaves orders background saves of the same folder: each snapshot gets
@@ -401,7 +398,7 @@ func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
 	n := folderSaves.seq[folderName]
 	folderSaves.Unlock()
 
-	go func() {
+	backgroundWrites.Go(func() {
 		folderSaves.writeMu.Lock()
 		defer folderSaves.writeMu.Unlock()
 		folderSaves.Lock()
@@ -413,7 +410,7 @@ func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
 		if err := config.SaveFolderEmailCache(folderName, cached); err != nil {
 			log.Printf("Error saving folder email cache for %s: %v", folderName, err)
 		}
-	}()
+	})
 }
 
 func FilterUnique(existing, incoming []fetcher.Email) []fetcher.Email {
@@ -453,7 +450,7 @@ func LoadFolderEmailsFromCache(folderName string) []fetcher.Email {
 	return CacheToEmails(cached)
 }
 
-func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, emailsSnap, acctSnap, folderSnap []fetcher.Email) *PendingAction {
+func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, folderSnap []fetcher.Email) *PendingAction {
 	return &PendingAction{
 		JobID:      fmt.Sprintf("action-%d", time.Now().UnixNano()),
 		Kind:       kind,
@@ -462,8 +459,6 @@ func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uin
 		FolderName: folderName,
 		DestFolder: destFolder,
 		Mailbox:    mailbox,
-		EmailsSnap: emailsSnap,
-		AcctSnap:   acctSnap,
 		FolderSnap: folderSnap,
 	}
 }

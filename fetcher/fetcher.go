@@ -1496,9 +1496,7 @@ func moveEmail(account *config.Account, uid uint32, sourceMailbox, destMailbox s
 		return err
 	}
 
-	uidSet := imap.UIDSetNum(imap.UID(uid))
-	_, err = c.Move(uidSet, destMailbox).Wait()
-	return err
+	return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), destMailbox)
 }
 
 func MarkEmailAsReadInMailbox(account *config.Account, mailbox string, uid uint32) error {
@@ -1566,17 +1564,40 @@ func trashMailboxName(c *imapclient.Client, account *config.Account) string {
 	return getTrashMailbox(account)
 }
 
-// deleteUIDSet moves messages to the trash folder. Messages already in the
-// trash are flagged \Deleted and expunged, since moving them onto themselves
-// is not a valid delete and this is how permanent deletion happens there.
+// archiveMailboxName returns the account's archive folder: \All for Gmail,
+// otherwise the \Archive special-use mailbox, falling back to the default name
+// when the server advertises none.
+func archiveMailboxName(c *imapclient.Client, account *config.Account) string {
+	if account.ServiceProvider == config.ProviderGmail {
+		if name, err := getMailboxByAttr(c, imap.MailboxAttrAll); err == nil {
+			return name
+		}
+		return getArchiveMailbox(account)
+	}
+	if name, err := getMailboxByAttr(c, imap.MailboxAttrArchive); err == nil {
+		return name
+	}
+	return defaultArchiveMailbox
+}
+
+// moveUIDSet moves messages to dest. go-imap's own fallback for servers
+// without MOVE pipelines COPY, STORE and EXPUNGE without waiting for COPY, so
+// a failed COPY would still delete the messages. Here the source is only
+// flagged and expunged once COPY has succeeded.
 // The caller must have selected the source mailbox.
-func deleteUIDSet(c *imapclient.Client, account *config.Account, mailbox string, uidSet imap.UIDSet) error {
-	trash := trashMailboxName(c, account)
-	if !strings.EqualFold(mailbox, trash) {
-		_, err := c.Move(uidSet, trash).Wait()
+func moveUIDSet(c *imapclient.Client, uidSet imap.UIDSet, dest string) error {
+	if c.Caps().Has(imap.CapMove) {
+		_, err := c.Move(uidSet, dest).Wait()
 		return err
 	}
+	if _, err := c.Copy(uidSet, dest).Wait(); err != nil {
+		return err
+	}
+	return flagAndExpunge(c, uidSet)
+}
 
+// flagAndExpunge permanently removes the messages from the selected mailbox.
+func flagAndExpunge(c *imapclient.Client, uidSet imap.UIDSet) error {
 	if err := c.Store(uidSet, &imap.StoreFlags{
 		Op:     imap.StoreFlagsAdd,
 		Silent: true,
@@ -1584,7 +1605,22 @@ func deleteUIDSet(c *imapclient.Client, account *config.Account, mailbox string,
 	}, nil).Close(); err != nil {
 		return err
 	}
+	if c.Caps().Has(imap.CapUIDPlus) {
+		return c.UIDExpunge(uidSet).Close()
+	}
 	return c.Expunge().Close()
+}
+
+// deleteUIDSet moves messages to the trash folder. Messages already in the
+// trash are flagged \Deleted and expunged, since moving them onto themselves
+// is not a valid delete and this is how permanent deletion happens there.
+// The caller must have selected the source mailbox.
+func deleteUIDSet(c *imapclient.Client, account *config.Account, mailbox string, uidSet imap.UIDSet) error {
+	trash := trashMailboxName(c, account)
+	if !strings.EqualFold(mailbox, trash) {
+		return moveUIDSet(c, uidSet, trash)
+	}
+	return flagAndExpunge(c, uidSet)
 }
 
 func DeleteEmailFromMailbox(account *config.Account, mailbox string, uid uint32) error {
@@ -1626,26 +1662,13 @@ func ArchiveEmailFromMailbox(account *config.Account, mailbox string, uid uint32
 	}
 	defer c.Close() //nolint:errcheck
 
-	var archiveMailbox string
-	switch account.ServiceProvider {
-	case config.ProviderGmail:
-		// For Gmail, find the mailbox with the \All attribute
-		archiveMailbox, err = getMailboxByAttr(c, imap.MailboxAttrAll)
-		if err != nil {
-			// Fallback to hardcoded path if attribute lookup fails
-			archiveMailbox = "[Gmail]/All Mail"
-		}
-	default:
-		archiveMailbox = defaultArchiveMailbox
-	}
+	archiveMailbox := archiveMailboxName(c, account)
 
 	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
 		return err
 	}
 
-	uidSet := imap.UIDSetNum(imap.UID(uid))
-	_, err = c.Move(uidSet, archiveMailbox).Wait()
-	return err
+	return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), archiveMailbox)
 }
 
 // Batch operations for multiple emails
@@ -1699,24 +1722,13 @@ func ArchiveEmailsFromMailbox(account *config.Account, mailbox string, uids []ui
 	}
 	defer c.Close() //nolint:errcheck
 
-	var archiveMailbox string
-	switch account.ServiceProvider {
-	case config.ProviderGmail:
-		archiveMailbox, err = getMailboxByAttr(c, imap.MailboxAttrAll)
-		if err != nil {
-			archiveMailbox = "[Gmail]/All Mail"
-		}
-	default:
-		archiveMailbox = defaultArchiveMailbox
-	}
+	archiveMailbox := archiveMailboxName(c, account)
 
 	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
 		return err
 	}
 
-	uidSet := uidsToUIDSet(uids)
-	_, err = c.Move(uidSet, archiveMailbox).Wait()
-	return err
+	return moveUIDSet(c, uidsToUIDSet(uids), archiveMailbox)
 }
 
 // MoveEmailsToFolder moves multiple emails to a different folder (batch operation)
@@ -1744,9 +1756,7 @@ func MoveEmailsToFolder(account *config.Account, uids []uint32, sourceFolder, de
 		return err
 	}
 
-	uidSet := uidsToUIDSet(uids)
-	_, err = c.Move(uidSet, destFolder).Wait()
-	return err
+	return moveUIDSet(c, uidsToUIDSet(uids), destFolder)
 }
 
 // Convenience wrappers defaulting to INBOX for existing call sites.

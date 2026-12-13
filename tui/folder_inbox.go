@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"maps"
 	"sort"
 	"strings"
@@ -481,6 +482,7 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		r := m.previewContentRect()
 		m.previewPane = newFramedPreview(*email, r, m.previewEmailFrame(), m.disableImages)
 		m.previewPane.SetDateFormat(m.inbox.dateFormat)
+		m.previewPane.SetFolder(msg.Folder)
 		m.previewPane.SetAutoLoadRemoteImages(m.autoLoadRemoteImages)
 		// The new preview starts like an opened email: Init loads its
 		// remote images when the user chose that.
@@ -527,6 +529,21 @@ func withFolderContext(cmd tea.Cmd, folder string) tea.Cmd {
 			return inner
 		case SearchRequestedMsg:
 			inner.FolderName = folder
+			return inner
+		case DeleteEmailMsg:
+			inner.Folder = cmp.Or(inner.Folder, folder)
+			return inner
+		case ArchiveEmailMsg:
+			inner.Folder = cmp.Or(inner.Folder, folder)
+			return inner
+		case BatchDeleteEmailsMsg:
+			inner.Folder = cmp.Or(inner.Folder, folder)
+			return inner
+		case BatchArchiveEmailsMsg:
+			inner.Folder = cmp.Or(inner.Folder, folder)
+			return inner
+		case ViewEmailMsg:
+			inner.Folder = cmp.Or(inner.Folder, folder)
 			return inner
 		case tea.BatchMsg:
 			// The ALL tab requests more mail for each account in a batch.
@@ -588,6 +605,7 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 					// Batch move
 					uids := m.moveUIDs
 					m.moveUIDs = nil
+					accountID, sourceFolder := m.moveAccountID, m.moveSourceFolder
 
 					// Exit visual mode in inbox
 					m.inbox.exitVisualMode()
@@ -595,18 +613,19 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, func() tea.Msg {
 						return BatchMoveEmailsMsg{
 							UIDs:         uids,
-							AccountID:    m.moveAccountID,
-							SourceFolder: m.moveSourceFolder,
+							AccountID:    accountID,
+							SourceFolder: sourceFolder,
 							DestFolder:   destFolder,
 						}
 					}
 				}
 				// Single move
+				uid, accountID, sourceFolder := m.moveUID, m.moveAccountID, m.moveSourceFolder
 				return m, func() tea.Msg {
 					return MoveEmailToFolderMsg{
-						UID:          m.moveUID,
-						AccountID:    m.moveAccountID,
-						SourceFolder: m.moveSourceFolder,
+						UID:          uid,
+						AccountID:    accountID,
+						SourceFolder: sourceFolder,
 						DestFolder:   destFolder,
 					}
 				}

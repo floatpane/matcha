@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1612,5 +1613,48 @@ func TestVisualSelectionUsesFilteredRows(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("visual selection picked %v, want the filtered rows %v", got, want)
+	}
+}
+
+// TestNormalizeInboxRowText: line breaks and tabs become spaces, and text
+// without any comes back as it is without a copy.
+func TestNormalizeInboxRowText(t *testing.T) {
+	if got, want := normalizeInboxRowText("a\r\nb\tc\nd\re"), "a b c d e"; got != want {
+		t.Errorf("normalizeInboxRowText = %q, want %q", got, want)
+	}
+	for _, s := range []string{"", "plain text", "Zoë ✉ 日本語 <a@example.com>"} {
+		if got := normalizeInboxRowText(s); got != s {
+			t.Errorf("normalizeInboxRowText(%q) = %q, want it unchanged", s, got)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { _ = normalizeInboxRowText("plain text") }); n != 0 {
+		t.Errorf("normalizeInboxRowText of plain text allocates %v times, want 0", n)
+	}
+}
+
+// TestInboxSetEmailsAllocations: rebuilding the list of 5000 emails builds
+// the list model with its items in one pass. Building it with the items and
+// then applying each setting re-paginated them every time and took about
+// 68000 allocations and 26 MB a rebuild; one pass takes about 36000 and 9 MB.
+func TestInboxSetEmailsAllocations(t *testing.T) {
+	const maxAllocs, maxBytes = 52000, 17 << 20
+	accounts := []config.Account{{ID: "a", Email: "a@example.com"}}
+	emails := inboxBenchEmails(5000)
+	inbox := NewInbox(emails, accounts)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	allocs := testing.AllocsPerRun(3, func() { inbox.SetEmails(emails, accounts) })
+	runtime.ReadMemStats(&after)
+	bytesPerRun := (after.TotalAlloc - before.TotalAlloc) / 4
+
+	if allocs > maxAllocs {
+		t.Errorf("SetEmails of 5000 emails allocates %v times, want at most %d", allocs, maxAllocs)
+	}
+	if bytesPerRun > maxBytes {
+		t.Errorf("SetEmails of 5000 emails allocates %d bytes, want at most %d", bytesPerRun, maxBytes)
+	}
+	if got := len(inbox.list.Items()); got != 5000 {
+		t.Errorf("list has %d items, want 5000", got)
 	}
 }
