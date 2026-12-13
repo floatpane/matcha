@@ -187,11 +187,11 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 		delaySeconds := deps.Config.GetUndoDelaySeconds()
 
 		var prebuiltRaw []byte
-		if msg.SignPGP || msg.EncryptPGP {
+		if msg.SignPGP || msg.EncryptPGP || msg.FromOverride != "" {
 			var buildErr error
 			prebuiltRaw, buildErr = sender.BuildEmail(account, recipients, cc, bcc, msg.Subject, body, htmlBody, images, attachments, msg.InReplyTo, msg.References, msg.SignSMIME, msg.EncryptSMIME, msg.SignPGP, msg.EncryptPGP)
 			if buildErr != nil {
-				log.Printf("Failed to build PGP email: %v", buildErr)
+				log.Printf("Failed to build email: %v", buildErr)
 				return tui.EmailResultMsg{Err: buildErr}
 			}
 		}
