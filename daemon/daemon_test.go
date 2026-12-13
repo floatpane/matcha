@@ -246,6 +246,30 @@ func TestDaemon_GetProviderCreatesOnDemand(t *testing.T) {
 	}
 }
 
+// The daemon outlives the app, so an account added after it started must be
+// found when a queued email from it is sent, not rejected with "no account".
+func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail", Protocol: "imap"}
+	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail", Protocol: "imap"}
+	d := New(&config.Config{Accounts: []config.Account{a}})
+
+	if err := config.SaveConfig(&config.Config{Accounts: []config.Account{a, b}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := d.getAccount("b")
+	if got == nil || got.Email != b.Email {
+		t.Fatalf("getAccount(b) = %+v, want the account added on disk", got)
+	}
+	if d.getAccount("missing") != nil {
+		t.Error("getAccount(missing) should be nil")
+	}
+}
+
 // The daemon never has the password, so once encryption is on it cannot read
 // the config or caches: it used to fail with JSON parse errors and keep going.
 func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {

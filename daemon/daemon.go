@@ -400,8 +400,21 @@ func (d *Daemon) createProvider(accountID string) (backend.Provider, error) {
 	}
 }
 
-// getAccount returns the account config for the given ID.
+// getAccount returns the account config for the given ID. Like getProvider it
+// reloads the config once when the account is unknown, since the daemon may
+// predate an account added later.
 func (d *Daemon) getAccount(accountID string) *config.Account {
+	d.mu.RLock()
+	acct := d.config.GetAccountByID(accountID)
+	d.mu.RUnlock()
+	if acct != nil {
+		return acct
+	}
+
+	if err := d.ReloadConfig(); err != nil {
+		log.Printf("daemon: config reload for unknown account %s failed: %v", accountID, err)
+		return nil
+	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.config.GetAccountByID(accountID)

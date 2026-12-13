@@ -1781,6 +1781,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if msg.svc != m.service {
 			return m, nil // shut down while it was starting
 		}
+		if msg.svc.IsDaemon() {
+			// A running daemon may predate settings changed before the service
+			// was started; make it re-read them from disk.
+			go func() {
+				if err := msg.svc.ReloadConfig(); err != nil {
+					log.Printf("config reload: %v", err)
+				}
+			}()
+		}
 		if m.inboxOpen && m.folderInbox != nil {
 			return m, m.watchFolder(m.folderInbox.GetCurrentFolder())
 		}
