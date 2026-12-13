@@ -509,10 +509,14 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 		innerBodyBytes = append([]byte(innerHeaders), innerMsg.Bytes()...)
 
-		// If not signing, and not encrypting, write the multipart body now
+		// If not signing, and not encrypting, write the multipart body now;
+		// when only encrypting, the entity itself is what gets encrypted.
 		if !signSMIME && !encryptSMIME {
 			fmt.Fprintf(&msg, "Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", innerWriter.Boundary())
 			msg.Write(innerMsg.Bytes())
+		} else if !signSMIME {
+			payloadToEncrypt = bytes.ReplaceAll(innerBodyBytes, []byte("\r\n"), []byte("\n"))
+			payloadToEncrypt = bytes.ReplaceAll(payloadToEncrypt, []byte("\n"), []byte("\r\n"))
 		}
 	}
 
@@ -656,17 +660,9 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 	// Handle PGP Signing (if enabled and not already signed with S/MIME)
 	var pgpPayload []byte
 	if signPGP && !signSMIME {
-		// Determine what to sign
-		var toSign []byte
-		if len(payloadToEncrypt) > 0 {
-			// We have content prepared for encryption
-			toSign = payloadToEncrypt
-		} else {
-			// Use what we've built so far
-			toSign = msg.Bytes()
-		}
-
-		signed, err := signEmailPGP(toSign, account)
+		// Sign what has been built so far. payloadToEncrypt is the S/MIME
+		// plaintext, already encrypted into msg: signing it would send it in clear.
+		signed, err := signEmailPGP(msg.Bytes(), account)
 		if err != nil {
 			return nil, fmt.Errorf("PGP signing failed: %w", err)
 		}
@@ -687,17 +683,9 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 		allRecipients = append(allRecipients, cc...)
 		allRecipients = append(allRecipients, bcc...)
 
-		var toEncrypt []byte
-		switch {
-		case len(pgpPayload) > 0:
-			// Encrypt the signed message
-			toEncrypt = pgpPayload
-		case len(payloadToEncrypt) > 0:
-			// Encrypt pre-prepared payload
-			toEncrypt = payloadToEncrypt
-		default:
-			// Encrypt what we've built so far
-			toEncrypt = msg.Bytes()
+		toEncrypt := msg.Bytes()
+		if len(pgpPayload) > 0 {
+			toEncrypt = pgpPayload // the signed message
 		}
 
 		encrypted, err := encryptEmailPGP(toEncrypt, allRecipients, account)
