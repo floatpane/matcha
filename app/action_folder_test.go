@@ -51,8 +51,10 @@ func newTrashShownModel(t *testing.T) (*Model, *actionService) {
 	m.config = &config.Config{Accounts: accounts}
 	svc := &actionService{}
 	m.service = svc
-	inbox := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "inbox mail"}}
-	trash := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "trash mail"}, {UID: 6, AccountID: "a", Subject: "more trash"}}
+	// Read mail: an unread one would also update the unread cache on a goroutine
+	// that the test cannot wait for before its home directory goes.
+	inbox := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "inbox mail", IsRead: true}}
+	trash := []fetcher.Email{{UID: 5, AccountID: "a", Subject: "trash mail", IsRead: true}, {UID: 6, AccountID: "a", Subject: "more trash", IsRead: true}}
 	m.store.FolderEmails["INBOX"] = inbox
 	m.store.FolderEmails["Trash"] = trash
 	m.store.Emails = slices.Clone(trash)

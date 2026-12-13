@@ -361,11 +361,21 @@ func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[s
 			uids[e.UID] = true
 		}
 	}
-	go func() {
+	backgroundWrites.Go(func() {
 		if err := config.PruneEmailBodyCacheByAccount(folderName, valid, bodyCacheThreshold); err != nil {
 			log.Printf("Error pruning body cache for %s: %v", folderName, err)
 		}
-	}()
+	})
+}
+
+// backgroundWrites tracks the cache writes started in the background.
+var backgroundWrites sync.WaitGroup
+
+// WaitForBackgroundWrites blocks until the cache writes started in the
+// background so far have finished, for tests that remove their home
+// directory afterwards.
+func WaitForBackgroundWrites() {
+	backgroundWrites.Wait()
 }
 
 // folderSaves orders background saves of the same folder: each snapshot gets
@@ -388,7 +398,7 @@ func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
 	n := folderSaves.seq[folderName]
 	folderSaves.Unlock()
 
-	go func() {
+	backgroundWrites.Go(func() {
 		folderSaves.writeMu.Lock()
 		defer folderSaves.writeMu.Unlock()
 		folderSaves.Lock()
@@ -400,7 +410,7 @@ func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
 		if err := config.SaveFolderEmailCache(folderName, cached); err != nil {
 			log.Printf("Error saving folder email cache for %s: %v", folderName, err)
 		}
-	}()
+	})
 }
 
 func FilterUnique(existing, incoming []fetcher.Email) []fetcher.Email {
