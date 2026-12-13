@@ -32,7 +32,7 @@ func (p *FileBasedProvider) Sign(payload []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	transportHeader, bodyPayload := splitTransportHeaders(payload)
+	transportHeader, bodyPayload := SplitTransportHeaders(payload)
 
 	var out bytes.Buffer
 	mw, err := pgpmail.Sign(&out, transportHeader, entity, nil)
@@ -340,13 +340,17 @@ func loadPublicEntity(path string) (*openpgp.Entity, error) {
 	return list[0], nil
 }
 
-// splitTransportHeaders separates envelope headers (From, To, Subject, etc.)
+// SplitTransportHeaders separates envelope headers (From, To, Subject, etc.)
 // from content headers (Content-Type, MIME-Version) and the message body.
 //
 // Transport headers are returned as a textproto.Header for the outer
 // pgpmail.Sign / pgpmail.Encrypt wrapper. Content headers + blank line + body
 // are returned as a single byte slice that becomes the signed or encrypted part.
-func splitTransportHeaders(payload []byte) (textproto.Header, []byte) {
+//
+// Folded continuation lines stay with their header: transport values are
+// unfolded (the header writer folds them again) and content headers keep
+// their raw lines.
+func SplitTransportHeaders(payload []byte) (textproto.Header, []byte) {
 	var header textproto.Header
 	var contentPart bytes.Buffer
 
@@ -355,23 +359,43 @@ func splitTransportHeaders(payload []byte) (textproto.Header, []byte) {
 		return header, payload
 	}
 
+	var key, val string
+	var isContent bool
+	flush := func() {
+		if key != "" {
+			header.Set(key, val)
+		}
+		key, val = "", ""
+	}
 	for line := range bytes.SplitSeq(before, []byte("\r\n")) {
 		if len(line) == 0 {
 			continue
 		}
-		parts := bytes.SplitN(line, []byte(": "), 2)
-		if len(parts) != 2 {
+		if line[0] == ' ' || line[0] == '\t' {
+			if isContent {
+				contentPart.Write(line)
+				contentPart.WriteString("\r\n")
+			} else if key != "" {
+				val += string(line)
+			}
 			continue
 		}
-		key := string(parts[0])
-		upper := strings.ToUpper(key)
-		if strings.HasPrefix(upper, "CONTENT-") || upper == "MIME-VERSION" {
+		flush()
+		k, v, found := strings.Cut(string(line), ": ")
+		if !found {
+			isContent = false
+			continue
+		}
+		upper := strings.ToUpper(k)
+		isContent = strings.HasPrefix(upper, "CONTENT-") || upper == "MIME-VERSION"
+		if isContent {
 			contentPart.Write(line)
 			contentPart.WriteString("\r\n")
-		} else {
-			header.Set(key, string(parts[1]))
+			continue
 		}
+		key, val = k, v
 	}
+	flush()
 
 	contentPart.WriteString("\r\n")
 	contentPart.Write(after)
