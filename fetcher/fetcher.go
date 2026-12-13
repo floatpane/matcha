@@ -1583,8 +1583,7 @@ func archiveMailboxName(c *imapclient.Client, account *config.Account) string {
 // moveUIDSet moves messages to dest. go-imap's own fallback for servers
 // without MOVE pipelines COPY, STORE and EXPUNGE without waiting for COPY, so
 // a failed COPY would still delete the messages. Here the source is only
-// flagged and expunged once COPY has succeeded, and only the moved UIDs are
-// expunged when the server supports UIDPLUS.
+// flagged and expunged once COPY has succeeded.
 // The caller must have selected the source mailbox.
 func moveUIDSet(c *imapclient.Client, uidSet imap.UIDSet, dest string) error {
 	if c.Caps().Has(imap.CapMove) {
