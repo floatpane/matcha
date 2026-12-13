@@ -58,6 +58,7 @@ type SendEmailMsg struct {
 	EncryptSMIME    bool                     // Whether to encrypt the email using S/MIME
 	SignPGP         bool                     // Whether to sign the email using PGP
 	EncryptPGP      bool                     // Whether to encrypt the email using PGP
+	DraftID         string                   // Draft of this email, deleted once it is sent
 }
 
 type EmailQueuedMsg struct {

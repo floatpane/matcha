@@ -91,6 +91,10 @@ type sendFinishedMsg struct {
 	result tea.Msg
 }
 
+// undoFailedMsg reports that the mail service could not cancel the email
+// being undone, which usually means it was already sent.
+type undoFailedMsg struct{}
+
 // quitWaitExpiredMsg ends the wait for in-flight sends after a quit.
 type quitWaitExpiredMsg struct{ gen int }
 
@@ -183,8 +187,9 @@ type Model struct {
 	quitting  bool
 	finalQuit tea.Cmd
 
-	// pendingDraftID is the draft to delete once the email being sent is
-	// confirmed; a failed send keeps it.
+	// pendingDraftID is the draft to delete once an email sent without the
+	// daemon is confirmed; a failed send keeps it. The daemon deletes the
+	// draft of the emails it queues itself.
 	pendingDraftID string
 
 	badgeGen   int
@@ -1488,12 +1493,6 @@ func (m *Model) saveUnsentDrafts() {
 func (m *Model) quit() tea.Cmd {
 	if composer := getCurrentComposer(m.current); composer != nil && composer.HasContent() {
 		m.saveDraftOnQuit(composer)
-	}
-	if m.pendingJobID != "" && m.pendingDraftID != "" {
-		// The email in its undo window is sent anyway once matcha is gone,
-		// so its draft goes now (EmailDelayExpiredMsg will never arrive).
-		m.deleteDraftAfterSend(m.pendingDraftID)
-		m.pendingDraftID = ""
 	}
 	flush := m.batchActionCmd()
 	m.shutdownService()
@@ -3034,6 +3033,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		serviceCmd := m.ensureService()
 		m.sendNotice = m.sendEmailNotice(msg)
 		m.pendingDraftID = draftID
+		msg.DraftID = draftID
 		m.current = m.newHomeMenu()
 		m.updateCurrentWindowSize()
 		backgroundWrites.Go(func() { m.saveContactsAfterSend(msg) })
@@ -3071,7 +3071,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.pendingJobID = ""
 			m.sendNotice = ""
 			m.previousModel = nil
-			m.finishDraftAfterSend()
+			if msg.JobID == "" {
+				// Without the daemon the email was sent before it was
+				// reported, so its draft can go.
+				m.finishDraftAfterSend()
+			} else {
+				// The daemon deletes the draft once the email is sent; if it
+				// fails, the draft is what is left.
+				m.pendingDraftID = ""
+			}
 			if m.plugins != nil {
 				m.plugins.CallHook(plugin.HookEmailSendAfter)
 			}
@@ -3079,6 +3087,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		return m, nil
+
+	case undoFailedMsg:
+		m.sendNotice = ""
+		m.previousModel = nil
+		m.pendingDraftID = ""
+		return m, m.showErrorCmd("Could not undo: the email may have already been sent")
 
 	case tui.UndoSendMsg:
 		m.sendNotice = ""

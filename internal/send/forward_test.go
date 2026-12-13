@@ -144,7 +144,7 @@ type capturingService struct {
 	attachments map[string][]byte
 }
 
-func (c *capturingService) QueueEmail(_ string, _, _, _ []string, _ string, body, htmlBody string, images, attachments map[string][]byte, _ string, _ []string, _, _, _, _ bool, _ int, _ []byte) (string, error) {
+func (c *capturingService) QueueEmail(_ string, _, _, _ []string, _ string, body, htmlBody string, images, attachments map[string][]byte, _ string, _ []string, _, _, _, _ bool, _ int, _ []byte, _ string) (string, error) {
 	c.plain, c.html, c.images, c.attachments = body, htmlBody, images, attachments
 	return "job", nil
 }

@@ -144,6 +144,7 @@ type SendEmailParams struct {
 	SignPGP      bool              `json:"sign_pgp,omitempty"`
 	EncryptPGP   bool              `json:"encrypt_pgp,omitempty"`
 	PrebuiltRaw  []byte            `json:"prebuilt_raw,omitempty"`
+	DraftID      string            `json:"draft_id,omitempty"`
 }
 
 type DeleteEmailsParams struct {

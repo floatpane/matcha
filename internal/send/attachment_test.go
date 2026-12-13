@@ -15,7 +15,7 @@ type recordingService struct {
 	queued bool
 }
 
-func (r *recordingService) QueueEmail(string, []string, []string, []string, string, string, string, map[string][]byte, map[string][]byte, string, []string, bool, bool, bool, bool, int, []byte) (string, error) {
+func (r *recordingService) QueueEmail(string, []string, []string, []string, string, string, string, map[string][]byte, map[string][]byte, string, []string, bool, bool, bool, bool, int, []byte, string) (string, error) {
 	r.queued = true
 	return "job", nil
 }

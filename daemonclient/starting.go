@@ -112,8 +112,8 @@ func (s *StartingService) MarkUnread(accountID, folder string, uids []uint32) er
 	return s.wait().MarkUnread(accountID, folder, uids)
 }
 
-func (s *StartingService) QueueEmail(accountID string, to, cc, bcc []string, subject, body, htmlBody string, images map[string][]byte, attachments map[string][]byte, inReplyTo string, references []string, signSMIME, encryptSMIME, signPGP, encryptPGP bool, delaySeconds int, prebuiltRaw []byte) (string, error) {
-	return s.wait().QueueEmail(accountID, to, cc, bcc, subject, body, htmlBody, images, attachments, inReplyTo, references, signSMIME, encryptSMIME, signPGP, encryptPGP, delaySeconds, prebuiltRaw)
+func (s *StartingService) QueueEmail(accountID string, to, cc, bcc []string, subject, body, htmlBody string, images map[string][]byte, attachments map[string][]byte, inReplyTo string, references []string, signSMIME, encryptSMIME, signPGP, encryptPGP bool, delaySeconds int, prebuiltRaw []byte, draftID string) (string, error) {
+	return s.wait().QueueEmail(accountID, to, cc, bcc, subject, body, htmlBody, images, attachments, inReplyTo, references, signSMIME, encryptSMIME, signPGP, encryptPGP, delaySeconds, prebuiltRaw, draftID)
 }
 
 func (s *StartingService) CancelEmail(jobID string) error {

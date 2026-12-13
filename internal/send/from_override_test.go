@@ -17,7 +17,7 @@ type rawCapturingService struct {
 	raw       []byte
 }
 
-func (r *rawCapturingService) QueueEmail(accountID string, _, _, _ []string, _, _, _ string, _, _ map[string][]byte, _ string, _ []string, _, _, _, _ bool, _ int, prebuiltRaw []byte) (string, error) {
+func (r *rawCapturingService) QueueEmail(accountID string, _, _, _ []string, _, _, _ string, _, _ map[string][]byte, _ string, _ []string, _, _, _, _ bool, _ int, prebuiltRaw []byte, _ string) (string, error) {
 	r.accountID = accountID
 	r.raw = prebuiltRaw
 	return "job", nil
