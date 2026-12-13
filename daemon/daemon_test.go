@@ -301,6 +301,9 @@ func TestMarkReadGivesEachEmailItsOwnTimeLimit(t *testing.T) {
 	if _, err := d.handleMarkRead(context.Background(), nil, params); err != nil {
 		t.Fatal(err)
 	}
+	if len(p.left) != 3 {
+		t.Fatalf("%d emails marked, want 3", len(p.left))
+	}
 	for i, left := range p.left {
 		if left < mutateTimeout-50*time.Millisecond {
 			t.Errorf("email %d started with %s of its time limit left, want a fresh one", i+1, left)

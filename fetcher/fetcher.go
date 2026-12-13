@@ -425,7 +425,10 @@ func connect(account *config.Account) (*imapclient.Client, error) {
 
 // connectContext connects like connect but gives up when ctx is done: go-imap
 // waits for the replies to STARTTLS and LOGIN without a deadline. A connection
-// that completes after that is closed.
+// that completes after that is closed; one whose server never answers stays
+// until the server or the network drops it.
+// ponytail: the caller returns on time but a stuck setup lingers; dial the
+// socket here and close it on ctx if that ever matters.
 func connectContext(ctx context.Context, account *config.Account) (*imapclient.Client, error) {
 	type result struct {
 		c   *imapclient.Client
