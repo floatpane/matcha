@@ -200,12 +200,12 @@ func (p *Provider) Search(_ context.Context, _ string, _ backend.SearchQuery) ([
 	return nil, backend.ErrNotSupported
 }
 
-func (p *Provider) MarkAsRead(_ context.Context, _ string, _ uint32) error {
+func (p *Provider) MarkAsRead(_ context.Context, _ string, _ []uint32) error {
 	// POP3 has no concept of read/unread flags — this is a no-op
 	return nil
 }
 
-func (p *Provider) MarkAsUnread(_ context.Context, _ string, _ uint32) error {
+func (p *Provider) MarkAsUnread(_ context.Context, _ string, _ []uint32) error {
 	// POP3 has no concept of read/unread flags — this is a no-op
 	return nil
 }

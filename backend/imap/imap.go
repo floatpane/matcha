@@ -60,12 +60,12 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 	return toBackendEmails(emails), nil
 }
 
-func (p *Provider) MarkAsRead(ctx context.Context, folder string, uid uint32) error {
-	return fetcher.MarkEmailAsReadInMailbox(ctx, p.account, folder, uid)
+func (p *Provider) MarkAsRead(ctx context.Context, folder string, uids []uint32) error {
+	return fetcher.MarkEmailsAsReadInMailbox(ctx, p.account, folder, uids)
 }
 
-func (p *Provider) MarkAsUnread(ctx context.Context, folder string, uid uint32) error {
-	return fetcher.MarkEmailAsUnreadInMailbox(ctx, p.account, folder, uid)
+func (p *Provider) MarkAsUnread(ctx context.Context, folder string, uids []uint32) error {
+	return fetcher.MarkEmailsAsUnreadInMailbox(ctx, p.account, folder, uids)
 }
 
 func (p *Provider) DeleteEmail(ctx context.Context, folder string, uid uint32) error {
