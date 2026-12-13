@@ -3,6 +3,7 @@ package send
 import (
 	"bytes"
 	"net/mail"
+	"regexp"
 	"testing"
 
 	"github.com/floatpane/matcha/config"
@@ -63,6 +64,9 @@ func TestSendEmailFromOverridePrebuildsMessage(t *testing.T) {
 	}
 	if from.Address != "alias@example.com" || from.Name != "Alias" {
 		t.Fatalf("From = %v, want Alias <alias@example.com>", from)
+	}
+	if id := parsed.Header.Get("Message-ID"); !regexp.MustCompile(`^<[0-9a-f]+@example\.com>$`).MatchString(id) {
+		t.Fatalf("Message-ID = %q, want <hex@example.com>", id)
 	}
 }
 
