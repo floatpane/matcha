@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/floatpane/matcha/config"
@@ -439,9 +440,12 @@ func LoadFolderEmailsFromCache(folderName string) []fetcher.Email {
 	return CacheToEmails(cached)
 }
 
+// actionSeq keeps job IDs unique where the clock is coarse.
+var actionSeq atomic.Uint64
+
 func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, folderSnap []fetcher.Email) *PendingAction {
 	return &PendingAction{
-		JobID:      fmt.Sprintf("action-%d", time.Now().UnixNano()),
+		JobID:      fmt.Sprintf("action-%d-%d", time.Now().UnixNano(), actionSeq.Add(1)),
 		Kind:       kind,
 		UIDs:       uids,
 		AccountID:  accountID,

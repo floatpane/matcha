@@ -373,6 +373,7 @@ type BatchMoveEmailsMsg struct {
 }
 
 type BatchEmailActionDoneMsg struct {
+	JobID        string // the PendingAction the call ran for
 	Count        int
 	SuccessCount int
 	FailureCount int
