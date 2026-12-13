@@ -448,4 +448,13 @@ func TestSplitTransportHeadersFolded(t *testing.T) {
 	if string(body) != want {
 		t.Errorf("body part = %q, want %q", body, want)
 	}
+
+	// A header whose value starts on the next line.
+	header, _ = SplitTransportHeaders([]byte("References:\r\n <a@x>\r\n <b@x>\r\nSubject:hi\r\n\r\nHello"))
+	if got, want := header.Get("References"), "<a@x> <b@x>"; got != want {
+		t.Errorf("References = %q, want %q", got, want)
+	}
+	if got := header.Get("Subject"); got != "hi" {
+		t.Errorf("Subject = %q, want hi", got)
+	}
 }

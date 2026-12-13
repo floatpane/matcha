@@ -363,7 +363,7 @@ func SplitTransportHeaders(payload []byte) (textproto.Header, []byte) {
 	var isContent bool
 	flush := func() {
 		if key != "" {
-			header.Set(key, val)
+			header.Set(key, strings.TrimSpace(val))
 		}
 		key, val = "", ""
 	}
@@ -381,7 +381,7 @@ func SplitTransportHeaders(payload []byte) (textproto.Header, []byte) {
 			continue
 		}
 		flush()
-		k, v, found := strings.Cut(string(line), ": ")
+		k, v, found := strings.Cut(string(line), ":")
 		if !found {
 			isContent = false
 			continue

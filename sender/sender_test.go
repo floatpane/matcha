@@ -213,7 +213,7 @@ func assertHeaders(t *testing.T, raw []byte) {
 		t.Errorf("In-Reply-To = %q, want %q", got, "<abc@host>")
 	}
 
-	wantRefs := []string{"<r1@host.example.com>", "<abc@host>", "<r2@host.example.com>", "<r3-with-a-longer-local-part@host.example.com>", "<r4-with-a-longer-local-part@host.example.com>"}
+	wantRefs := []string{"<r1@host.example.com>", "<r2@host.example.com>", "<r3-with-a-longer-local-part@host.example.com>", "<r4-with-a-longer-local-part@host.example.com>", "<abc@host>"}
 	if got := strings.Fields(msg.Header.Get("References")); !slices.Equal(got, wantRefs) {
 		t.Errorf("References = %q, want %q", got, wantRefs)
 	}
@@ -359,7 +359,8 @@ func TestBuildEmailPGPKeepsFoldedReferences(t *testing.T) {
 		PGPPrivateKey: armoredKeyFile(t, entity, true),
 		PGPPublicKey:  armoredKeyFile(t, entity, false),
 	}
-	refs := []string{"<r1@host.example.com>", "<r2@host.example.com>", "<r3-with-a-longer-local-part@host.example.com>", "<r4-with-a-longer-local-part@host.example.com>"}
+	// The first ID is as long as an Outlook one, so the header starts folded.
+	refs := []string{"<DM6PR12MB4202C0FFEE0123456789ABCDEF01@DM6PR12MB4202.namprd12.prod.outlook.com>", "<r2@host.example.com>", "<r3-with-a-longer-local-part@host.example.com>"}
 	want := append(append([]string{}, refs...), "<abc@host>")
 
 	for name, tc := range map[string]struct{ sign, encrypt bool }{
@@ -411,5 +412,23 @@ func TestWriteMessageHeadersLongSubjectIsFolded(t *testing.T) {
 	}
 	if got, _ := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject")); got != subject {
 		t.Errorf("Subject = %q, want %q", got, subject)
+	}
+}
+
+func TestFoldedHeaderKeepsTheFirstIDOnTheNameLine(t *testing.T) {
+	long := "<" + strings.Repeat("x", 80) + "@example.com>"
+	got := foldedHeader("References", []string{long, "<b@example.com>"})
+	if want := "References: " + long + "\r\n <b@example.com>"; got != want {
+		t.Errorf("foldedHeader = %q, want %q", got, want)
+	}
+}
+
+func TestBuildEmailKeepsGroupRecipients(t *testing.T) {
+	raw, err := BuildEmail(&config.Account{Email: "me@example.com"}, []string{"undisclosed-recipients:;"}, nil, nil, "s", "hello", "", nil, nil, "", nil, false, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\r\nTo: undisclosed-recipients:;\r\n") {
+		t.Errorf("the group was not kept:\n%s", headerBlock(t, raw))
 	}
 }

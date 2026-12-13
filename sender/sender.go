@@ -21,6 +21,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -154,8 +155,8 @@ func formatAddressList(addrs []string) string {
 			continue
 		}
 		parsed, err := mail.ParseAddressList(entry)
-		if err != nil {
-			out = append(out, entry)
+		if err != nil || len(parsed) == 0 {
+			out = append(out, entry) // e.g. a group such as "undisclosed-recipients:;"
 			continue
 		}
 		for _, a := range parsed {
@@ -197,8 +198,8 @@ func foldedHeader(name string, ids []string) string {
 	var b strings.Builder
 	b.WriteString(name + ":")
 	lineLen := len(name) + 1
-	for _, id := range ids {
-		if lineLen+1+len(id) > 78 {
+	for i, id := range ids {
+		if i > 0 && lineLen+1+len(id) > 78 {
 			b.WriteString("\r\n")
 			lineLen = 0
 		}
@@ -225,7 +226,8 @@ func writeMessageHeaders(msg *bytes.Buffer, account *config.Account, to, cc []st
 
 	if parent := normalizeMessageIDs(inReplyTo); len(parent) > 0 {
 		fmt.Fprintf(msg, "In-Reply-To: %s\r\n", parent[0])
-		fmt.Fprintf(msg, "%s\r\n", foldedHeader("References", normalizeMessageIDs(append(append([]string{}, references...), parent[0])...)))
+		refs := slices.DeleteFunc(normalizeMessageIDs(references...), func(id string) bool { return id == parent[0] })
+		fmt.Fprintf(msg, "%s\r\n", foldedHeader("References", append(refs, parent[0])))
 	}
 }
 
