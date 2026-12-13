@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -169,6 +170,7 @@ func (d *Daemon) Run() error {
 	d.syncCancel = cancel
 	go d.backgroundSync(ctx)
 
+	d.loadOutbox()
 	go d.processOutbox(ctx)
 
 	// Serve client connections via the shared RPC server. Canceling serveCtx
@@ -626,7 +628,11 @@ func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 	})
 }
 
+// sendOutboxEntry delivers entry. Success or failure, the email is done with
+// the outbox afterwards: a failure is reported to the clients and the draft
+// stays, so the user can send it again.
 func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
+	defer removeOutboxEntry(entry.ID)
 	defer func() {
 		if r := recover(); r != nil {
 			d.reportSendFailure(entry, fmt.Errorf("panic: %v", r))
@@ -639,46 +645,60 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 		return
 	}
 
-	var rawMsg []byte
-
-	if len(entry.Params.PrebuiltRaw) > 0 {
-		// Message was pre-built (e.g. PGP-signed) in the client process; just deliver.
-		allRecipients := append(append([]string{}, entry.Params.To...), append(entry.Params.Cc, entry.Params.Bcc...)...)
-		if err := sender.DeliverRaw(acct, allRecipients, entry.Params.PrebuiltRaw); err != nil {
-			d.reportSendFailure(entry, err)
-			return
-		}
-		rawMsg = entry.Params.PrebuiltRaw
-	} else {
-		var err error
-		rawMsg, err = sender.SendEmail(
-			acct,
-			entry.Params.To,
-			entry.Params.Cc,
-			entry.Params.Bcc,
-			entry.Params.Subject,
-			entry.Params.Body,
-			entry.Params.HTMLBody,
-			entry.Params.Images,
-			entry.Params.Attachments,
-			entry.Params.InReplyTo,
-			entry.Params.References,
-			entry.Params.SignSMIME,
-			entry.Params.EncryptSMIME,
-			entry.Params.SignPGP,
-			entry.Params.EncryptPGP,
-		)
-		if err != nil {
-			d.reportSendFailure(entry, err)
-			return
-		}
+	rawMsg, err := deliverEmail(acct, entry.Params)
+	// Done with the outbox now: a stop during the slow steps below must not
+	// make the next start send the email again.
+	removeOutboxEntry(entry.ID)
+	if err != nil {
+		d.reportSendFailure(entry, err)
+		return
 	}
 
 	if acct.ServiceProvider != "gmail" {
-		if err := fetcher.AppendToSentMailbox(acct, rawMsg); err != nil {
+		if err := appendToSent(acct, rawMsg); err != nil {
 			log.Printf("daemon: append to sent failed for %s: %v", entry.ID, err)
 		}
 	}
 
 	log.Printf("daemon: outbox sent email %s", entry.ID)
+
+	if entry.Params.DraftID != "" {
+		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
+		}
+	}
+}
+
+// appendToSent copies a sent email to the account's Sent folder; tests
+// replace it to avoid the network.
+var appendToSent = fetcher.AppendToSentMailbox
+
+// deliverEmail sends p through acct and returns the raw message that went
+// out. Tests replace it to avoid the network.
+var deliverEmail = func(acct *config.Account, p daemonrpc.SendEmailParams) ([]byte, error) {
+	if len(p.PrebuiltRaw) > 0 {
+		// Message was pre-built (e.g. PGP-signed) in the client process; just deliver.
+		allRecipients := append(append([]string{}, p.To...), append(p.Cc, p.Bcc...)...)
+		if err := sender.DeliverRaw(acct, allRecipients, p.PrebuiltRaw); err != nil {
+			return nil, err
+		}
+		return p.PrebuiltRaw, nil
+	}
+	return sender.SendEmail(
+		acct,
+		p.To,
+		p.Cc,
+		p.Bcc,
+		p.Subject,
+		p.Body,
+		p.HTMLBody,
+		p.Images,
+		p.Attachments,
+		p.InReplyTo,
+		p.References,
+		p.SignSMIME,
+		p.EncryptSMIME,
+		p.SignPGP,
+		p.EncryptPGP,
+	)
 }

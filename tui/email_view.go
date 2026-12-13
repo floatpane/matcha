@@ -71,6 +71,7 @@ type EmailView struct {
 	focusOnAttachments  bool
 	accountID           string
 	mailbox             MailboxKind
+	folder              string // the folder the email is in; UIDs are only unique per folder
 	disableImages       bool
 	showImages          bool
 	showRemoteImages    bool
@@ -258,6 +259,17 @@ func (m *EmailView) SetColumnOffset(offset int) {
 	m.columnOffset = offset
 }
 
+// SetFolder sets the folder the email is in, which the delete and archive
+// actions carry.
+func (m *EmailView) SetFolder(folder string) {
+	m.folder = folder
+}
+
+// GetFolder returns the folder the email is in.
+func (m *EmailView) GetFolder() string {
+	return m.folder
+}
+
 // SetDateFormat sets the Go time layout the header writes the date in, the
 // one the user picked for the inbox; empty restores the reader's own.
 func (m *EmailView) SetDateFormat(layout string) {
@@ -294,7 +306,7 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	case kb.Email.ReplyAll:
 		return ReplyAllEmailMsg{Email: m.email}, true
 	case kb.Email.Forward:
-		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox}, true
+		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
 	}
 	return nil, false
 }
@@ -408,6 +420,7 @@ func (m *EmailView) downloadAttachmentCmd() tea.Cmd {
 		AccountID: m.accountID,
 		Mailbox:   m.mailbox,
 		Encoding:  selected.Encoding,
+		Folder:    m.folder,
 	}
 	return func() tea.Msg { return msg }
 }
@@ -605,18 +618,20 @@ func (m *EmailView) handleEmailBodyKey(msg tea.KeyPressMsg) (bool, func() (tea.M
 		accountID := m.accountID
 		uid := m.email.UID
 		mailbox := m.mailbox
+		folder := m.folder
 		return true, func() (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg {
-				return DeleteEmailMsg{UID: uid, AccountID: accountID, Mailbox: mailbox}
+				return DeleteEmailMsg{UID: uid, AccountID: accountID, Mailbox: mailbox, Folder: folder}
 			}
 		}
 	case kb.Email.Archive:
 		accountID := m.accountID
 		uid := m.email.UID
 		mailbox := m.mailbox
+		folder := m.folder
 		return true, func() (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg {
-				return ArchiveEmailMsg{UID: uid, AccountID: accountID, Mailbox: mailbox}
+				return ArchiveEmailMsg{UID: uid, AccountID: accountID, Mailbox: mailbox, Folder: folder}
 			}
 		}
 	case kb.Email.RsvpAccept, kb.Email.RsvpDecline, kb.Email.RsvpTentative:

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -324,7 +323,7 @@ func (m *Model) undoSendCmd() tea.Cmd {
 	}
 	return func() tea.Msg {
 		if err := svc.CancelEmail(jobID); err != nil {
-			return tui.EmailResultMsg{Err: fmt.Errorf("could not undo: email may have already been sent")}
+			return undoFailedMsg{}
 		}
 		return tui.UndoSendMsg{JobID: jobID}
 	}

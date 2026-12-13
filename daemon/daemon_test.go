@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/floatpane/matcha/backend"
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
@@ -246,6 +247,38 @@ func TestDaemon_GetProviderCreatesOnDemand(t *testing.T) {
 	}
 }
 
+// The daemon never has the password, so once encryption is on it cannot read
+// the config or caches: it used to fail with JSON parse errors and keep going.
+func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := config.EnableSecureMode("correct horse battery", nil); err != nil {
+		t.Fatal(err)
+	}
+	// The vault is process-wide: leave no encryption behind for later tests.
+	t.Cleanup(func() { _ = config.DisableSecureMode(nil) })
+	config.ClearSessionKey()
+
+	d := New(&config.Config{})
+	if err := d.ReloadConfig(); !errors.Is(err, config.ErrLocked) {
+		t.Fatalf("ReloadConfig: err = %v, want ErrLocked", err)
+	}
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("daemon kept running after a reload found the data encrypted")
+	}
+
+	d = New(&config.Config{})
+	d.syncAllAccounts(context.Background())
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("daemon kept syncing with data it cannot decrypt")
+	}
+}
+
 // The daemon outlives the app, so an account added after it started must be
 // found when a queued email from it is sent, not rejected with "no account".
 func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
@@ -288,32 +321,36 @@ func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	}
 }
 
-// The daemon never has the password, so once encryption is on it cannot read
-// the config or caches: it used to fail with JSON parse errors and keep going.
-func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	if err := config.EnableSecureMode("correct horse battery", nil); err != nil {
+// deadlineProvider records how much of its time limit each mark-read call
+// started with.
+type deadlineProvider struct {
+	backend.Provider
+	left []time.Duration
+}
+
+func (p *deadlineProvider) MarkAsRead(ctx context.Context, _ string, _ uint32) error {
+	deadline, _ := ctx.Deadline()
+	p.left = append(p.left, time.Until(deadline))
+	time.Sleep(100 * time.Millisecond)
+	return nil
+}
+
+// TestMarkReadGivesEachEmailItsOwnTimeLimit: each email is marked over its
+// own connection, so a long list must not run out of one shared time limit.
+func TestMarkReadGivesEachEmailItsOwnTimeLimit(t *testing.T) {
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
+	p := &deadlineProvider{}
+	d.providers["a"] = p
+	params, _ := json.Marshal(daemonrpc.MarkReadParams{AccountID: "a", Folder: "INBOX", UIDs: []uint32{1, 2, 3}, Read: true})
+	if _, err := d.handleMarkRead(context.Background(), nil, params); err != nil {
 		t.Fatal(err)
 	}
-	config.ClearSessionKey()
-
-	d := New(&config.Config{})
-	if err := d.ReloadConfig(); !errors.Is(err, config.ErrLocked) {
-		t.Fatalf("ReloadConfig: err = %v, want ErrLocked", err)
+	if len(p.left) != 3 {
+		t.Fatalf("%d emails marked, want 3", len(p.left))
 	}
-	select {
-	case <-d.shutdown:
-	default:
-		t.Fatal("daemon kept running after a reload found the data encrypted")
-	}
-
-	d = New(&config.Config{})
-	d.syncAllAccounts(context.Background())
-	select {
-	case <-d.shutdown:
-	default:
-		t.Fatal("daemon kept syncing with data it cannot decrypt")
+	for i, left := range p.left {
+		if left < mutateTimeout-50*time.Millisecond {
+			t.Errorf("email %d started with %s of its time limit left, want a fresh one", i+1, left)
+		}
 	}
 }

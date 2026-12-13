@@ -17,6 +17,7 @@ import (
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/emailstore"
 	"github.com/floatpane/matcha/internal/palette"
 	"github.com/floatpane/matcha/internal/testhome"
 	"github.com/floatpane/matcha/plugin"
@@ -208,6 +209,7 @@ type fakeService struct {
 	unsubs       []string
 	closed       int
 	queued       int
+	draftIDs     []string
 	listens      int
 	reloads      int
 }
@@ -247,13 +249,14 @@ func (f *fakeService) Unsubscribe(account, folder string) error {
 	f.unsubs = append(f.unsubs, account+"/"+folder)
 	return nil
 }
-func (f *fakeService) QueueEmail(string, []string, []string, []string, string, string, string, map[string][]byte, map[string][]byte, string, []string, bool, bool, bool, bool, int, []byte) (string, error) {
+func (f *fakeService) QueueEmail(_ string, _, _, _ []string, _, _, _ string, _, _ map[string][]byte, _ string, _ []string, _, _, _, _ bool, _ int, _ []byte, draftID string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.queueErr != nil {
 		return "", f.queueErr
 	}
 	f.queued++
+	f.draftIDs = append(f.draftIDs, draftID)
 	return "job", nil
 }
 func (f *fakeService) Close() error {
@@ -279,6 +282,12 @@ func (f *fakeService) snapshot() (subs, unsubs []string, closed int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.subs...), append([]string(nil), f.unsubs...), f.closed
+}
+
+func (f *fakeService) draftIDsQueued() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.draftIDs...)
 }
 
 func (f *fakeService) counts() (queued, listens int) {
@@ -604,7 +613,10 @@ func useFreshHome(t *testing.T) {
 // Windows) or to write into the next test's home.
 func waitForBackgroundWrites(t *testing.T) {
 	t.Helper()
-	t.Cleanup(backgroundWrites.Wait)
+	t.Cleanup(func() {
+		backgroundWrites.Wait()
+		emailstore.WaitForBackgroundWrites()
+	})
 }
 
 func sendFromComposer(t *testing.T, m *Model) tea.Cmd {
@@ -1101,7 +1113,7 @@ func TestFailedSendDuringQuitWaitCancelsTheQuit(t *testing.T) {
 	}
 }
 
-func TestQuitAfterHandoffDropsTheDraft(t *testing.T) {
+func TestQuitAfterHandoffLeavesTheDraftToTheDaemon(t *testing.T) {
 	fake := newFakeService(true)
 	release := useSlowService(t, fake)
 	m := newConfiguredModel(t)
@@ -1123,10 +1135,11 @@ func TestQuitAfterHandoffDropsTheDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range cache.Drafts {
-		if d.ID == draft.ID {
-			t.Fatal("the draft of an email that was sent survived the quit")
-		}
+	if !slices.ContainsFunc(cache.Drafts, func(d config.Draft) bool { return d.ID == draft.ID }) {
+		t.Fatal("quitting deleted the draft of an email that may still fail to send; the daemon deletes it after a successful send")
+	}
+	if got := fake.draftIDsQueued(); !slices.Equal(got, []string{draft.ID}) {
+		t.Fatalf("the daemon was told draft %q, want %q", got, draft.ID)
 	}
 }
 

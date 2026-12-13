@@ -381,7 +381,9 @@ func MarkEmailAsReadCmd(account *config.Account, uid uint32, accountID string, f
 	}
 	acct := *account
 	return func() tea.Msg {
-		err := fetcher.MarkEmailAsReadInMailbox(&acct, folderName, uid)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		defer cancel()
+		err := fetcher.MarkEmailAsReadInMailbox(ctx, &acct, folderName, uid)
 		return tui.EmailMarkedReadMsg{UID: uid, AccountID: accountID, Err: err}
 	}
 }
@@ -393,7 +395,9 @@ func MarkEmailAsUnreadCmd(account *config.Account, uid uint32, accountID string,
 	}
 	acct := *account
 	return func() tea.Msg {
-		err := fetcher.MarkEmailAsUnreadInMailbox(&acct, folderName, uid)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		defer cancel()
+		err := fetcher.MarkEmailAsUnreadInMailbox(ctx, &acct, folderName, uid)
 		return tui.EmailMarkedUnreadMsg{UID: uid, AccountID: accountID, Err: err}
 	}
 }

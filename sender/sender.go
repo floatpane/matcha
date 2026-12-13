@@ -38,6 +38,16 @@ import (
 	"go.mozilla.org/pkcs7"
 )
 
+// requireEncrypted mirrors smtp.PlainAuth: credentials may only be sent over
+// TLS, or to a local server. Without TLS nothing in server can be trusted,
+// since an attacker may have stripped STARTTLS from the EHLO reply.
+func requireEncrypted(server *smtp.ServerInfo) error {
+	if server.TLS || server.Name == "localhost" || server.Name == "127.0.0.1" || server.Name == "::1" {
+		return nil
+	}
+	return errors.New("unencrypted connection")
+}
+
 // xoauth2Auth implements the SMTP XOAUTH2 authentication mechanism for OAuth2.
 // See https://developers.google.com/gmail/imap/xoauth2-protocol
 type xoauth2Auth struct {
@@ -45,6 +55,9 @@ type xoauth2Auth struct {
 }
 
 func (a *xoauth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if err := requireEncrypted(server); err != nil {
+		return "", nil, err
+	}
 	resp := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", a.username, a.token)
 	return "XOAUTH2", []byte(resp), nil
 }
@@ -64,6 +77,9 @@ type loginAuth struct {
 }
 
 func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if err := requireEncrypted(server); err != nil {
+		return "", nil, err
+	}
 	return "LOGIN", nil, nil
 }
 
@@ -88,6 +104,8 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 var (
 	randReader = rand.Reader
 	osHostname = os.Hostname
+
+	smtpSessionTimeout = httpclient.SMTPSessionTimeout
 )
 
 // smimeOuterBoundary returns a fresh, high-entropy MIME boundary for an S/MIME
@@ -296,9 +314,14 @@ func containsMarkup(body string) bool {
 }
 
 // detectPlaintextOnly returns true when the body contains only plain text
-// (no images, no attachments, no markdown/HTML formatting that requires multipart).
-func detectPlaintextOnly(body string, images, attachments map[string][]byte) bool {
+// (no images, no attachments, no markdown/HTML formatting that requires
+// multipart) and htmlBody adds nothing: it is empty or just the rendering of
+// body. Any other HTML, such as a forwarded original, must be sent.
+func detectPlaintextOnly(body, htmlBody string, images, attachments map[string][]byte) bool {
 	if len(images) > 0 || len(attachments) > 0 {
+		return false
+	}
+	if htmlBody != "" && htmlBody != string(clib.MarkdownToHTML([]byte(body))) {
 		return false
 	}
 	return !containsMarkup(body)
@@ -362,7 +385,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 	var innerBodyBytes []byte
 
 	// Detect plaintext-only mode
-	plaintextOnly := detectPlaintextOnly(plainBody, images, attachments)
+	plaintextOnly := detectPlaintextOnly(plainBody, htmlBody, images, attachments)
 
 	// If plaintext-only mode is requested, build a single text/plain part (or a multipart/signed wrapper when signing)
 	if plaintextOnly {
@@ -792,7 +815,7 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 		},
 	}
 
-	var c *smtp.Client
+	var conn net.Conn
 	var err error
 
 	if smtpPort == 465 {
@@ -800,26 +823,26 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 			NetDialer: &net.Dialer{Timeout: httpclient.SMTPDialTimeout},
 			Config:    tlsConfig,
 		}
-		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return dialErr
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return err
-		}
+		conn, err = dialer.DialContext(context.Background(), "tcp", addr)
 	} else {
 		nd := &net.Dialer{Timeout: httpclient.SMTPDialTimeout}
-		conn, dialErr := nd.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return dialErr
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return err
-		}
+		conn, err = nd.DialContext(context.Background(), "tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
+
+	// The deadline covers the whole session, including after STARTTLS wraps conn.
+	// Large emails on slow links get longer: one more second per 16 KiB.
+	limit := smtpSessionTimeout + time.Duration(len(rawMsg)/(16<<10))*time.Second
+	if err = conn.SetDeadline(time.Now().Add(limit)); err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return err
+	}
+	c, err := smtp.NewClient(conn, smtpServer)
+	if err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return err
 	}
 	defer c.Close() //nolint:errcheck
 
@@ -883,21 +906,13 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 // Google Calendar requires:
 // - multipart/alternative with text/plain + text/calendar; method=REPLY
 // - text/calendar part must NOT be Content-Disposition: attachment
-func SendCalendarReply(account *config.Account, to []string, subject, plainBody string, icsData []byte, inReplyTo string, references []string) ([]byte, error) { //nolint:gocyclo
+func SendCalendarReply(account *config.Account, to []string, subject, plainBody string, icsData []byte, inReplyTo string, references []string) ([]byte, error) {
 	smtpServer := account.GetSMTPServer()
 	smtpPort := account.GetSMTPPort()
 
 	if smtpServer == "" {
 		return nil, fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
 	}
-
-	smtpUser := account.GetSMTPUsername()
-	smtpPass := account.GetSMTPPassword()
-	if smtpPass == "" {
-		smtpPass = account.ResolvePassword()
-	}
-	plainAuth := smtp.PlainAuth("", smtpUser, smtpPass, smtpServer)
-	loginAuthFallback := &loginAuth{username: smtpUser, password: smtpPass}
 
 	var msg bytes.Buffer
 	writeMessageHeaders(&msg, account, to, nil, subject, inReplyTo, references)
@@ -977,112 +992,12 @@ func SendCalendarReply(account *config.Account, to []string, subject, plainBody 
 		return nil, err
 	}
 
-	// Send via SMTP
-	addr := net.JoinHostPort(smtpServer, fmt.Sprintf("%d", smtpPort))
-
-	tlsConfig := &tls.Config{
-		ServerName:         smtpServer,
-		InsecureSkipVerify: account.Insecure, //nolint:gosec
-		MinVersion:         tls.VersionTLS12,
-		ClientSessionCache: account.GetClientSessionCache(),
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			loglevel.Debugf("SMTP TLS connection resumed: %t", cs.DidResume)
-			return nil
-		},
-	}
-
-	var c *smtp.Client
-
-	if smtpPort == 465 {
-		dialer := tls.Dialer{
-			NetDialer: &net.Dialer{Timeout: httpclient.SMTPDialTimeout},
-			Config:    tlsConfig,
-		}
-		conn, err := dialer.DialContext(context.Background(), "tcp", addr)
-		if err != nil {
-			return nil, err
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return nil, err
-		}
-	} else {
-		nd := &net.Dialer{Timeout: httpclient.SMTPDialTimeout}
-		conn, dialErr := nd.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return nil, dialErr
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return nil, err
-		}
-	}
-	defer c.Close() //nolint:errcheck
-
-	if err = c.Hello(smtpHelloHostname()); err != nil {
-		return nil, err
-	}
-
-	if smtpPort != 465 {
-		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err = c.StartTLS(tlsConfig); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	if ok, mechs := c.Extension("AUTH"); ok {
-		mechList := strings.ToUpper(mechs)
-		switch {
-		case account.IsOAuth2():
-			token, tokenErr := config.GetOAuth2Token(account.Email)
-			if tokenErr != nil {
-				return nil, fmt.Errorf("oauth2: %w", tokenErr)
-			}
-			err = c.Auth(&xoauth2Auth{username: account.Email, token: token})
-		case strings.Contains(mechList, "PLAIN"):
-			err = c.Auth(plainAuth)
-		case strings.Contains(mechList, "LOGIN"):
-			err = c.Auth(loginAuthFallback)
-		default:
-			err = c.Auth(plainAuth)
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if err = c.Mail(extractBareEmail(account.GetSendAsEmail())); err != nil {
-		return nil, err
-	}
-	for _, r := range to {
-		if err = c.Rcpt(r); err != nil {
-			return nil, err
-		}
-	}
-
-	w, err := c.Data()
-	if err != nil {
-		return nil, err
-	}
-	_, err = w.Write(msg.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	err = w.Close()
-	if err != nil {
-		return nil, err
-	}
-
-	rawMsg := make([]byte, len(msg.Bytes()))
+	rawMsg := make([]byte, msg.Len())
 	copy(rawMsg, msg.Bytes())
 
-	if err := c.Quit(); err != nil {
+	if err := deliverSMTP(account, smtpServer, smtpPort, to, rawMsg); err != nil {
 		return nil, err
 	}
-
 	return rawMsg, nil
 }
 

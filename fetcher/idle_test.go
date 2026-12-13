@@ -66,3 +66,125 @@ func TestIdleWatcher_StopAllAndWaitTimeout_ReturnsOnSlowExit(t *testing.T) {
 		t.Fatal("synthetic watcher did not exit during cleanup")
 	}
 }
+
+const idleTestTimeout = 3 * time.Second
+
+func startIdleTestWatcher(t *testing.T, s *fakeIdleServer, account *config.Account) (*IdleWatcher, <-chan IdleUpdate) {
+	t.Helper()
+	prev := idleInitialBackoff
+	idleInitialBackoff = 20 * time.Millisecond
+	updates := make(chan IdleUpdate, 8)
+	w := NewIdleWatcher(updates)
+	t.Cleanup(func() {
+		w.StopAllAndWait()
+		idleInitialBackoff = prev
+	})
+	w.Watch(account, "INBOX")
+	waitIdling(t, s)
+	return w, updates
+}
+
+func waitIdling(t *testing.T, s *fakeIdleServer) {
+	t.Helper()
+	select {
+	case <-s.idling:
+	case <-time.After(idleTestTimeout):
+		t.Fatal("watcher never entered IDLE")
+	}
+}
+
+func expectIdleUpdate(t *testing.T, updates <-chan IdleUpdate) {
+	t.Helper()
+	select {
+	case u := <-updates:
+		if u.AccountID != "test-account" || u.FolderName != "INBOX" {
+			t.Fatalf("unexpected update %+v", u)
+		}
+	case <-time.After(idleTestTimeout):
+		t.Fatal("expected an IdleUpdate, got none")
+	}
+}
+
+func expectNoIdleUpdate(t *testing.T, updates <-chan IdleUpdate) {
+	t.Helper()
+	select {
+	case u := <-updates:
+		t.Fatalf("unexpected IdleUpdate %+v", u)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+// TestIdleWatcher_ExpungeThenArrival: after a deletion the next EXISTS is new
+// mail even though its count does not exceed the pre-deletion count.
+func TestIdleWatcher_ExpungeThenArrival(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	_, updates := startIdleTestWatcher(t, s, account)
+
+	s.push("* 3 EXPUNGE")
+	expectNoIdleUpdate(t, updates)
+
+	s.push("* 3 EXISTS")
+	expectIdleUpdate(t, updates)
+	expectNoIdleUpdate(t, updates)
+}
+
+// TestIdleWatcher_ReportsMailArrivedWhileDisconnected: a message that lands
+// while the watcher reconnects is reported once the new session starts.
+func TestIdleWatcher_ReportsMailArrivedWhileDisconnected(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	_, updates := startIdleTestWatcher(t, s, account)
+
+	s.arrive()
+	s.dropConn()
+	waitIdling(t, s)
+
+	expectIdleUpdate(t, updates)
+	expectNoIdleUpdate(t, updates)
+}
+
+// TestIdleWatcher_ReconnectWithoutNewMail: mail reported during a session is
+// not reported again after a reconnect.
+func TestIdleWatcher_ReconnectWithoutNewMail(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	_, updates := startIdleTestWatcher(t, s, account)
+
+	s.arrive()
+	s.push("* 4 EXISTS")
+	expectIdleUpdate(t, updates)
+
+	s.dropConn()
+	waitIdling(t, s)
+	expectNoIdleUpdate(t, updates)
+}
+
+// TestIdleWatcher_FreshWatchDoesNotReport: starting a watcher, or restarting
+// one (as on a folder switch), is not new mail.
+func TestIdleWatcher_FreshWatchDoesNotReport(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	w, updates := startIdleTestWatcher(t, s, account)
+	expectNoIdleUpdate(t, updates)
+
+	w.StopAllAndWait()
+	s.arrive()
+	w.Watch(account, "INBOX")
+	waitIdling(t, s)
+	expectNoIdleUpdate(t, updates)
+}
+
+// TestAccountIdleResync: a reconnect reports mail only when UIDNEXT grew
+// within the same UIDVALIDITY; a first session and a recreated folder do not.
+func TestAccountIdleResync(t *testing.T) {
+	a := &accountIdle{}
+	if a.resync(3, 10, 1) {
+		t.Error("the first session reported new mail")
+	}
+	if !a.resync(3, 12, 1) {
+		t.Error("a larger UIDNEXT in the same UIDVALIDITY was not reported")
+	}
+	if a.resync(3, 12, 1) {
+		t.Error("an unchanged UIDNEXT was reported")
+	}
+	if a.resync(3, 20, 2) {
+		t.Error("a recreated folder (new UIDVALIDITY) was reported as new mail")
+	}
+}
