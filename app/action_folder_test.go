@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/config"
@@ -238,4 +239,79 @@ func TestActionsAfterOpeningTheInboxWithARunningService(t *testing.T) {
 	if n := inboxEmailCount(m.folderInbox); n != 0 || len(m.store.Emails) != 0 {
 		t.Fatalf("after the delete the list holds %d and the store %d emails, want none", n, len(m.store.Emails))
 	}
+}
+
+// blockBodyCache makes the body cache lookup wait until the returned release
+// function is called, as the first lookup does while it loads the cache from
+// disk. It reports each lookup on the returned channel.
+func blockBodyCache(t *testing.T, body *config.CachedEmailBody) (<-chan struct{}, func()) {
+	t.Helper()
+	entered := make(chan struct{}, 4)
+	gate := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	previous := cachedEmailBody
+	cachedEmailBody = func(string, uint32, string, int) *config.CachedEmailBody {
+		entered <- struct{}{}
+		<-gate
+		return body
+	}
+	t.Cleanup(func() {
+		release()
+		cachedEmailBody = previous
+	})
+	return entered, release
+}
+
+// updateReturnsWhileCacheBlocked runs Update and fails if it does not return
+// while the body cache lookup is still blocked.
+func updateReturnsWhileCacheBlocked(t *testing.T, m *Model, msg tea.Msg) tea.Cmd {
+	t.Helper()
+	done := make(chan tea.Cmd, 1)
+	go func() {
+		_, cmd := m.Update(msg)
+		done <- cmd
+	}()
+	select {
+	case cmd := <-done:
+		return cmd
+	case <-time.After(2 * time.Second):
+		t.Fatal("Update waited for the body cache instead of leaving the lookup to a command")
+		return nil
+	}
+}
+
+func TestPreviewDoesNotLoadTheBodyCacheInUpdate(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	body := &config.CachedEmailBody{UID: 6, AccountID: "a", Body: "cached", BodyMIMEType: "text/plain"}
+	_, release := blockBodyCache(t, body)
+
+	cmd := updateReturnsWhileCacheBlocked(t, m, tui.UpdatePreviewMsg{UID: 6, AccountID: "a", Folder: "Trash"})
+	release()
+	msgs := runBatch(cmd)
+	if len(msgs) != 1 {
+		t.Fatalf("preview request issued %v, want the cached body", msgs)
+	}
+	got, ok := msgs[0].(tui.PreviewBodyFetchedMsg)
+	if !ok || got.UID != 6 || got.AccountID != "a" || got.Folder != "Trash" || got.Body != "cached" || got.BodyMIMEType != "text/plain" || got.Err != nil {
+		t.Fatalf("preview request issued %+v, want the cached Trash body of UID 6", msgs[0])
+	}
+}
+
+func TestViewEmailDoesNotLoadTheBodyCacheInUpdate(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	body := &config.CachedEmailBody{UID: 6, AccountID: "a", Body: "cached", BodyMIMEType: "text/plain"}
+	_, release := blockBodyCache(t, body)
+
+	cmd := updateReturnsWhileCacheBlocked(t, m, tui.ViewEmailMsg{UID: 6, AccountID: "a", Folder: "Trash", Mailbox: tui.MailboxInbox})
+	release()
+	for _, msg := range runBatch(cmd) {
+		if got, ok := msg.(tui.EmailBodyFetchedMsg); ok {
+			if got.UID != 6 || got.AccountID != "a" || got.Folder != "Trash" || got.Mailbox != tui.MailboxInbox || got.Body != "cached" || got.BodyMIMEType != "text/plain" || got.Err != nil {
+				t.Fatalf("view request issued %+v, want the cached Trash body of UID 6", got)
+			}
+			return
+		}
+	}
+	t.Fatal("view request never issued the cached body")
 }
