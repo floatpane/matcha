@@ -1,6 +1,7 @@
 // Package export provides utilities for exporting emails to HTML, Markdown,
-// or EML format, including full message metadata and headers parsed from
-// the raw RFC822 message.
+// plain text or EML format. HTML and Markdown include full message metadata
+// and headers parsed from the raw RFC822 message; plain text holds only the
+// readable body.
 package export
 
 import (
@@ -15,8 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/htmltext"
 )
 
 const extHTML = "html"
@@ -134,63 +137,62 @@ func parseMetadataFallback(rawMsg []byte) (*EmailMetadata, error) {
 	return meta, nil
 }
 
-// ExtractBodyHTML returns the HTML body from the raw RFC822 message.
-// If the message is plain-text, it returns empty string.
+// ExtractBodyHTML returns the HTML body from the raw RFC822 message, decoded
+// to UTF-8. If the message is plain-text, it returns empty string.
 func ExtractBodyHTML(rawMsg []byte) string {
-	r := bytes.NewReader(rawMsg)
-	mr, err := gomail.CreateReader(r)
-	if err != nil {
-		return ""
-	}
-	defer mr.Close() //nolint:errcheck
-
-	var htmlBody string
-	for {
-		p, err := mr.NextPart()
-		if err != nil {
-			break
-		}
-		ct, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-		if ct == "text/html" {
-			data, _ := io.ReadAll(p.Body)
-			if htmlBody == "" {
-				htmlBody = string(data)
-			}
-		}
-	}
-	return htmlBody
+	body, _ := extractBody(rawMsg, "text/html")
+	return body
 }
 
-// ExtractBodyText returns the plain-text body from the raw RFC822 message.
+// ExtractBodyText returns the plain-text body from the raw RFC822 message,
+// decoded to UTF-8.
 func ExtractBodyText(rawMsg []byte) string {
-	r := bytes.NewReader(rawMsg)
-	mr, err := gomail.CreateReader(r)
-	if err != nil {
+	body, ok := extractBody(rawMsg, "text/plain")
+	if !ok {
 		// Fallback: read everything as text
 		msg, mErr := mail.ReadMessage(bytes.NewReader(rawMsg))
 		if mErr != nil {
 			return string(rawMsg)
 		}
-		body, _ := io.ReadAll(msg.Body)
-		return string(body)
+		data, _ := io.ReadAll(msg.Body)
+		return string(data)
+	}
+	return body
+}
+
+// extractBody returns the first part of the given media type that is not an
+// attachment, decoded to UTF-8. ok is false when the message can't be parsed.
+func extractBody(rawMsg []byte, mediaType string) (body string, ok bool) {
+	mr, err := gomail.CreateReader(bytes.NewReader(rawMsg))
+	if mr == nil {
+		return "", false
 	}
 	defer mr.Close() //nolint:errcheck
 
-	var textBody string
+	// go-message only decodes UTF-8 and US-ASCII itself; other charsets are
+	// reported as unknown, by CreateReader for a single-part message and by
+	// NextPart otherwise.
+	topUnknown := message.IsUnknownCharset(err)
 	for {
 		p, err := mr.NextPart()
-		if err != nil {
-			break
+		if err != nil && !message.IsUnknownCharset(err) {
+			return "", true
 		}
-		ct, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-		if ct == "text/plain" {
-			data, _ := io.ReadAll(p.Body)
-			if textBody == "" {
-				textBody = string(data)
+		if _, isAttachment := p.Header.(*gomail.AttachmentHeader); isAttachment {
+			continue
+		}
+		ct, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		if ct != mediaType {
+			continue
+		}
+		data, _ := io.ReadAll(p.Body)
+		if topUnknown || message.IsUnknownCharset(err) {
+			if decoded, dErr := fetcher.DecodeCharset(data, params["charset"]); dErr == nil {
+				data = decoded
 			}
 		}
+		return string(data), true
 	}
-	return textBody
 }
 
 // EmailToHTML generates a self-contained HTML file from the raw RFC822 message
@@ -489,6 +491,31 @@ func EmailToMarkdown(rawMsg []byte, email fetcher.Email) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// EmailToText returns the readable body of the email as plain text, without
+// headers. It prefers the text/plain body part of the raw message; an
+// HTML-only message is converted to text. When the raw message has no body,
+// it falls back to the parsed fetcher.Email body.
+func EmailToText(rawMsg []byte, email fetcher.Email) ([]byte, error) {
+	body := ExtractBodyText(rawMsg)
+	if strings.TrimSpace(body) == "" {
+		body = htmltext.HTMLToText(ExtractBodyHTML(rawMsg))
+	}
+	if strings.TrimSpace(body) == "" {
+		if email.BodyMIMEType == "text/html" {
+			body = htmltext.HTMLToText(email.Body)
+		} else {
+			body = email.Body
+		}
+	}
+
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	body = strings.TrimRight(body, " \t\n")
+	if body == "" {
+		return nil, nil
+	}
+	return []byte(body + "\n"), nil
+}
+
 // textToHTML converts plain text to basic HTML, preserving line breaks.
 func textToHTML(text string) string {
 	escaped := html.EscapeString(text)
@@ -616,6 +643,8 @@ func SuggestFilename(subject, format string) string {
 		ext = "md"
 	case "eml":
 		ext = "eml"
+	case "text", "txt":
+		ext = "txt"
 	}
 
 	// Sanitize the subject for use as a filename

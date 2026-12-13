@@ -73,6 +73,7 @@ func TruncateUTF8(s string, maxBytes int) string {
 // Seams for tests.
 var (
 	fetchFolderAttachment = fetcher.FetchFolderAttachment
+	fetchRawMessage       = fetcher.FetchRawMessageFromMailbox
 	openFile              = openWithSystemHandler
 )
 
@@ -192,8 +193,8 @@ func openWithSystemHandler(p string) {
 }
 
 // ExportEmailCmd fetches the raw RFC822 message, converts it to the desired
-// format (HTML or Markdown) with full metadata, or leaves it unchanged for
-// EML, then writes it to savePath.
+// format (HTML or Markdown) with full metadata, extracts the plain-text body,
+// or leaves it unchanged for EML, then writes it to savePath.
 func ExportEmailCmd(cfg *config.Config, email fetcher.Email, accountID, folderName, format, savePath string) tea.Cmd {
 	return func() tea.Msg {
 		account := cfg.GetAccountByID(accountID)
@@ -201,7 +202,7 @@ func ExportEmailCmd(cfg *config.Config, email fetcher.Email, accountID, folderNa
 			return tui.EmailExportedMsg{Err: fmt.Errorf("account not found")}
 		}
 
-		rawMsg, err := fetcher.FetchRawMessageFromMailbox(account, folderName, email.UID)
+		rawMsg, err := fetchRawMessage(account, folderName, email.UID)
 		if err != nil {
 			return tui.EmailExportedMsg{Err: fmt.Errorf("failed to fetch raw message: %w", err)}
 		}
@@ -210,6 +211,8 @@ func ExportEmailCmd(cfg *config.Config, email fetcher.Email, accountID, folderNa
 		switch format {
 		case "markdown", "md":
 			data, err = export.EmailToMarkdown(rawMsg, email)
+		case "text", "txt":
+			data, err = export.EmailToText(rawMsg, email)
 		case "eml":
 			data = rawMsg
 		default:

@@ -393,13 +393,13 @@ type AttachmentDownloadedMsg struct {
 }
 
 // ExportEmailMsg requests exporting the current email to a file.
-// Format is "html", "markdown", or "eml".
+// Format is "html", "markdown", "text", or "eml".
 type ExportEmailMsg struct {
 	Email    fetcher.Email
 	Account  string
 	Folder   string
 	Mailbox  MailboxKind
-	Format   string // "html", "markdown", or "eml"
+	Format   string // "html", "markdown", "text", or "eml"
 	SavePath string // empty means show a file picker first
 }
 

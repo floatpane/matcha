@@ -60,13 +60,6 @@ func TestNewForwardedMessagePlainTextOriginal(t *testing.T) {
 	}
 }
 
-func TestHTMLToText(t *testing.T) {
-	in := "<p>Hello<br>world</p><ul><li>one</li><li>two</li></ul><script>x()</script><style>s</style>"
-	if got := HTMLToText(in); got != "Hello\nworld\none\ntwo" {
-		t.Fatalf("got %q", got)
-	}
-}
-
 // Signature parts are not files and must not be forwarded as attachments.
 func TestLoadForwardAttachmentsSkipsSignaturesAndRecordsFailures(t *testing.T) {
 	orig := fetchAttachment
