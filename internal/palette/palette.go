@@ -187,16 +187,20 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 		}
 		cmds = append(cmds, EmailExportCommands(v, folderInbox)...)
 	case *tui.Inbox, *tui.FolderInbox:
+		listKey := KeyAction
+		if _, ok := current.(*tui.FolderInbox); ok {
+			listKey = inboxKeyAction
+		}
 		cmds = append(cmds,
-			tui.PaletteCommand{Title: "Refresh", Hint: kb.Inbox.Refresh, Keywords: "reload sync fetch", Action: KeyAction(kb.Inbox.Refresh)},
-			tui.PaletteCommand{Title: "Search mail", Hint: kb.Inbox.Search, Keywords: "find query", Action: KeyAction(kb.Inbox.Search)},
-			tui.PaletteCommand{Title: "Filter", Hint: kb.Inbox.Filter, Keywords: "narrow", Action: KeyAction(kb.Inbox.Filter)},
-			tui.PaletteCommand{Title: "Toggle threaded view", Hint: kb.Inbox.ToggleThreaded, Keywords: "conversation thread", Action: KeyAction(kb.Inbox.ToggleThreaded)},
-			tui.PaletteCommand{Title: "Toggle unread-only view", Hint: unreadOnlyKey, Keywords: "unread read filter", Action: KeyAction(unreadOnlyKey)},
-			tui.PaletteCommand{Title: "Select / visual mode", Hint: kb.Inbox.VisualMode, Keywords: "multi batch", Action: KeyAction(kb.Inbox.VisualMode)},
-			tui.PaletteCommand{Title: "Archive selected", Hint: kb.Inbox.Archive, Keywords: "file store", Action: KeyAction(kb.Inbox.Archive)},
-			tui.PaletteCommand{Title: "Delete selected", Hint: kb.Inbox.Delete, Keywords: "trash remove", Action: KeyAction(kb.Inbox.Delete)},
-			tui.PaletteCommand{Title: "Move to folder", Hint: kb.Folder.Move, Keywords: "file relocate", Action: KeyAction(kb.Folder.Move)},
+			tui.PaletteCommand{Title: "Refresh", Hint: kb.Inbox.Refresh, Keywords: "reload sync fetch", Action: listKey(kb.Inbox.Refresh)},
+			tui.PaletteCommand{Title: "Search mail", Hint: kb.Inbox.Search, Keywords: "find query", Action: listKey(kb.Inbox.Search)},
+			tui.PaletteCommand{Title: "Filter", Hint: kb.Inbox.Filter, Keywords: "narrow", Action: listKey(kb.Inbox.Filter)},
+			tui.PaletteCommand{Title: "Toggle threaded view", Hint: kb.Inbox.ToggleThreaded, Keywords: "conversation thread", Action: listKey(kb.Inbox.ToggleThreaded)},
+			tui.PaletteCommand{Title: "Toggle unread-only view", Hint: unreadOnlyKey, Keywords: "unread read filter", Action: listKey(unreadOnlyKey)},
+			tui.PaletteCommand{Title: "Select / visual mode", Hint: kb.Inbox.VisualMode, Keywords: "multi batch", Action: listKey(kb.Inbox.VisualMode)},
+			tui.PaletteCommand{Title: "Archive selected", Hint: kb.Inbox.Archive, Keywords: "file store", Action: listKey(kb.Inbox.Archive)},
+			tui.PaletteCommand{Title: "Delete selected", Hint: kb.Inbox.Delete, Keywords: "trash remove", Action: listKey(kb.Inbox.Delete)},
+			tui.PaletteCommand{Title: "Move to folder", Hint: kb.Folder.Move, Keywords: "file relocate", Action: listKey(kb.Folder.Move)},
 			tui.PaletteCommand{Title: "Jump to folder", Keywords: "navigate switch folder go", Action: func() tea.Msg { return tui.JumpToFolderMsg{} }},
 		)
 		if fi, ok := current.(*tui.FolderInbox); ok && fi.HasSplitPreview() {
@@ -295,6 +299,16 @@ func KeyAction(binding string) func() tea.Msg {
 	}
 	k := KeyMsgFromBinding(binding)
 	return func() tea.Msg { return tui.HintPressMsg{Key: k} }
+}
+
+// inboxKeyAction is KeyAction for the folder screen: the key goes to the
+// mail list even while the split preview has focus (see tui.InboxKeyMsg).
+func inboxKeyAction(binding string) func() tea.Msg {
+	if binding == "" {
+		return nil
+	}
+	k := KeyMsgFromBinding(binding)
+	return func() tea.Msg { return tui.InboxKeyMsg{Key: k} }
 }
 
 var namedKeyCodes = map[string]rune{

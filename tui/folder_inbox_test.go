@@ -843,3 +843,26 @@ func TestFolderInboxSidebarListsSelectedAccountFolders(t *testing.T) {
 		t.Fatalf("ALL tab folders after switching back = %v, want %v", got, all)
 	}
 }
+
+// TestInboxKeyVisualModeKeepsListFocus starts visual mode from the command
+// palette while the split preview has focus: the keys that follow must move
+// the selection in the list, not scroll the preview. A one-off command hands
+// focus back to the preview.
+func TestInboxKeyVisualModeKeepsListFocus(t *testing.T) {
+	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	emails := layoutTestEmails(5, "a1")
+	fi := newLayoutFolderInbox(t, []string{"INBOX"}, one, emails, 100, 30)
+	openLayoutPreview(fi, emails[0], "body")
+	kb := config.Keybinds
+
+	fi.Update(InboxKeyMsg{Key: settingsKey(kb.Inbox.ToggleThreaded)})
+	if fi.focusedPane != FocusPreview {
+		t.Fatal("a one-off palette command should give focus back to the preview")
+	}
+
+	fi.Update(InboxKeyMsg{Key: settingsKey(kb.Inbox.VisualMode)})
+	fi.Update(settingsKey(kb.Global.NavDown))
+	if n := len(fi.inbox.selectedUIDs); n != 2 {
+		t.Fatalf("after visual mode from the palette and %q, %d emails are selected, want 2", kb.Global.NavDown, n)
+	}
+}
