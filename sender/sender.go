@@ -514,6 +514,12 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 			fmt.Fprintf(&msg, "Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", innerWriter.Boundary())
 			msg.Write(innerMsg.Bytes())
 		}
+
+		// Encrypt-only: the MIME entity itself is the payload to encrypt
+		if !signSMIME && encryptSMIME {
+			payloadToEncrypt = bytes.ReplaceAll(innerBodyBytes, []byte("\r\n"), []byte("\n"))
+			payloadToEncrypt = bytes.ReplaceAll(payloadToEncrypt, []byte("\n"), []byte("\r\n"))
+		}
 	}
 
 	// Handle S/MIME Detached Signing for non-plaintext messages
