@@ -253,7 +253,7 @@ func TestIntegration_MarkAsRead(t *testing.T) {
 		t.Fatal("email unexpectedly marked read before MarkAsRead")
 	}
 
-	if err := provider.MarkAsRead(ctx, "INBOX", uid); err != nil {
+	if err := provider.MarkAsRead(ctx, "INBOX", []uint32{uid}); err != nil {
 		t.Fatalf("MarkAsRead: %v", err)
 	}
 

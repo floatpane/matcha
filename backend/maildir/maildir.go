@@ -285,35 +285,45 @@ func (p *Provider) FetchRawMessage(_ context.Context, folder string, uid uint32)
 }
 
 // MarkAsRead sets the Seen flag while preserving the others.
-func (p *Provider) MarkAsRead(_ context.Context, folder string, uid uint32) error {
-	msg, err := p.findMessageByUID(folder, uid)
-	if err != nil {
-		return err
+func (p *Provider) MarkAsRead(_ context.Context, folder string, uids []uint32) error {
+	for _, uid := range uids {
+		msg, err := p.findMessageByUID(folder, uid)
+		if err != nil {
+			return err
+		}
+		flags := msg.Flags()
+		if slices.Contains(flags, emaildir.FlagSeen) {
+			continue
+		}
+		if err := msg.SetFlags(append(flags, emaildir.FlagSeen)); err != nil {
+			return err
+		}
 	}
-	flags := msg.Flags()
-	if slices.Contains(flags, emaildir.FlagSeen) {
-		return nil
-	}
-	return msg.SetFlags(append(flags, emaildir.FlagSeen))
+	return nil
 }
 
 // MarkAsUnread removes the Seen flag while preserving the others.
-func (p *Provider) MarkAsUnread(_ context.Context, folder string, uid uint32) error {
-	msg, err := p.findMessageByUID(folder, uid)
-	if err != nil {
-		return err
-	}
-	flags := msg.Flags()
-	filtered := flags[:0]
-	for _, fl := range flags {
-		if fl != emaildir.FlagSeen {
-			filtered = append(filtered, fl)
+func (p *Provider) MarkAsUnread(_ context.Context, folder string, uids []uint32) error {
+	for _, uid := range uids {
+		msg, err := p.findMessageByUID(folder, uid)
+		if err != nil {
+			return err
+		}
+		flags := msg.Flags()
+		filtered := flags[:0]
+		for _, fl := range flags {
+			if fl != emaildir.FlagSeen {
+				filtered = append(filtered, fl)
+			}
+		}
+		if len(filtered) == len(flags) {
+			continue // already unread
+		}
+		if err := msg.SetFlags(filtered); err != nil {
+			return err
 		}
 	}
-	if len(filtered) == len(flags) {
-		return nil // already unread
-	}
-	return msg.SetFlags(filtered)
+	return nil
 }
 
 // DeleteEmail removes the message file from disk.

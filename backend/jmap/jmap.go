@@ -434,39 +434,31 @@ func (p *Provider) FetchRawMessage(_ context.Context, folder string, uid uint32)
 	return nil, fmt.Errorf("jmap: email not found")
 }
 
-func (p *Provider) MarkAsRead(_ context.Context, folder string, uid uint32) error {
-	jmapID, err := p.resolveUID(folder, uid)
-	if err != nil {
-		return err
-	}
-
-	req := &jmapclient.Request{}
-	req.Invoke(&email.Set{
-		Account: p.accountID,
-		Update: map[jmapclient.ID]jmapclient.Patch{
-			jmapID: {"keywords/$seen": true},
-		},
-	})
-
-	_, err = p.client.Do(req)
-	return err
+func (p *Provider) MarkAsRead(_ context.Context, folder string, uids []uint32) error {
+	return p.setSeen(folder, uids, true)
 }
 
-func (p *Provider) MarkAsUnread(_ context.Context, folder string, uid uint32) error {
-	jmapID, err := p.resolveUID(folder, uid)
-	if err != nil {
-		return err
+func (p *Provider) MarkAsUnread(_ context.Context, folder string, uids []uint32) error {
+	return p.setSeen(folder, uids, nil)
+}
+
+// setSeen updates the $seen keyword of all uids in one Email/set request.
+func (p *Provider) setSeen(folder string, uids []uint32, seen any) error {
+	if len(uids) == 0 {
+		return nil
+	}
+	update := make(map[jmapclient.ID]jmapclient.Patch, len(uids))
+	for _, uid := range uids {
+		jmapID, err := p.resolveUID(folder, uid)
+		if err != nil {
+			return err
+		}
+		update[jmapID] = jmapclient.Patch{"keywords/$seen": seen}
 	}
 
 	req := &jmapclient.Request{}
-	req.Invoke(&email.Set{
-		Account: p.accountID,
-		Update: map[jmapclient.ID]jmapclient.Patch{
-			jmapID: {"keywords/$seen": nil},
-		},
-	})
-
-	_, err = p.client.Do(req)
+	req.Invoke(&email.Set{Account: p.accountID, Update: update})
+	_, err := p.client.Do(req)
 	return err
 }
 

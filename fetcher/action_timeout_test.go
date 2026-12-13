@@ -13,11 +13,11 @@ var stalledCallSites = map[string]struct {
 	caps string
 	call func(context.Context, *config.Account) error
 }{
-	"MarkEmailAsReadInMailbox": {"", func(ctx context.Context, a *config.Account) error {
-		return MarkEmailAsReadInMailbox(ctx, a, "INBOX", 5)
+	"MarkEmailsAsReadInMailbox": {"", func(ctx context.Context, a *config.Account) error {
+		return MarkEmailsAsReadInMailbox(ctx, a, "INBOX", []uint32{5})
 	}},
-	"MarkEmailAsUnreadInMailbox": {"", func(ctx context.Context, a *config.Account) error {
-		return MarkEmailAsUnreadInMailbox(ctx, a, "INBOX", 5)
+	"MarkEmailsAsUnreadInMailbox": {"", func(ctx context.Context, a *config.Account) error {
+		return MarkEmailsAsUnreadInMailbox(ctx, a, "INBOX", []uint32{5})
 	}},
 	"DeleteEmailFromMailbox": {"MOVE UIDPLUS", func(ctx context.Context, a *config.Account) error {
 		return DeleteEmailFromMailbox(ctx, a, "INBOX", 5)
@@ -83,7 +83,7 @@ func TestStalledLoginHonoursContext(t *testing.T) {
 	defer cancel()
 
 	errc := make(chan error, 1)
-	go func() { errc <- MarkEmailAsReadInMailbox(ctx, account, "INBOX", 5) }()
+	go func() { errc <- MarkEmailsAsReadInMailbox(ctx, account, "INBOX", []uint32{5}) }()
 	select {
 	case err := <-errc:
 		if !errors.Is(err, context.DeadlineExceeded) {

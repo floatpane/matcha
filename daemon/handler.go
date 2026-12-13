@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -241,25 +240,17 @@ func (d *Daemon) handleMarkRead(ctx context.Context, _ *daemonrpc.Conn, params j
 		return nil, err
 	}
 
-	var errs []error
-	for _, uid := range args.UIDs {
-		// Each email gets its own time limit: one connection per email,
-		// so a long list must not run out of a shared one.
-		uidCtx, cancel := context.WithTimeout(ctx, mutateTimeout)
-		var err error
-		if args.Read {
-			err = p.MarkAsRead(uidCtx, args.Folder, uid)
-		} else {
-			err = p.MarkAsUnread(uidCtx, args.Folder, uid)
-		}
-		cancel()
-		if err != nil {
-			log.Printf("daemon: mark read=%v %d failed: %v", args.Read, uid, err)
-			errs = append(errs, fmt.Errorf("uid %d: %w", uid, err))
-		}
+	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
+	defer cancel()
+
+	if args.Read {
+		err = p.MarkAsRead(ctx, args.Folder, args.UIDs)
+	} else {
+		err = p.MarkAsUnread(ctx, args.Folder, args.UIDs)
 	}
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
+	if err != nil {
+		log.Printf("daemon: mark read=%v %v failed: %v", args.Read, args.UIDs, err)
+		return nil, err
 	}
 	return true, nil
 }
