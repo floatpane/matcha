@@ -147,7 +147,11 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 			return tui.EmailResultMsg{Err: fmt.Errorf("no account configured")}
 		}
 
-		if msg.FromOverride != "" {
+		// The mail service builds the email from its own copy of the account,
+		// so a From address other than the account's own (a catch-all alias)
+		// only survives in an email built here.
+		fromOverridden := msg.FromOverride != "" && msg.FromOverride != account.FormatFromHeader()
+		if fromOverridden {
 			acc := *account
 			acc.SendAsEmail = msg.FromOverride
 			account = &acc
@@ -187,11 +191,11 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 		delaySeconds := deps.Config.GetUndoDelaySeconds()
 
 		var prebuiltRaw []byte
-		if msg.SignPGP || msg.EncryptPGP {
+		if msg.SignPGP || msg.EncryptPGP || fromOverridden {
 			var buildErr error
 			prebuiltRaw, buildErr = sender.BuildEmail(account, recipients, cc, bcc, msg.Subject, body, htmlBody, images, attachments, msg.InReplyTo, msg.References, msg.SignSMIME, msg.EncryptSMIME, msg.SignPGP, msg.EncryptPGP)
 			if buildErr != nil {
-				log.Printf("Failed to build PGP email: %v", buildErr)
+				log.Printf("Failed to build email: %v", buildErr)
 				return tui.EmailResultMsg{Err: buildErr}
 			}
 		}
