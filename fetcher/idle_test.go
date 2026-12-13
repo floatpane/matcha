@@ -170,3 +170,21 @@ func TestIdleWatcher_FreshWatchDoesNotReport(t *testing.T) {
 	waitIdling(t, s)
 	expectNoIdleUpdate(t, updates)
 }
+
+// TestAccountIdleResync: a reconnect reports mail only when UIDNEXT grew
+// within the same UIDVALIDITY; a first session and a recreated folder do not.
+func TestAccountIdleResync(t *testing.T) {
+	a := &accountIdle{}
+	if a.resync(3, 10, 1) {
+		t.Error("the first session reported new mail")
+	}
+	if !a.resync(3, 12, 1) {
+		t.Error("a larger UIDNEXT in the same UIDVALIDITY was not reported")
+	}
+	if a.resync(3, 12, 1) {
+		t.Error("an unchanged UIDNEXT was reported")
+	}
+	if a.resync(3, 20, 2) {
+		t.Error("a recreated folder (new UIDVALIDITY) was reported as new mail")
+	}
+}
