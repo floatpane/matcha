@@ -17,7 +17,7 @@ func NewLibSanitizer() LibSanitizer {
 }
 
 func (s LibSanitizer) SanitizeBytes(html []byte) []byte {
-	return s.policy.SanitizeBytes(html)
+	return s.policy.SanitizeBytes(StripHidden(html))
 }
 
 func newPolicy() *bluemonday.Policy {
