@@ -271,7 +271,7 @@ func (m *FolderInbox) renderSidebar(hovered folderTarget) string {
 // otherwise) and the unread count flush right, in the accent on the active
 // folder's row.
 func (m *FolderInbox) renderFolderRow(folder string, width int, active, hovered bool) string {
-	unread := m.unread[folder]
+	unread := m.unreadForFolder(folder)
 	nameStyle, countStyle := inboxStyles.folderRead, inboxStyles.folderCount
 	switch {
 	case active:

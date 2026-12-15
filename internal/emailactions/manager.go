@@ -29,8 +29,8 @@ type Dependencies struct {
 // FolderInboxView is the subset of *tui.FolderInbox used by the action manager.
 type FolderInboxView interface {
 	SetEmails(emails []fetcher.Email, accounts []config.Account)
-	IncrementUnreadCount(folder string)
-	DecrementUnreadCount(folder string)
+	IncrementUnreadCount(accountID, folder string)
+	DecrementUnreadCount(accountID, folder string)
 	GetFolders() []string
 	GetUnreadCountsCopy() map[string]int
 	GetCurrentFolder() string
@@ -107,7 +107,7 @@ func (m *Manager) ActionDone(msg tui.BatchEmailActionDoneMsg) (refetchFolder str
 	delete(m.held, msg.JobID)
 	if m.folderInbox != nil && h.unread > 0 {
 		for range h.unread {
-			m.folderInbox.IncrementUnreadCount(h.folder)
+			m.folderInbox.IncrementUnreadCount(h.accountID, h.folder)
 		}
 		adjustCachedUnread(h.accountID, h.folder, h.unread)
 	}
@@ -233,7 +233,7 @@ func (m *Manager) RestorePendingAction() {
 			for _, e := range pa.FolderSnap {
 				if e.UID == uid && e.AccountID == pa.AccountID {
 					if !e.IsRead {
-						m.folderInbox.IncrementUnreadCount(pa.FolderName)
+						m.folderInbox.IncrementUnreadCount(pa.AccountID, pa.FolderName)
 						restored++
 					}
 					break
@@ -524,7 +524,7 @@ func (m *Manager) decrementFolderUnreadForRemoved(folderName, accountID string, 
 		for _, e := range emails {
 			if e.UID == uid && e.AccountID == accountID {
 				if !e.IsRead {
-					m.folderInbox.DecrementUnreadCount(folderName)
+					m.folderInbox.DecrementUnreadCount(accountID, folderName)
 					decremented++
 				}
 				break
