@@ -250,23 +250,23 @@ func prepareImage(payload string, protocol ImageProtocol, bounds ImageBounds) (*
 		// Never send more pixels than the cell box can show; the terminal
 		// scales the payload to exactly cols×rows cells on placement.
 		tw, th := fitWithin(sw, sh, cols*cellW, rows*cellH)
-		scaled := scaleImage(src, tw, th)
+		scaled := padToBox(scaleImage(src, tw, th), cols*cellW, rows*cellH)
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, scaled); err != nil {
 			return nil, fmt.Errorf("encode png: %w", err)
 		}
 		p.id = nextImageID.Add(1)
-		p.pixelW, p.pixelH = tw, th
+		p.pixelW, p.pixelH = scaled.Bounds().Dx(), scaled.Bounds().Dy()
 		p.data = kittyTransmitSequence(p.id, buf.Bytes())
 	case ImageProtocolKittyPlaceholder:
 		tw, th := fitWithin(sw, sh, cols*cellW, rows*cellH)
-		scaled := scaleImage(src, tw, th)
+		scaled := padToBox(scaleImage(src, tw, th), cols*cellW, rows*cellH)
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, scaled); err != nil {
 			return nil, fmt.Errorf("encode png: %w", err)
 		}
 		p.id = placeholderIDs.id(key)
-		p.pixelW, p.pixelH = tw, th
+		p.pixelW, p.pixelH = scaled.Bounds().Dx(), scaled.Bounds().Dy()
 		p.data = kittyPlaceholderUpload(p.id, buf.Bytes(), cols, rows)
 	case ImageProtocolSixel:
 		tw, th := fitWithin(sw, sh, cols*cellW, rows*cellH)
@@ -279,7 +279,7 @@ func prepareImage(payload string, protocol ImageProtocol, bounds ImageBounds) (*
 		p.pixelW, p.pixelH = tw, th
 		// Sixel output occupies ceil(th/cellH) rows.
 		p.rows = min(rows, max(1, (th+cellH-1)/cellH))
-		p.data = buf.String()
+		p.data = sixelWithRaster(buf.String(), tw, th)
 	case ImageProtocolHalfBlock:
 		// One cell holds one pixel horizontally and two vertically.
 		scaled := scaleImage(src, cols, rows*2)
@@ -388,4 +388,36 @@ const KittyDeleteAllSequence = "\x1b_Ga=d,d=a,q=2\x1b\\"
 // and restores the cursor afterwards.
 func SixelPaintSequence(data string, row, col int) string {
 	return fmt.Sprintf("\x1b7\x1b[%d;%dH%s\x1b8", row+1, col+1, data)
+}
+
+// sixelWithRaster gives a sixel sequence square pixels and an exact size.
+// A bare "ESC P q" introducer leaves the pixel aspect ratio at the VT340
+// default of 2:1, which terminals that honour it (foot) draw twice as tall
+// as the rows reserved for it; it also lets the last 6-pixel sixel band
+// pad the image. P1=7 asks for 1:1, and raster attributes "1;1;w;h" set
+// both the aspect ratio and the image size.
+func sixelWithRaster(seq string, w, h int) string {
+	const bare = "\x1bPq"
+	if !strings.HasPrefix(seq, bare) {
+		return seq
+	}
+	rest := strings.TrimPrefix(seq, bare)
+	if strings.HasPrefix(rest, "\"") {
+		return "\x1bP7;1;0q" + rest
+	}
+	return fmt.Sprintf("\x1bP7;1;0q\"1;1;%d;%d", w, h) + rest
+}
+
+// padToBox places img at the top left of a transparent w×h canvas. Kitty
+// stretches an image to fill the cells it is placed in; padding it to the
+// exact pixel size of those cells keeps its aspect ratio (otherwise a small
+// icon, rounded up to whole cells, is visibly stretched).
+func padToBox(img *image.NRGBA, w, h int) *image.NRGBA {
+	b := img.Bounds()
+	if b.Dx() >= w && b.Dy() >= h {
+		return img
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, max(w, b.Dx()), max(h, b.Dy())))
+	draw.Draw(out, b.Sub(b.Min), img, b.Min, draw.Src)
+	return out
 }
