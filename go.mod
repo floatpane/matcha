@@ -10,7 +10,7 @@ require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/charmbracelet/colorprofile v0.4.3
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/emersion/go-imap/v2 v2.0.0-beta.10
 	github.com/emersion/go-maildir v0.6.0
 	github.com/emersion/go-message v0.18.2
