@@ -72,6 +72,8 @@ Both can also be set without editing the config: in **Settings → Accounts**, a
 
 `auto_load_remote_images` (default `false`) loads an email's remote images as soon as it opens, without you pressing `I`. Read [Remote Images](/Features/Images#remote-images) before you turn it on. Toggle via Settings → General → Load Remote Images.
 
+`disable_notifications` (default `false`) turns off the desktop notifications for new mail, both from the app and from the [daemon](/Features/DAEMON). Mail still syncs and the inbox keeps updating; you just don't get an OS notification. Useful on a machine where mail banners are noise. Toggle via Settings → General → Disable Notifications.
+
 `disable_spellcheck` (default `false`) turns off the composer spellcheck entirely — no underline highlights, no dictionary download, no popup. Toggle via Settings → General → Spellcheck.
 
 `disable_spell_suggestions` (default `false`) keeps the misspelled-word underline but suppresses the inline suggestion popup. Useful if you want a quiet check without an autocomplete-style overlay. Toggle via Settings → General → Spell Suggestions.
