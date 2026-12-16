@@ -1234,6 +1234,7 @@ func TestSettingsGeneralOptionsChangeTheirOwnSetting(t *testing.T) {
 		"settings_general.auto_load_remote_images":            func(c *config.Config) any { return c.AutoLoadRemoteImages },
 		"settings_general.hide_tips":                          func(c *config.Config) any { return c.HideTips },
 		"settings_general.disable_notifications":              func(c *config.Config) any { return c.DisableNotifications },
+		"settings_general.silent_notifications":               func(c *config.Config) any { return c.SilentNotifications },
 		"settings_general.disable_daemon":                     func(c *config.Config) any { return c.DisableDaemon },
 		"settings_general.enable_split_pane":                  func(c *config.Config) any { return c.EnableSplitPane },
 		"settings_general.split_pane_orientation":             func(c *config.Config) any { return c.GetSplitPaneOrientation() },

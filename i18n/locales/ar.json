@@ -305,6 +305,7 @@
       "auto_load_remote_images": "تحميل الصور الخارجية",
       "hide_tips": "إخفاء النصائح السياقية",
       "disable_notifications": "تعطيل الإشعارات",
+      "silent_notifications": "إشعارات صامتة",
       "disable_daemon": "Background Daemon",
       "enable_split_pane": "عرض مقسم",
       "split_pane_orientation": "اتجاه العرض المقسم",

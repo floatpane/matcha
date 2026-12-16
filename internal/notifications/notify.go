@@ -15,12 +15,14 @@ func SendNewMail(cfg *config.Config, accountID, folderName string) {
 		return
 	}
 	accountName := accountID
+	sound := true
 	if cfg != nil {
 		if acc := cfg.GetAccountByID(accountID); acc != nil {
 			accountName = acc.Email
 		}
+		sound = !cfg.SilentNotifications
 	}
-	go notify.Send("Matcha", fmt.Sprintf("New mail in %s (%s)", folderName, accountName)) //nolint:errcheck
+	go notify.Send("Matcha", fmt.Sprintf("New mail in %s (%s)", folderName, accountName), sound) //nolint:errcheck
 }
 
 // SyncUnreadBadge sets the macOS dock badge to the unread count, if enabled.

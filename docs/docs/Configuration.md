@@ -70,6 +70,8 @@ Both can also be set without editing the config: in **Settings → Accounts**, a
 
 `enable_detailed_dates` shows absolute inbox dates using your configured `date_format` instead of relative labels like "2 hours ago".
 
+`silent_notifications` (default `false`) shows new-mail desktop notifications without a sound. On macOS, Matcha otherwise plays the default notification sound; on Linux, any sound is left to your notification server. The macOS menu bar helper (`matcha helper`) posts its own notifications and does not read this setting. Toggle via Settings → General → Silent Notifications.
+
 `auto_load_remote_images` (default `false`) loads an email's remote images as soon as it opens, without you pressing `I`. Read [Remote Images](/Features/Images#remote-images) before you turn it on. Toggle via Settings → General → Load Remote Images.
 
 `disable_notifications` (default `false`) turns off the desktop notifications for new mail, both from the app and from the [daemon](/Features/DAEMON). Mail still syncs and the inbox keeps updating; you just don't get an OS notification. Useful on a machine where mail banners are noise. Toggle via Settings → General → Disable Notifications.

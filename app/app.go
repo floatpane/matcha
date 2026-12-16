@@ -601,7 +601,7 @@ func (m *Model) notifyNewMail(accountID, folderName string) {
 		if acc := m.config.GetAccountByID(accountID); acc != nil {
 			accountName = acc.Email
 		}
-		go notify.Send("Matcha", fmt.Sprintf("New mail in %s (%s)", folderName, accountName)) //nolint:errcheck
+		go notify.Send("Matcha", fmt.Sprintf("New mail in %s (%s)", folderName, accountName), !m.config.SilentNotifications) //nolint:errcheck
 	}
 }
 
