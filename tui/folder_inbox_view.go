@@ -894,7 +894,7 @@ func overlayRow(name string, width int, selected, hovered bool) string {
 // renderWithMoveOverlay draws the move overlay, listing the folders the
 // email can move to, over content.
 func (m *FolderInbox) renderWithMoveOverlay(content string) string {
-	choices := m.moveFolderChoices()
+	choices := m.moveFolderChoices(m.moveAccountID)
 	if len(choices) == 0 {
 		return content
 	}

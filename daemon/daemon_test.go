@@ -7,9 +7,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/floatpane/matcha/backend"
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
@@ -255,6 +257,8 @@ func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {
 	if err := config.EnableSecureMode("correct horse battery", nil); err != nil {
 		t.Fatal(err)
 	}
+	// The vault is process-wide: leave no encryption behind for later tests.
+	t.Cleanup(func() { _ = config.DisableSecureMode(nil) })
 	config.ClearSessionKey()
 
 	d := New(&config.Config{})
@@ -273,5 +277,100 @@ func TestDaemon_StopsWhenDataIsEncrypted(t *testing.T) {
 	case <-d.shutdown:
 	default:
 		t.Fatal("daemon kept syncing with data it cannot decrypt")
+	}
+}
+
+// The daemon outlives the app, so an account added after it started must be
+// found when a queued email from it is sent, not rejected with "no account".
+func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail", Protocol: "imap"}
+	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail", Protocol: "imap"}
+	d := New(&config.Config{Accounts: []config.Account{a}})
+
+	if err := config.SaveConfig(&config.Config{Accounts: []config.Account{a, b}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := d.getAccount("b")
+	if got == nil || got.Email != b.Email {
+		t.Fatalf("getAccount(b) = %+v, want the account added on disk", got)
+	}
+	if d.getAccount("missing") != nil {
+		t.Error("getAccount(missing) should be nil")
+	}
+}
+
+// TestDaemon_NewMailForAGoneAccountDoesNotReload: IDLE keeps running for an
+// account deleted since the daemon started; its new mail must not reload the
+// settings every time.
+func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := config.SaveConfig(&config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	d := New(&config.Config{})
+	before := d.config
+	d.fetchAndCache("gone", "INBOX")
+	if d.config != before {
+		t.Fatal("new mail for an unknown account reloaded the settings")
+	}
+}
+
+// markProvider records every mark-read call it receives.
+type markProvider struct {
+	backend.Provider
+	calls  []string
+	uids   [][]uint32
+	budget []time.Duration
+}
+
+func (p *markProvider) record(ctx context.Context, call string, uids []uint32) error {
+	deadline, _ := ctx.Deadline()
+	p.calls = append(p.calls, call)
+	p.uids = append(p.uids, uids)
+	p.budget = append(p.budget, time.Until(deadline))
+	return nil
+}
+
+func (p *markProvider) MarkAsRead(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "read", uids)
+}
+
+func (p *markProvider) MarkAsUnread(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "unread", uids)
+}
+
+// TestMarkReadMakesOneProviderCall: a list of emails is one call (one
+// connection, one time limit), not one call per email.
+func TestMarkReadMakesOneProviderCall(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		want := "unread"
+		if read {
+			want = "read"
+		}
+		t.Run(want, func(t *testing.T) {
+			d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
+			p := &markProvider{}
+			d.providers["a"] = p
+			params, _ := json.Marshal(daemonrpc.MarkReadParams{AccountID: "a", Folder: "INBOX", UIDs: []uint32{1, 2, 3}, Read: read})
+			if _, err := d.handleMarkRead(context.Background(), nil, params); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.calls) != 1 || p.calls[0] != want {
+				t.Fatalf("provider calls = %v, want one %q call", p.calls, want)
+			}
+			if !slices.Equal(p.uids[0], []uint32{1, 2, 3}) {
+				t.Errorf("uids = %v, want [1 2 3]", p.uids[0])
+			}
+			if p.budget[0] < mutateTimeout-time.Second {
+				t.Errorf("call started with %s of its time limit left", p.budget[0])
+			}
+		})
 	}
 }

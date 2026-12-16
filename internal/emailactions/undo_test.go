@@ -38,6 +38,7 @@ func stubUnreadCache(t *testing.T) *[]unreadDelta {
 // the Archive folder with whatever UIDs are displayed).
 func TestUndoAfterFolderSwitchKeepsCurrentFolder(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(emailstore.WaitForBackgroundWrites) // runs before the home goes
 	stubUnreadCache(t)
 	cfg := &config.Config{Accounts: []config.Account{{ID: "a", Email: "a@example.com"}}}
 	store := emailstore.NewStore()
@@ -98,9 +99,9 @@ func TestBatchCmdsCaptureServiceAtCreation(t *testing.T) {
 	m := NewManager(Dependencies{Config: cfg}, emailstore.NewStore(), nil)
 	// Built on this (the "UI") goroutine, run on another — like Bubble Tea.
 	cmds := []tea.Cmd{
-		m.BatchDeleteEmailsCmd([]uint32{1}, "a", "INBOX", tui.MailboxInbox, 1),
-		m.BatchArchiveEmailsCmd([]uint32{1}, "a", "INBOX", tui.MailboxInbox, 1),
-		m.BatchMoveEmailsCmd([]uint32{1}, "a", "INBOX", "Archive", 1),
+		m.BatchDeleteEmailsCmd("job", []uint32{1}, "a", "INBOX", tui.MailboxInbox, 1),
+		m.BatchArchiveEmailsCmd("job", []uint32{1}, "a", "INBOX", tui.MailboxInbox, 1),
+		m.BatchMoveEmailsCmd("job", []uint32{1}, "a", "INBOX", "Archive", 1),
 	}
 	for _, cmd := range cmds {
 		done := make(chan any)

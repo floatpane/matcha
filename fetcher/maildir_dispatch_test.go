@@ -1,6 +1,7 @@
 package fetcher
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 
 // End-to-end coverage for the maildir dispatch path in the fetcher package.
 // These tests exercise the public entry points main.go calls (FetchFolders,
-// FetchMailboxEmails, FetchEmailBodyFromMailbox, MarkEmailAsReadInMailbox)
+// FetchMailboxEmails, FetchEmailBodyFromMailbox, MarkEmailsAsReadInMailbox)
 // against an on-disk Maildir, mirroring the real TUI flow without an IMAP
 // server.
 
@@ -159,8 +160,8 @@ func TestFetcherMarkAsReadMaildir(t *testing.T) {
 		t.Fatalf("expected one unread email, got %+v", emails)
 	}
 
-	if err := MarkEmailAsReadInMailbox(acct, "INBOX", emails[0].UID); err != nil {
-		t.Fatalf("MarkEmailAsReadInMailbox: %v", err)
+	if err := MarkEmailsAsReadInMailbox(context.Background(), acct, "INBOX", []uint32{emails[0].UID}); err != nil {
+		t.Fatalf("MarkEmailsAsReadInMailbox: %v", err)
 	}
 
 	// Verify the on-disk filename now carries the Seen flag suffix.

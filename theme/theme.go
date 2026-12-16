@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/floatpane/matcha/config"
 )
 
 // Theme defines the color palette for the application.
@@ -282,13 +283,14 @@ func AllThemes() []Theme {
 	return all
 }
 
-// LoadCustomThemes loads custom themes from ~/.config/matcha/themes/*.json.
+// LoadCustomThemes loads custom themes from the config directory's
+// themes/*.json (~/.config/matcha/themes by default).
 func LoadCustomThemes() []Theme {
-	home, err := os.UserHomeDir()
+	cfgDir, err := config.GetConfigDir()
 	if err != nil {
 		return nil
 	}
-	themesDir := filepath.Join(home, ".config", "matcha", "themes")
+	themesDir := filepath.Join(cfgDir, "themes")
 	entries, err := os.ReadDir(themesDir)
 	if err != nil {
 		return nil

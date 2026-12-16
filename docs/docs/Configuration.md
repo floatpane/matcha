@@ -91,7 +91,7 @@ Both can also be set without editing the config: in **Settings → Accounts**, a
 
 ## Data Locations
 
-Configuration and persistent data are stored in `~/.config/matcha/`:
+Configuration and persistent data are stored in `~/.config/matcha/`. On Linux and other Unix systems, if `XDG_CONFIG_HOME` is set to an absolute path, they are stored in `$XDG_CONFIG_HOME/matcha/` instead; an existing `~/.config/matcha/` keeps being used until `$XDG_CONFIG_HOME/matcha/` exists. macOS and Windows always use `~/.config/matcha/`.
 
 | File | Description |
 |------|-------------|

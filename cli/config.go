@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/floatpane/matcha/config"
 )
 
 // RunConfig handles `matcha config [plugin_name]`.
@@ -14,21 +16,21 @@ func RunConfig(args []string) error {
 		editor = "vi"
 	}
 
-	home, err := os.UserHomeDir()
+	cfgDir, err := config.GetConfigDir()
 	if err != nil {
-		return fmt.Errorf("cannot find home directory: %w", err)
+		return fmt.Errorf("cannot find config directory: %w", err)
 	}
 
 	var target string
 	if len(args) == 0 {
-		target = filepath.Join(home, ".config", "matcha", "config.json")
+		target = filepath.Join(cfgDir, "config.json")
 	} else {
 		name := args[0]
 		// Add .lua extension if not present
 		if filepath.Ext(name) != ".lua" {
 			name += ".lua"
 		}
-		target = filepath.Join(home, ".config", "matcha", "plugins", name)
+		target = filepath.Join(cfgDir, "plugins", name)
 	}
 
 	if _, err := os.Stat(target); os.IsNotExist(err) {

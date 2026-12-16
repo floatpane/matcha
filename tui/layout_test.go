@@ -632,7 +632,7 @@ func TestFolderInboxMoveOverlayMouse(t *testing.T) {
 		t.Fatalf("Receipts not in the overlay:\n%s", ansi.Strip(content))
 	}
 	fi.Update(tea.MouseClickMsg{X: col, Y: row, Button: tea.MouseLeft})
-	choices := fi.moveFolderChoices()
+	choices := fi.moveFolderChoices(fi.moveAccountID)
 	if choices[fi.moveTargetIdx] != "Receipts" {
 		t.Fatalf("click selected %q, want Receipts", choices[fi.moveTargetIdx])
 	}
@@ -658,7 +658,7 @@ func TestFolderInboxMoveOverlayMouse(t *testing.T) {
 	}
 	content = fi.View().Content
 	assertFits(t, "move overlay with many folders", content, 80, 20)
-	if want := fi.moveFolderChoices()[fi.moveTargetIdx]; rowOf(content, want) < 0 {
+	if want := fi.moveFolderChoices(fi.moveAccountID)[fi.moveTargetIdx]; rowOf(content, want) < 0 {
 		t.Fatalf("selected folder %q scrolled out of the overlay", want)
 	}
 	// Clicking outside the box closes it.

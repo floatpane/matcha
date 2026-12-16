@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -425,6 +426,35 @@ func connect(account *config.Account) (*imapclient.Client, error) {
 	return connectWithOptions(account, nil)
 }
 
+// connectContext connects like connect but gives up when ctx is done: go-imap
+// waits for the replies to STARTTLS and LOGIN without a deadline. A connection
+// that completes after that is closed; one whose server never answers stays
+// until the server or the network drops it.
+// ponytail: the caller returns on time but a stuck setup lingers; dial the
+// socket here and close it on ctx if that ever matters.
+func connectContext(ctx context.Context, account *config.Account) (*imapclient.Client, error) {
+	type result struct {
+		c   *imapclient.Client
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, err := connect(account)
+		done <- result{c, err}
+	}()
+	select {
+	case r := <-done:
+		return r.c, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-done; r.c != nil {
+				r.c.Close() //nolint:errcheck,gosec
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
 func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) (*imapclient.Client, error) {
 	imapServer := account.GetIMAPServer()
 	imapPort := account.GetIMAPPort()
@@ -488,9 +518,11 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	if account.IsOAuth2() {
 		token, err := config.GetOAuth2Token(account.Email)
 		if err != nil {
+			c.Close() //nolint:errcheck,gosec
 			return nil, fmt.Errorf("oauth2: %w", err)
 		}
 		if err := c.Authenticate(newXOAuth2Client(account.Email, token)); err != nil {
+			c.Close() //nolint:errcheck,gosec
 			return nil, fmt.Errorf("XOAUTH2 authentication failed: %w", err)
 		}
 	} else {
@@ -500,6 +532,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 			return nil, fmt.Errorf("no password available for %s: keyring or pass_cmd returned nothing (see https://docs.matcha.email/Features/PassCmd)", account.Email)
 		}
 		if err := c.Login(account.Email, password).Wait(); err != nil {
+			c.Close() //nolint:errcheck,gosec
 			return nil, fmt.Errorf("authentication error: %w", err)
 		}
 	}
@@ -521,6 +554,8 @@ func getSentMailbox(account *config.Account) string {
 }
 
 // getMailboxByAttr finds a mailbox with the given IMAP attribute (e.g., \All, \Sent, \Trash).
+var errNoMailboxWithAttr = errors.New("no mailbox found with attribute")
+
 func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr) (string, error) {
 	listCmd := c.List("", "*", nil)
 	defer listCmd.Close() //nolint:errcheck
@@ -541,7 +576,7 @@ func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr) (string, erro
 	}
 
 	if foundMailbox == "" {
-		return "", fmt.Errorf("no mailbox found with attribute %s", attr)
+		return "", fmt.Errorf("%w %s", errNoMailboxWithAttr, attr)
 	}
 
 	return foundMailbox, nil
@@ -855,9 +890,16 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		return decodeAttachmentData(rawBytes, encoding)
 	}
 
+	// The sender comes from the From header, not ENVELOPE: iCloud can send
+	// envelopes go-imap cannot parse, which drops the connection (#1797).
+	fromSection := &imap.FetchItemBodySection{
+		Specifier:    imap.PartSpecifierHeader,
+		HeaderFields: []string{"From"},
+		Peek:         true,
+	}
 	fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
 		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
-		Envelope:      true,
+		BodySection:   []*imap.FetchItemBodySection{fromSection},
 	})
 	bsMsgs, err := fetchCmd.Collect()
 	if err != nil {
@@ -876,8 +918,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	msg := bsMsgs[0]
 
 	var senderEmail string
-	if msg.Envelope != nil && len(msg.Envelope.From) > 0 {
-		senderEmail = msg.Envelope.From[0].Addr()
+	if from := envelopeFromHeader(msg.FindBodySection(fromSection)).From; len(from) > 0 {
+		senderEmail = from[0].Addr()
 	}
 
 	var plainPartID, plainPartEncoding string
@@ -1471,94 +1513,206 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 	return decoded, nil
 }
 
-func moveEmail(account *config.Account, uid uint32, sourceMailbox, destMailbox string) error {
-	if hasBackendProvider(account) {
-		p, err := newBackendProvider(account)
-		if err != nil {
-			return err
-		}
-		defer p.Close() //nolint:errcheck
-		return p.MoveEmail(context.Background(), uid, sourceMailbox, destMailbox)
-	}
+// accountSlots holds one single-slot channel per account, the lock withIMAP
+// takes. A channel rather than a mutex so waiting can be cut short by ctx.
+var accountSlots = struct {
+	sync.Mutex
+	slots map[string]chan struct{}
+}{slots: map[string]chan struct{}{}}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
+func accountSlot(account *config.Account) chan struct{} {
+	key := accountKey(account)
+	accountSlots.Lock()
+	defer accountSlots.Unlock()
+	slot, ok := accountSlots.slots[key]
+	if !ok {
+		slot = make(chan struct{}, 1)
+		accountSlots.slots[key] = slot
 	}
-	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(sourceMailbox, nil).Wait(); err != nil {
-		return err
-	}
-
-	uidSet := imap.UIDSetNum(imap.UID(uid))
-	_, err = c.Move(uidSet, destMailbox).Wait()
-	return err
+	return slot
 }
 
-func MarkEmailAsReadInMailbox(account *config.Account, mailbox string, uid uint32) error {
-	if hasBackendProvider(account) {
-		p, err := newBackendProvider(account)
-		if err != nil {
-			return err
-		}
-		defer p.Close() //nolint:errcheck
-		return p.MarkAsRead(context.Background(), mailbox, uid)
-	}
-
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return err
-	}
-
-	uidSet := imap.UIDSetNum(imap.UID(uid))
-	return c.Store(uidSet, &imap.StoreFlags{
-		Op:     imap.StoreFlagsAdd,
-		Silent: true,
-		Flags:  []imap.Flag{imap.FlagSeen},
-	}, nil).Close()
+// accountKey identifies an account's server and login, so it changes when
+// either does.
+func accountKey(account *config.Account) string {
+	return strings.Join([]string{account.ID, account.GetIMAPServer(), strconv.Itoa(account.GetIMAPPort()), account.Email}, "\x00")
 }
 
-func MarkEmailAsUnreadInMailbox(account *config.Account, mailbox string, uid uint32) error {
+// withIMAP connects and runs fn on the connection. The connection is closed
+// when ctx is done, so a server that stops answering cannot block fn past the
+// deadline; the error then wraps ctx.Err().
+//
+// Actions of one account run one at a time, so they cannot use up the
+// server's per-account connection limit. An action waiting its turn gives up
+// when ctx is done. fn must not call withIMAP for the same account.
+func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclient.Client) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	slot := accountSlot(account)
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	c, err := connectContext(ctx, account)
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() }) //nolint:errcheck,gosec
+	defer c.Close()                                      //nolint:errcheck
+	defer stop()
+
+	if err := fn(c); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			return fmt.Errorf("%w: %w", ctxErr, err)
+		}
+		return err
+	}
+	return nil
+}
+
+func moveEmail(ctx context.Context, account *config.Account, uid uint32, sourceMailbox, destMailbox string) error {
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
 			return err
 		}
 		defer p.Close() //nolint:errcheck
-		return p.MarkAsUnread(context.Background(), mailbox, uid)
+		return p.MoveEmail(ctx, uid, sourceMailbox, destMailbox)
 	}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		if _, err := c.Select(sourceMailbox, nil).Wait(); err != nil {
+			return err
+		}
+		return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), destMailbox)
+	})
+}
 
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return err
+// MarkEmailsAsReadInMailbox sets \Seen on all uids over one connection.
+func MarkEmailsAsReadInMailbox(ctx context.Context, account *config.Account, mailbox string, uids []uint32) error {
+	return setSeen(ctx, account, mailbox, uids, true)
+}
+
+// MarkEmailsAsUnreadInMailbox clears \Seen on all uids over one connection.
+func MarkEmailsAsUnreadInMailbox(ctx context.Context, account *config.Account, mailbox string, uids []uint32) error {
+	return setSeen(ctx, account, mailbox, uids, false)
+}
+
+func setSeen(ctx context.Context, account *config.Account, mailbox string, uids []uint32, seen bool) error {
+	if len(uids) == 0 {
+		return nil
 	}
 
-	uidSet := imap.UIDSetNum(imap.UID(uid))
-	return c.Store(uidSet, &imap.StoreFlags{
-		Op:     imap.StoreFlagsDel,
-		Silent: true,
-		Flags:  []imap.Flag{imap.FlagSeen},
-	}, nil).Close()
+	if hasBackendProvider(account) {
+		p, err := newBackendProvider(account)
+		if err != nil {
+			return err
+		}
+		defer p.Close() //nolint:errcheck
+		if seen {
+			return p.MarkAsRead(ctx, mailbox, uids)
+		}
+		return p.MarkAsUnread(ctx, mailbox, uids)
+	}
+
+	op := imap.StoreFlagsDel
+	if seen {
+		op = imap.StoreFlagsAdd
+	}
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+			return err
+		}
+		return c.Store(uidsToUIDSet(uids), &imap.StoreFlags{
+			Op:     op,
+			Silent: true,
+			Flags:  []imap.Flag{imap.FlagSeen},
+		}, nil).Close()
+	})
 }
 
 // trashMailboxName returns the account's trash folder: the \Trash special-use
 // mailbox when the server advertises one, otherwise the provider's default name.
 func trashMailboxName(c *imapclient.Client, account *config.Account) string {
-	if name, err := getMailboxByAttr(c, imap.MailboxAttrTrash); err == nil {
+	return specialMailboxName(c, account, imap.MailboxAttrTrash, getTrashMailbox(account))
+}
+
+// archiveMailboxName returns the account's archive folder: \All for Gmail,
+// otherwise the \Archive special-use mailbox, falling back to the default name
+// when the server advertises none.
+func archiveMailboxName(c *imapclient.Client, account *config.Account) string {
+	if account.ServiceProvider == config.ProviderGmail {
+		return specialMailboxName(c, account, imap.MailboxAttrAll, getArchiveMailbox(account))
+	}
+	return specialMailboxName(c, account, imap.MailboxAttrArchive, defaultArchiveMailbox)
+}
+
+// ponytail: resolved folder names are kept until the process exits, so a
+// folder renamed while Matcha runs is picked up only after a restart.
+var specialMailboxes = struct {
+	sync.Mutex
+	names map[string]string
+}{names: map[string]string{}}
+
+// specialMailboxName resolves the folder carrying attr, asking the server
+// once per account and remembering the answer, fallback included, so each
+// delete or archive does not repeat a full LIST. A failed LIST is not
+// remembered.
+func specialMailboxName(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) string {
+	key := accountKey(account) + "\x00" + string(attr)
+	specialMailboxes.Lock()
+	name, ok := specialMailboxes.names[key]
+	specialMailboxes.Unlock()
+	if ok {
 		return name
 	}
-	return getTrashMailbox(account)
+
+	name, err := getMailboxByAttr(c, attr)
+	switch {
+	case err == nil:
+	case errors.Is(err, errNoMailboxWithAttr):
+		name = fallback
+	default:
+		return fallback
+	}
+	specialMailboxes.Lock()
+	specialMailboxes.names[key] = name
+	specialMailboxes.Unlock()
+	return name
+}
+
+// moveUIDSet moves messages to dest. go-imap's own fallback for servers
+// without MOVE pipelines COPY, STORE and EXPUNGE without waiting for COPY, so
+// a failed COPY would still delete the messages. Here the source is only
+// flagged and expunged once COPY has succeeded.
+// The caller must have selected the source mailbox.
+func moveUIDSet(c *imapclient.Client, uidSet imap.UIDSet, dest string) error {
+	if c.Caps().Has(imap.CapMove) {
+		_, err := c.Move(uidSet, dest).Wait()
+		return err
+	}
+	if _, err := c.Copy(uidSet, dest).Wait(); err != nil {
+		return err
+	}
+	return flagAndExpunge(c, uidSet)
+}
+
+// flagAndExpunge permanently removes the messages from the selected mailbox.
+func flagAndExpunge(c *imapclient.Client, uidSet imap.UIDSet) error {
+	if err := c.Store(uidSet, &imap.StoreFlags{
+		Op:     imap.StoreFlagsAdd,
+		Silent: true,
+		Flags:  []imap.Flag{imap.FlagDeleted},
+	}, nil).Close(); err != nil {
+		return err
+	}
+	if c.Caps().Has(imap.CapUIDPlus) {
+		return c.UIDExpunge(uidSet).Close()
+	}
+	return c.Expunge().Close()
 }
 
 // deleteUIDSet moves messages to the trash folder. Messages already in the
@@ -1568,85 +1722,52 @@ func trashMailboxName(c *imapclient.Client, account *config.Account) string {
 func deleteUIDSet(c *imapclient.Client, account *config.Account, mailbox string, uidSet imap.UIDSet) error {
 	trash := trashMailboxName(c, account)
 	if !strings.EqualFold(mailbox, trash) {
-		_, err := c.Move(uidSet, trash).Wait()
-		return err
+		return moveUIDSet(c, uidSet, trash)
 	}
-
-	if err := c.Store(uidSet, &imap.StoreFlags{
-		Op:     imap.StoreFlagsAdd,
-		Silent: true,
-		Flags:  []imap.Flag{imap.FlagDeleted},
-	}, nil).Close(); err != nil {
-		return err
-	}
-	return c.Expunge().Close()
+	return flagAndExpunge(c, uidSet)
 }
 
-func DeleteEmailFromMailbox(account *config.Account, mailbox string, uid uint32) error {
+func DeleteEmailFromMailbox(ctx context.Context, account *config.Account, mailbox string, uid uint32) error {
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
 			return err
 		}
 		defer p.Close() //nolint:errcheck
-		return p.DeleteEmail(context.Background(), mailbox, uid)
+		return p.DeleteEmail(ctx, mailbox, uid)
 	}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return err
-	}
-
-	return deleteUIDSet(c, account, mailbox, imap.UIDSetNum(imap.UID(uid)))
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+			return err
+		}
+		return deleteUIDSet(c, account, mailbox, imap.UIDSetNum(imap.UID(uid)))
+	})
 }
 
-func ArchiveEmailFromMailbox(account *config.Account, mailbox string, uid uint32) error {
+func ArchiveEmailFromMailbox(ctx context.Context, account *config.Account, mailbox string, uid uint32) error {
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
 			return err
 		}
 		defer p.Close() //nolint:errcheck
-		return p.ArchiveEmail(context.Background(), mailbox, uid)
+		return p.ArchiveEmail(ctx, mailbox, uid)
 	}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	var archiveMailbox string
-	switch account.ServiceProvider {
-	case config.ProviderGmail:
-		// For Gmail, find the mailbox with the \All attribute
-		archiveMailbox, err = getMailboxByAttr(c, imap.MailboxAttrAll)
-		if err != nil {
-			// Fallback to hardcoded path if attribute lookup fails
-			archiveMailbox = "[Gmail]/All Mail"
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		archiveMailbox := archiveMailboxName(c, account)
+		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+			return err
 		}
-	default:
-		archiveMailbox = defaultArchiveMailbox
-	}
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return err
-	}
-
-	uidSet := imap.UIDSetNum(imap.UID(uid))
-	_, err = c.Move(uidSet, archiveMailbox).Wait()
-	return err
+		return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), archiveMailbox)
+	})
 }
 
 // Batch operations for multiple emails
 
 // DeleteEmailsFromMailbox deletes multiple emails from a mailbox (batch operation)
-func DeleteEmailsFromMailbox(account *config.Account, mailbox string, uids []uint32) error {
+func DeleteEmailsFromMailbox(ctx context.Context, account *config.Account, mailbox string, uids []uint32) error {
 	if len(uids) == 0 {
 		return nil
 	}
@@ -1657,24 +1778,19 @@ func DeleteEmailsFromMailbox(account *config.Account, mailbox string, uids []uin
 			return err
 		}
 		defer p.Close() //nolint:errcheck
-		return p.DeleteEmails(context.Background(), mailbox, uids)
+		return p.DeleteEmails(ctx, mailbox, uids)
 	}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return err
-	}
-
-	return deleteUIDSet(c, account, mailbox, uidsToUIDSet(uids))
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+			return err
+		}
+		return deleteUIDSet(c, account, mailbox, uidsToUIDSet(uids))
+	})
 }
 
 // ArchiveEmailsFromMailbox archives multiple emails from a mailbox (batch operation)
-func ArchiveEmailsFromMailbox(account *config.Account, mailbox string, uids []uint32) error {
+func ArchiveEmailsFromMailbox(ctx context.Context, account *config.Account, mailbox string, uids []uint32) error {
 	if len(uids) == 0 {
 		return nil
 	}
@@ -1685,37 +1801,20 @@ func ArchiveEmailsFromMailbox(account *config.Account, mailbox string, uids []ui
 			return err
 		}
 		defer p.Close() //nolint:errcheck
-		return p.ArchiveEmails(context.Background(), mailbox, uids)
+		return p.ArchiveEmails(ctx, mailbox, uids)
 	}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	var archiveMailbox string
-	switch account.ServiceProvider {
-	case config.ProviderGmail:
-		archiveMailbox, err = getMailboxByAttr(c, imap.MailboxAttrAll)
-		if err != nil {
-			archiveMailbox = "[Gmail]/All Mail"
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		archiveMailbox := archiveMailboxName(c, account)
+		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+			return err
 		}
-	default:
-		archiveMailbox = defaultArchiveMailbox
-	}
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return err
-	}
-
-	uidSet := uidsToUIDSet(uids)
-	_, err = c.Move(uidSet, archiveMailbox).Wait()
-	return err
+		return moveUIDSet(c, uidsToUIDSet(uids), archiveMailbox)
+	})
 }
 
 // MoveEmailsToFolder moves multiple emails to a different folder (batch operation)
-func MoveEmailsToFolder(account *config.Account, uids []uint32, sourceFolder, destFolder string) error {
+func MoveEmailsToFolder(ctx context.Context, account *config.Account, uids []uint32, sourceFolder, destFolder string) error {
 	if len(uids) == 0 {
 		return nil
 	}
@@ -1726,22 +1825,15 @@ func MoveEmailsToFolder(account *config.Account, uids []uint32, sourceFolder, de
 			return err
 		}
 		defer p.Close() //nolint:errcheck
-		return p.MoveEmails(context.Background(), uids, sourceFolder, destFolder)
+		return p.MoveEmails(ctx, uids, sourceFolder, destFolder)
 	}
 
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(sourceFolder, nil).Wait(); err != nil {
-		return err
-	}
-
-	uidSet := uidsToUIDSet(uids)
-	_, err = c.Move(uidSet, destFolder).Wait()
-	return err
+	return withIMAP(ctx, account, func(c *imapclient.Client) error {
+		if _, err := c.Select(sourceFolder, nil).Wait(); err != nil {
+			return err
+		}
+		return moveUIDSet(c, uidsToUIDSet(uids), destFolder)
+	})
 }
 
 // Convenience wrappers defaulting to INBOX for existing call sites.
@@ -1801,44 +1893,6 @@ func FetchSentAttachment(account *config.Account, uid uint32, partID string, enc
 	}
 
 	return FetchAttachmentFromMailbox(account, sentMailbox, uid, partID, encoding)
-}
-
-func DeleteEmail(account *config.Account, uid uint32) error {
-	return DeleteEmailFromMailbox(account, "INBOX", uid)
-}
-
-func DeleteSentEmail(account *config.Account, uid uint32) error {
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
-	}
-
-	return DeleteEmailFromMailbox(account, sentMailbox, uid)
-}
-
-func ArchiveEmail(account *config.Account, uid uint32) error {
-	return ArchiveEmailFromMailbox(account, "INBOX", uid)
-}
-
-func ArchiveSentEmail(account *config.Account, uid uint32) error {
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
-	}
-
-	return ArchiveEmailFromMailbox(account, sentMailbox, uid)
 }
 
 // AppendToSentMailbox appends a raw RFC822 message to the Sent mailbox via IMAP APPEND.
@@ -2112,38 +2166,6 @@ func FetchArchiveAttachment(account *config.Account, uid uint32, partID string, 
 	return FetchAttachmentFromMailbox(account, archiveMailbox, uid, partID, encoding)
 }
 
-// DeleteTrashEmail permanently deletes an email from trash
-func DeleteTrashEmail(account *config.Account, uid uint32) error {
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
-	if err != nil {
-		trashMailbox = getTrashMailbox(account)
-	}
-
-	return DeleteEmailFromMailbox(account, trashMailbox, uid)
-}
-
-// DeleteArchiveEmail deletes an email from archive (moves to trash)
-func DeleteArchiveEmail(account *config.Account, uid uint32) error {
-	c, err := connect(account)
-	if err != nil {
-		return err
-	}
-	defer c.Close() //nolint:errcheck
-
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
-	if err != nil {
-		archiveMailbox = getArchiveMailbox(account)
-	}
-
-	return DeleteEmailFromMailbox(account, archiveMailbox, uid)
-}
-
 // FetchFolders lists all IMAP folders/mailboxes for an account.
 func FetchFolders(account *config.Account) ([]Folder, error) {
 	if hasBackendProvider(account) {
@@ -2248,8 +2270,8 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 }
 
 // MoveEmailToFolder moves an email from one folder to another via IMAP.
-func MoveEmailToFolder(account *config.Account, uid uint32, sourceFolder, destFolder string) error {
-	return moveEmail(account, uid, sourceFolder, destFolder)
+func MoveEmailToFolder(ctx context.Context, account *config.Account, uid uint32, sourceFolder, destFolder string) error {
+	return moveEmail(ctx, account, uid, sourceFolder, destFolder)
 }
 
 // FetchFolderEmails fetches emails from an arbitrary folder.
@@ -2306,16 +2328,6 @@ func FetchRawMessageFromMailbox(account *config.Account, mailbox string, uid uin
 		}
 	}
 	return nil, fmt.Errorf("could not fetch raw message")
-}
-
-// DeleteFolderEmail deletes an email from an arbitrary folder.
-func DeleteFolderEmail(account *config.Account, folder string, uid uint32) error {
-	return DeleteEmailFromMailbox(account, folder, uid)
-}
-
-// ArchiveFolderEmail archives an email from an arbitrary folder.
-func ArchiveFolderEmail(account *config.Account, folder string, uid uint32) error {
-	return ArchiveEmailFromMailbox(account, folder, uid)
 }
 
 // GetSentMailbox returns the sent mailbox name for the account.
