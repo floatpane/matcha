@@ -448,3 +448,22 @@ matcha --version
 matcha -v
 matcha version
 ```
+
+## Shell completion
+
+Fish users can complete commands, subcommands, and flags. The script ships in
+the repository at `completions/matcha.fish`; copy it into a directory on
+`$fish_complete_path`:
+
+```bash
+mkdir -p ~/.config/fish/completions
+cp completions/matcha.fish ~/.config/fish/completions/
+```
+
+If you installed matcha from source, run that from the repository root. Open a
+new shell (or `source ~/.config/fish/completions/matcha.fish`) and try
+`matcha <TAB>`.
+
+The script lists the same commands that `main.go` dispatches, and
+`completion_test.go` fails when the two disagree, so it stays in sync as
+commands are added.
