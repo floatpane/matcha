@@ -169,6 +169,9 @@ type Config struct {
 	// composer, not only those used with the sending account. Off by default to
 	// keep accounts (for example work and personal) separate.
 	SuggestContactsFromAllAccounts bool `json:"suggest_contacts_from_all_accounts,omitempty"`
+	// ShowFolderTotals shows each folder's total message count beside its
+	// unread count in the sidebar. Off by default.
+	ShowFolderTotals bool `json:"show_folder_totals,omitempty"`
 }
 
 // GetSplitPaneOrientation returns the configured split pane orientation,
@@ -598,6 +601,7 @@ type secureDiskConfig struct {
 	ShowOriginalOnReply            bool                      `json:"show_original_on_reply,omitempty"`
 	ShowCcBccByDefault             bool                      `json:"show_cc_bcc_by_default,omitempty"`
 	SuggestContactsFromAllAccounts bool                      `json:"suggest_contacts_from_all_accounts,omitempty"`
+	ShowFolderTotals               bool                      `json:"show_folder_totals,omitempty"`
 }
 
 // SaveConfig saves the given configuration to the config file and passwords to the keyring.
@@ -663,6 +667,7 @@ func SaveConfig(config *Config) error {
 			ShowOriginalOnReply:            config.ShowOriginalOnReply,
 			ShowCcBccByDefault:             config.ShowCcBccByDefault,
 			SuggestContactsFromAllAccounts: config.SuggestContactsFromAllAccounts,
+			ShowFolderTotals:               config.ShowFolderTotals,
 		}
 		for _, acc := range config.Accounts {
 			var securePassword string
@@ -794,6 +799,7 @@ func LoadConfig() (*Config, error) {
 		ShowOriginalOnReply            bool                      `json:"show_original_on_reply,omitempty"`
 		ShowCcBccByDefault             bool                      `json:"show_cc_bcc_by_default,omitempty"`
 		SuggestContactsFromAllAccounts bool                      `json:"suggest_contacts_from_all_accounts,omitempty"`
+		ShowFolderTotals               bool                      `json:"show_folder_totals,omitempty"`
 	}
 
 	var raw diskConfig
@@ -845,6 +851,7 @@ func LoadConfig() (*Config, error) {
 	config.ShowOriginalOnReply = raw.ShowOriginalOnReply
 	config.ShowCcBccByDefault = raw.ShowCcBccByDefault
 	config.SuggestContactsFromAllAccounts = raw.SuggestContactsFromAllAccounts
+	config.ShowFolderTotals = raw.ShowFolderTotals
 
 	for _, rawAcc := range raw.Accounts {
 		acc := Account{

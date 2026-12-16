@@ -219,8 +219,11 @@ func FetchFoldersCmd(cfg *config.Config) tea.Cmd {
 
 // MergeFolders merges per-account folder lists into one list of unique
 // folder names. Unread counts of folders present in several accounts are
-// summed, matching how the cached counts are combined at startup. Accounts are
-// visited in configuration order so the result is deterministic.
+// summed, matching how the cached counts are combined at startup. Totals are
+// summed too, but only while every account listing the folder reported one:
+// a folder that some account (a backend account, or a failed STATUS) has no
+// total for gets no total, rather than a partial one. Accounts are visited in
+// configuration order so the result is deterministic.
 func MergeFolders(accounts []config.Account, foldersByAccount map[string][]fetcher.Folder) []fetcher.Folder {
 	var merged []fetcher.Folder
 	index := make(map[string]int)
@@ -228,6 +231,11 @@ func MergeFolders(accounts []config.Account, foldersByAccount map[string][]fetch
 		for _, f := range foldersByAccount[acc.ID] {
 			if i, ok := index[f.Name]; ok {
 				merged[i].Unread += f.Unread
+				if merged[i].TotalKnown && f.TotalKnown {
+					merged[i].Total += f.Total
+				} else {
+					merged[i].Total, merged[i].TotalKnown = 0, false
+				}
 				continue
 			}
 			index[f.Name] = len(merged)

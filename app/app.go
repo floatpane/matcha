@@ -1008,6 +1008,7 @@ func (m *Model) afterConfigSaved() {
 		m.folderInbox.SetDefaultThreaded(m.config.EnableThreaded)
 		m.folderInbox.SetDisableImages(m.config.DisableImages)
 		m.folderInbox.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
+		m.folderInbox.SetShowFolderTotals(m.config.ShowFolderTotals)
 		m.folderInbox.SetSplitOrientation(m.config.GetSplitPaneOrientation())
 	}
 	m.updateSubordinates()
@@ -1072,6 +1073,7 @@ func (m *Model) setFolderInboxDefaults() {
 	m.folderInbox.SetDefaultThreaded(m.config.EnableThreaded)
 	m.folderInbox.SetDisableImages(m.config.DisableImages)
 	m.folderInbox.SetAutoLoadRemoteImages(m.config.AutoLoadRemoteImages)
+	m.folderInbox.SetShowFolderTotals(m.config.ShowFolderTotals)
 	m.folderInbox.SetSplitOrientation(m.config.GetSplitPaneOrientation())
 }
 
@@ -1879,14 +1881,19 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		var folderNames []string
 		unread := make(map[string]int)
+		total := make(map[string]int)
 		for _, f := range msg.MergedFolders {
 			folderNames = append(folderNames, f.Name)
 			if f.Unread > 0 {
 				unread[f.Name] = int(f.Unread)
 			}
+			if f.TotalKnown && f.Total > 0 {
+				total[f.Name] = int(f.Total)
+			}
 		}
 		m.folderInbox.SetFolders(folderNames)
 		m.folderInbox.SetUnreadCounts(unread)
+		m.folderInbox.SetTotalCounts(total)
 		type accountFolders struct {
 			id     string
 			names  []string
