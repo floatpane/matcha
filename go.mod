@@ -33,7 +33,7 @@ require (
 	github.com/wagslane/go-password-validator v0.3.0
 	github.com/yuin/goldmark v1.8.7
 	github.com/yuin/gopher-lua v1.1.2
-	github.com/zalando/go-keyring v0.2.8
+	github.com/zalando/go-keyring v0.2.9
 	go.mozilla.org/pkcs7 v0.10.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
