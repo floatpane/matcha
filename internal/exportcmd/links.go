@@ -30,11 +30,11 @@ func openLinkCmd(raw string, launch func(string) error) tea.Cmd {
 func launchBrowser(raw string) error {
 	switch runtime.GOOS {
 	case goosDarwin:
-		return exec.Command("open", raw).Run()
+		return exec.Command("open", raw).Run() //nolint:noctx
 	case goosLinux:
-		return exec.Command("xdg-open", raw).Run()
+		return exec.Command("xdg-open", raw).Run() //nolint:noctx
 	case goosWindows:
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", raw).Run()
+		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", raw).Run() //nolint:noctx
 	default:
 		return fmt.Errorf("unsupported OS: %s", runtime.GOOS)
 	}
