@@ -421,6 +421,11 @@ type EmailExportedMsg struct {
 	Err  error
 }
 
+// OpenLinkMsg requests opening a selected email link in the default browser.
+type OpenLinkMsg struct {
+	URL string
+}
+
 // OpenEmailInBrowserMsg requests saving the raw email to a temp file
 // and opening it in the system browser.
 type OpenEmailInBrowserMsg struct {

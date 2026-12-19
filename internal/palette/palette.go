@@ -7,6 +7,7 @@ import (
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/export"
 	"github.com/floatpane/matcha/tui"
+	"github.com/floatpane/matcha/view"
 )
 
 // quitBinding is the key the app treats as "quit" (saving any open draft
@@ -241,7 +242,7 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 	return cmds
 }
 
-// EmailExportCommands builds export/open-in-browser commands for an email view.
+// EmailExportCommands builds export and browser commands for an email view.
 func EmailExportCommands(ev *tui.EmailView, folderInbox *tui.FolderInbox) []tui.PaletteCommand {
 	email := ev.GetEmail()
 	accountID := ev.GetAccountID()
@@ -277,6 +278,28 @@ func EmailExportCommands(ev *tui.EmailView, folderInbox *tui.FolderInbox) []tui.
 	return []tui.PaletteCommand{
 		{Title: "Export as…", Keywords: "export save html markdown md plain text txt eml raw rfc822 original file", Action: func() tea.Msg {
 			return tui.OpenPaletteMsg{Commands: formatCommands}
+		}},
+		{Title: "Open links…", Keywords: "urls hyperlinks browser", Action: func() tea.Msg {
+			links := view.ExtractLinks(email.Body, email.BodyMIMEType)
+			if len(links) == 0 {
+				return tui.InfoNotifyMsg{Message: "No HTTP or HTTPS links in this email"}
+			}
+			commands := make([]tui.PaletteCommand, 0, len(links))
+			for _, link := range links {
+				title := link.URL
+				if link.Label != link.URL {
+					title = link.Label + " — " + title
+				}
+				// Show the actual host first even when the URL includes user info.
+				if link.Label != link.URL || strings.Contains(link.URL, "@") {
+					title = view.HTTPLinkHost(link.URL) + " — " + title
+				}
+				commands = append(commands, tui.PaletteCommand{
+					Title:  title,
+					Action: func() tea.Msg { return tui.OpenLinkMsg{URL: link.URL} },
+				})
+			}
+			return tui.OpenPaletteMsg{Commands: commands}
 		}},
 		{Title: "Open in browser", Keywords: "open browser web view original", Action: openInBrowserAction},
 	}

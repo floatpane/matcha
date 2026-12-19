@@ -3045,6 +3045,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		return m, m.showInfoCmd(fmt.Sprintf("Exported to %s", msg.Path))
 
+	case tui.OpenLinkMsg:
+		return m, exportcmd.OpenLinkCmd(msg.URL)
+
 	case tui.OpenEmailInBrowserMsg:
 		return m, exportcmd.OpenEmailInBrowserCmd(m.config, msg.Email, msg.Account, msg.Folder)
 
