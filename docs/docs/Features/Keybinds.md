@@ -106,6 +106,10 @@ When viewing an email, the palette also includes:
     headers. An HTML-only email is converted to text.
   - **Export as EML** — the original RFC822 message verbatim as an `.eml` file,
     with all headers and body content unchanged.
+- **Open links…** — in a full-screen email or split preview, press `Ctrl+K` and
+  choose **Open links…** to list HTTP and HTTPS links. Type to search by label
+  or URL, use the arrow keys to select a link, then press `Enter` to open it in
+  your default browser. Press `Escape` to return to the email at the same spot.
 - **Open in browser** — saves the original email as HTML to a temporary file and
   opens it in the system's default browser.
 

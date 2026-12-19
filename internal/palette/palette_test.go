@@ -364,3 +364,56 @@ func TestExportOffersPlainText(t *testing.T) {
 	}
 	t.Fatal("the export palette does not offer plain text")
 }
+
+func runOpenLinks(t *testing.T, model tea.Model) tea.Msg {
+	t.Helper()
+	for _, cmd := range BuildCommands(model, nil, nil) {
+		if cmd.Title == "Open links…" {
+			return cmd.Action()
+		}
+	}
+	t.Fatalf("missing Open links… for %T", model)
+	return nil
+}
+
+func TestOpenLinksPalette(t *testing.T) {
+	const first = "https://one.example/a?x=1&y=2#section"
+	const second = "https://two.example/long%20path"
+	email := fetcher.Email{UID: 1, AccountID: "a1", BodyMIMEType: "text/html",
+		Body: `<a href="https://one.example/a?x=1&amp;y=2#section">Read more</a><a href="` + second + `">Next</a>`}
+	ev := tui.NewEmailView(email, 0, 80, 24, tui.MailboxInbox, false)
+	fi := tui.NewFolderInbox([]string{"INBOX"}, nil)
+	fi.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	fi.SetEmails([]fetcher.Email{email}, nil)
+	fi.OpenSplitPreview(email.UID, email.AccountID, &email)
+	fi.Update(tui.PreviewBodyFetchedMsg{UID: email.UID, AccountID: email.AccountID, Body: email.Body, BodyMIMEType: email.BodyMIMEType})
+	for _, model := range []tea.Model{ev, fi} {
+		open, ok := runOpenLinks(t, model).(tui.OpenPaletteMsg)
+		if !ok || len(open.Commands) != 2 {
+			t.Fatalf("%T: unexpected link palette %v", model, open)
+		}
+		if title := open.Commands[0].Title; !strings.HasPrefix(title, "one.example") || !strings.Contains(title, "Read more") || !strings.Contains(title, first) {
+			t.Errorf("unexpected link title %q", title)
+		}
+		p := New()
+		p.Open(open.Commands, 100, 30)
+		for _, want := range []string{first, second} {
+			action := p.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if action == nil || action() != (tui.OpenLinkMsg{URL: want}) {
+				t.Fatalf("%T: expected selection %q", model, want)
+			}
+			p.HandleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+		p.Close() // The app handles Escape by closing the palette.
+		if p.IsOpen() || p.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) != nil {
+			t.Fatal("cancelled palette still accepts selection")
+		}
+	}
+}
+
+func TestOpenLinksEmpty(t *testing.T) {
+	ev := tui.NewEmailView(fetcher.Email{Body: "hello"}, 0, 80, 24, tui.MailboxInbox, false)
+	if msg, ok := runOpenLinks(t, ev).(tui.InfoNotifyMsg); !ok || msg.Message == "" {
+		t.Fatal("expected no-links notification")
+	}
+}
