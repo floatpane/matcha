@@ -146,6 +146,53 @@ func TestMergeFoldersSumsUnread(t *testing.T) {
 	}
 }
 
+func TestMergeFoldersSumsTotals(t *testing.T) {
+	accounts := testConfig("a", "b").Accounts
+	merged := MergeFolders(accounts, map[string][]fetcher.Folder{
+		"a": {{Name: "INBOX", Total: 30, TotalKnown: true}, {Name: "Work", Total: 5, TotalKnown: true}},
+		"b": {{Name: "INBOX", Total: 12, TotalKnown: true}},
+	})
+	got := map[string]fetcher.Folder{}
+	for _, f := range merged {
+		got[f.Name] = f
+	}
+	if len(merged) != 2 || got["INBOX"].Total != 42 || !got["INBOX"].TotalKnown || got["Work"].Total != 5 || !got["Work"].TotalKnown {
+		t.Fatalf("MergeFolders = %+v", merged)
+	}
+}
+
+// TestMergeFoldersDropsPartialTotals: when one account listing a folder has
+// no total for it, the merged folder gets no total instead of a partial one,
+// so the sidebar shows only the unread count. Backend accounts (Maildir,
+// JMAP, POP3) never report totals, and an IMAP account whose STATUS failed
+// for that folder doesn't either.
+func TestMergeFoldersDropsPartialTotals(t *testing.T) {
+	for name, byAccount := range map[string]map[string][]fetcher.Folder{
+		"imap then backend": {
+			"a": {{Name: "INBOX", Total: 5, TotalKnown: true}},
+			"b": {{Name: "INBOX", Unread: 8}},
+		},
+		"backend then imap": {
+			"a": {{Name: "INBOX", Unread: 8}},
+			"b": {{Name: "INBOX", Total: 5, TotalKnown: true}},
+		},
+		"imap known then imap unknown": {
+			"a": {{Name: "INBOX", Unread: 2, Total: 5, TotalKnown: true}},
+			"b": {{Name: "INBOX", Unread: 6}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			merged := MergeFolders(testConfig("a", "b").Accounts, byAccount)
+			if len(merged) != 1 {
+				t.Fatalf("MergeFolders = %+v, want one folder", merged)
+			}
+			if f := merged[0]; f.Unread != 8 || f.Total != 0 || f.TotalKnown {
+				t.Fatalf("INBOX = %+v, want 8 unread and no known total", f)
+			}
+		})
+	}
+}
+
 // Commands must not alias cfg.Accounts: the UI goroutine can remove an
 // account (shifting the slice in place) while the command runs.
 func TestCommandsSnapshotAccounts(t *testing.T) {

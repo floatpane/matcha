@@ -268,8 +268,11 @@ func (m *FolderInbox) renderSidebar(hovered folderTarget) string {
 
 // renderFolderRow draws one sidebar row width cells wide: the selection
 // marker, the icon and name (bold while it has unread mail, muted
-// otherwise) and the unread count flush right, in the accent on the active
-// folder's row.
+// otherwise) and the counts flush right, in the accent on the active
+// folder's row. With show_folder_totals on, that is unread/total, or the
+// total alone when nothing is unread; before the folder list is fetched the
+// total is unknown and the unread count shows alone. Off, the default, only
+// the unread count shows.
 func (m *FolderInbox) renderFolderRow(folder string, width int, active, hovered bool) string {
 	unread := m.unread[folder]
 	nameStyle, countStyle := inboxStyles.folderRead, inboxStyles.folderCount
@@ -280,8 +283,17 @@ func (m *FolderInbox) renderFolderRow(folder string, width int, active, hovered 
 		nameStyle = inboxStyles.folderUnread
 	}
 	count := ""
-	if unread > 0 {
+	total := 0
+	if m.showTotals {
+		total = m.total[folder]
+	}
+	switch {
+	case unread > 0 && total > 0:
+		count = inboxCount(unread) + "/" + inboxCount(total)
+	case unread > 0:
 		count = inboxCount(unread)
+	case total > 0:
+		count = inboxCount(total)
 	}
 	icon := folderIcon(folder)
 	// The marker, the icon and its space, and a trailing blank cell.
