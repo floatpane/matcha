@@ -307,6 +307,7 @@
       "auto_load_remote_images": "Load Remote Images",
       "hide_tips": "Hide Contextual Tips",
       "disable_notifications": "Disable Notifications",
+      "silent_notifications": "Silent Notifications",
       "disable_daemon": "Background Daemon",
       "enable_split_pane": "Split Pane View",
       "split_pane_orientation": "Split Pane Orientation",

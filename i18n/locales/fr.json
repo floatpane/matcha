@@ -307,6 +307,7 @@
       "auto_load_remote_images": "Charger les Images Distantes",
       "hide_tips": "Masquer les Conseils Contextuels",
       "disable_notifications": "Désactiver les Notifications",
+      "silent_notifications": "Notifications Silencieuses",
       "disable_daemon": "Service en arrière-plan",
       "enable_split_pane": "Vue divisée",
       "split_pane_orientation": "Orientation de la vue divisée",

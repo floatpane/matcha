@@ -315,6 +315,7 @@
       "auto_load_remote_images": "Wczytuj Zdalne Obrazy",
       "hide_tips": "Ukryj Wskazówki Kontekstowe",
       "disable_notifications": "Wyłącz Powiadomienia",
+      "silent_notifications": "Ciche Powiadomienia",
       "disable_daemon": "Usługa w tle",
       "enable_split_pane": "Widok podzielony",
       "split_pane_orientation": "Orientacja widoku podzielonego",

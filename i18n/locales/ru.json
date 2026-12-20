@@ -315,6 +315,7 @@
       "auto_load_remote_images": "Загружать Внешние Изображения",
       "hide_tips": "Скрыть Контекстные Подсказки",
       "disable_notifications": "Отключить Уведомления",
+      "silent_notifications": "Беззвучные Уведомления",
       "disable_daemon": "Фоновая служба",
       "enable_split_pane": "Разделённый вид",
       "split_pane_orientation": "Ориентация разделённого вида",
