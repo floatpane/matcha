@@ -49,7 +49,9 @@ Plain text, not encrypted. Edit with any text editor. Restart matcha to apply ch
     "rsvp_tentative": "3",
     "focus_attachments": "tab",
     "apply_patch": "p",
-    "send_patch": "P"
+    "send_patch": "P",
+    "yank_body": "y",
+    "yank_headers": "Y"
   },
   "composer": {
     "external_editor": "ctrl+e",

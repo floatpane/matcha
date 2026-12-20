@@ -676,6 +676,14 @@ func (m *EmailView) handleEmailBodyKey(msg tea.KeyPressMsg) (bool, func() (tea.M
 		return true, func() (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg { return GoToSendPatchMsg{} }
 		}
+	case kb.Email.YankBody:
+		return true, func() (tea.Model, tea.Cmd) {
+			return m, copyToClipboard(m.yankBodyText(), "Email body copied to clipboard")
+		}
+	case kb.Email.YankHeaders:
+		return true, func() (tea.Model, tea.Cmd) {
+			return m, copyToClipboard(m.yankHeadersText(), "Email headers copied to clipboard")
+		}
 	case kb.Email.FocusAttachments:
 		if len(m.email.Attachments) > 0 {
 			m.focusOnAttachments = true
