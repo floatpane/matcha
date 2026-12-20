@@ -14,7 +14,9 @@
       "previous": "上一步",
       "loading": "加载中...",
       "error": "错误",
-      "success": "成功"
+      "success": "成功",
+      "logs": "日志",
+      "no_logs_yet": "暂无日志"
     },
     "composer": {
       "title": "撰写新邮件",
@@ -34,6 +36,9 @@
       "forwarding_note": "正在转发来自 {from} 的“{subject}”。发送时会附在你的正文下方。",
       "forwarding_no_subject": "(无主题)",
       "encrypt_smime": "加密邮件 (S/MIME)",
+      "sign_smime": "签名邮件 (S/MIME)",
+      "sign_pgp": "签名邮件 (PGP)",
+      "encrypt_pgp": "加密邮件 (PGP)",
       "send": "发送",
       "switchable": "可切换",
       "enter_to_switch": "按Enter切换",
@@ -90,6 +95,8 @@
       "help_visual": "v: 视觉模式 • d: 删除 • a: 存档",
       "help_navigation": "j/k: 导航 • enter: 打开 • r: 刷新",
       "threaded": "会话视图",
+      "unread_only": "仅未读",
+      "unread_only_partial": "仅未读，较早的邮件未加载",
       "search_title": "搜索邮件",
       "searching": "正在搜索...",
       "search_summary": {
@@ -121,12 +128,16 @@
       "settings": "设置",
       "marketplace": "插件市场",
       "drafts": "草稿",
+      "section_mail": "邮件",
+      "section_tools": "工具",
       "help": "使用 {NavArrows} 导航,按 enter 选择,按 {Quit} 退出。",
       "unknown": "未知",
       "account_count": {
         "other": "{count} 个账户"
       },
-      "update_available": "可用更新: {latest} (已安装: {current}) — 运行 `matcha update` 进行升级"
+      "update_available": "可用更新: {latest} (已安装: {current}) — 运行 `matcha update` 进行升级",
+      "mouse_prompt": "启用鼠标支持？（用鼠标点击、滚动和选择）[y/n]",
+      "mouse_help": "按 y 启用，按 n 禁用。之后可在设置中更改。"
     },
     "folder_inbox": {
       "folders_title": "文件夹",
@@ -161,6 +172,8 @@
       "imap_server_label": "IMAP服务器",
       "smtp_server_label": "SMTP服务器",
       "port_label": "端口",
+      "smtp_username_label": "SMTP 用户名",
+      "smtp_password_label": "SMTP 密码",
       "save": "保存账户",
       "delete": "删除账户",
       "delete_confirm": "删除此账户?",
@@ -291,7 +304,7 @@
       "hide_tips": "隐藏上下文提示",
       "disable_notifications": "禁用通知",
       "silent_notifications": "静音通知",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "后台守护进程",
       "enable_split_pane": "分屏视图",
       "split_pane_orientation": "分屏方向",
       "split_pane_orientation_horizontal": "水平",
@@ -305,7 +318,10 @@
       "signature": "编辑签名",
       "signature_configured": "已配置",
       "signature_not_configured": "未配置",
+      "mouse_support": "鼠标支持",
+      "show_original_on_reply": "回复时显示原始邮件",
       "show_cc_bcc_by_default": "默认显示CC/BCC",
+      "suggest_contacts_from_all_accounts": "从所有账户推荐联系人",
       "on": "开",
       "off": "关",
       "restart_required": "需要重新启动以应用语言更改",

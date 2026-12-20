@@ -19,6 +19,7 @@ const (
 	emailBackIcon        = ""
 	emailApplyPatchIcon  = ""
 	emailSendPatchIcon   = ""
+	emailLinkIcon        = ""
 	emailImagesIcon      = ""
 )
 
@@ -46,6 +47,7 @@ type emailHintLine struct {
 // hints allocates, and the pointer is hit-tested on every move.
 type emailHintKey struct {
 	attachmentsFocused, readOnly, preview, attachments, patch     bool
+	links                                                         bool
 	images, remoteLoading, remoteShown, remoteFound, remoteFailed bool
 	pluginStatus                                                  string
 	pluginBindingsSet                                             int
@@ -58,6 +60,7 @@ func (m *EmailView) hintKey() emailHintKey {
 		readOnly:           m.readOnly,
 		preview:            m.isPreviewMode,
 		attachments:        len(m.email.Attachments) > 0,
+		links:              len(m.links) > 0,
 		patch:              m.isPatch && m.patchInfo != nil && m.patchInfo.HasDiff,
 		images:             m.imagesSupported,
 		remoteLoading:      m.remoteImagesLoading,
@@ -123,6 +126,9 @@ func (m *EmailView) actionEntries() []helpEntry {
 		helpItem(emailForwardIcon, kbKey(kb.Email.Forward, "f"), "forward"),
 		helpItem(emailDeleteIcon, kbKey(kb.Email.Delete, "d"), "delete"),
 		helpItem(emailArchiveIcon, kbKey(kb.Email.Archive, "a"), "archive"),
+	}
+	if len(m.links) > 0 {
+		entries = append(entries, helpItem(emailLinkIcon, openLinkKey(), "open link"))
 	}
 	if len(m.email.Attachments) > 0 {
 		entries = append(entries, helpItem(emailAttachmentsIcon, kbKey(kb.Email.FocusAttachments, "tab"), "focus attachments"))

@@ -15,8 +15,8 @@
       "loading": "Cargando...",
       "error": "Error",
       "success": "Éxito",
-      "logs": "Logs",
-      "no_logs_yet": "No logs yet"
+      "logs": "Registros",
+      "no_logs_yet": "Aún no hay registros"
     },
     "composer": {
       "title": "Redactar Nuevo Correo",
@@ -49,9 +49,9 @@
       "invalid_email": "✗ Dirección de correo no válida",
       "invalid_email_fields": "Uno o más campos de correo son inválidos",
       "recipient_required": "Añade al menos un destinatario",
-      "sign_smime": "Sign Email (S/MIME)",
-      "sign_pgp": "Sign Email (PGP)",
-      "encrypt_pgp": "Encrypt Email (PGP)",
+      "sign_smime": "Firmar Correo (S/MIME)",
+      "sign_pgp": "Firmar Correo (PGP)",
+      "encrypt_pgp": "Cifrar Correo (PGP)",
       "from_placeholder": "Dirección de correo del remitente.",
       "new_message": "Nuevo mensaje",
       "switch_account": "cambiar",
@@ -94,6 +94,8 @@
       "help_visual": "v: modo visual • d: eliminar • a: archivar",
       "help_navigation": "j/k: navegar • enter: abrir • r: actualizar",
       "threaded": "conversaciones",
+      "unread_only": "solo no leídos",
+      "unread_only_partial": "solo no leídos, correo antiguo no cargado",
       "search_title": "Buscar correo",
       "searching": "Buscando...",
       "search_summary": {
@@ -126,6 +128,8 @@
       "settings": "Configuración",
       "marketplace": "Tienda de Plugins",
       "drafts": "Borradores",
+      "section_mail": "Correo",
+      "section_tools": "Herramientas",
       "help": "Use {NavArrows} para navegar, enter para seleccionar, y {Quit} para salir.",
       "unknown": "desconocido",
       "account_count": {
@@ -133,8 +137,8 @@
         "other": "{count} cuentas"
       },
       "update_available": "Actualización disponible: {latest} (instalada: {current}) — ejecute `matcha update` para actualizar",
-      "mouse_prompt": "Enable mouse support? (click, scroll, and select with your mouse) [y/n]",
-      "mouse_help": "Press y to enable or n to disable. You can change this later in Settings."
+      "mouse_prompt": "¿Activar la compatibilidad con el ratón? (haga clic, desplácese y seleccione con el ratón) [y/n]",
+      "mouse_help": "Pulse y para activar o n para desactivar. Puede cambiarlo más tarde en Configuración."
     },
     "folder_inbox": {
       "folders_title": "Carpetas",
@@ -170,6 +174,8 @@
       "imap_server_label": "Servidor IMAP",
       "smtp_server_label": "Servidor SMTP",
       "port_label": "Puerto",
+      "smtp_username_label": "Usuario SMTP",
+      "smtp_password_label": "Contraseña SMTP",
       "save": "Guardar Cuenta",
       "delete": "Eliminar Cuenta",
       "delete_confirm": "¿Eliminar esta cuenta?",
@@ -301,7 +307,7 @@
       "hide_tips": "Ocultar Consejos Contextuales",
       "disable_notifications": "Deshabilitar Notificaciones",
       "silent_notifications": "Notificaciones Silenciosas",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "Servicio en segundo plano",
       "enable_split_pane": "Vista dividida",
       "split_pane_orientation": "Orientación de la vista dividida",
       "split_pane_orientation_horizontal": "Horizontal",
@@ -316,11 +322,12 @@
       "signature_configured": "configurada",
       "signature_not_configured": "no configurada",
       "show_cc_bcc_by_default": "Mostrar CC/BCC por defecto",
+      "suggest_contacts_from_all_accounts": "Sugerir contactos de todas las cuentas",
       "on": "ACTIVADO",
       "off": "DESACTIVADO",
       "restart_required": "Se requiere reiniciar para aplicar el cambio de idioma",
-      "mouse_support": "Mouse Support",
-      "show_original_on_reply": "Show Original on Reply",
+      "mouse_support": "Compatibilidad con el ratón",
+      "show_original_on_reply": "Mostrar original al responder",
       "help": "↑/↓: navegar • enter/espacio: alternar/editar"
     },
     "settings_encryption": {

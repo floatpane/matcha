@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/floatpane/matcha/config"
@@ -37,8 +38,6 @@ type PendingAction struct {
 	FolderName string
 	DestFolder string
 	Mailbox    tui.MailboxKind
-	EmailsSnap []fetcher.Email
-	AcctSnap   []fetcher.Email
 	FolderSnap []fetcher.Email
 }
 
@@ -57,6 +56,10 @@ type Store struct {
 	Emails       []fetcher.Email
 	EmailsByAcct map[string][]fetcher.Email
 	FolderEmails map[string][]fetcher.Email
+
+	// mirrorFolder is the folder Emails and EmailsByAcct mirror, as of the
+	// last SetFolder.
+	mirrorFolder string
 }
 
 func NewStore() *Store {
@@ -67,13 +70,6 @@ func NewStore() *Store {
 	}
 }
 
-func (s *Store) CloneAccount(accountID string) []fetcher.Email {
-	if s.EmailsByAcct == nil {
-		return nil
-	}
-	return slices.Clone(s.EmailsByAcct[accountID])
-}
-
 func (s *Store) CloneFolder(folderName string) []fetcher.Email {
 	if s.FolderEmails == nil {
 		return nil
@@ -81,15 +77,12 @@ func (s *Store) CloneFolder(folderName string) []fetcher.Email {
 	return slices.Clone(s.FolderEmails[folderName])
 }
 
-func (s *Store) CloneEmails() []fetcher.Email {
-	return slices.Clone(s.Emails)
-}
-
 func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
 	if s.FolderEmails == nil {
 		s.FolderEmails = make(map[string][]fetcher.Email)
 	}
 	s.FolderEmails[folderName] = emails
+	s.mirrorFolder = folderName
 	s.EmailsByAcct = make(map[string][]fetcher.Email)
 	for _, e := range emails {
 		s.EmailsByAcct[e.AccountID] = append(s.EmailsByAcct[e.AccountID], e)
@@ -188,56 +181,40 @@ func (s *Store) AddEmailToStoresIfMissing(email fetcher.Email, _ tui.MailboxKind
 	s.Emails = FlattenAndSort(s.EmailsByAcct)
 }
 
-func (s *Store) MarkEmailAsReadInStores(uid uint32, accountID string) {
-	for i := range s.Emails {
-		if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
-			s.Emails[i].IsRead = true
-			break
-		}
-	}
-	if emails, ok := s.EmailsByAcct[accountID]; ok {
-		for i := range emails {
-			if emails[i].UID == uid {
-				emails[i].IsRead = true
-				break
-			}
-		}
-	}
-	for folderName, folderEmails := range s.FolderEmails {
-		for i := range folderEmails {
-			if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
-				folderEmails[i].IsRead = true
-				s.FolderEmails[folderName] = folderEmails
-				SaveFolderEmailsAsync(folderName, folderEmails)
-				break
-			}
-		}
-	}
+// MarkEmailAsReadInStores marks the email in folder read. UIDs are only unique
+// per folder, so only that folder's list, and the mirrors while they show it,
+// change.
+func (s *Store) MarkEmailAsReadInStores(uid uint32, accountID, folder string) {
+	s.setRead(uid, accountID, folder, true)
 }
 
-func (s *Store) MarkEmailAsUnreadInStores(uid uint32, accountID string) {
-	for i := range s.Emails {
-		if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
-			s.Emails[i].IsRead = false
-			break
+// MarkEmailAsUnreadInStores is MarkEmailAsReadInStores for marking unread.
+func (s *Store) MarkEmailAsUnreadInStores(uid uint32, accountID, folder string) {
+	s.setRead(uid, accountID, folder, false)
+}
+
+func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
+	if s.mirrorFolder == folder {
+		for i := range s.Emails {
+			if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
+				s.Emails[i].IsRead = read
+				break
+			}
 		}
-	}
-	if emails, ok := s.EmailsByAcct[accountID]; ok {
+		emails := s.EmailsByAcct[accountID]
 		for i := range emails {
 			if emails[i].UID == uid {
-				emails[i].IsRead = false
+				emails[i].IsRead = read
 				break
 			}
 		}
 	}
-	for folderName, folderEmails := range s.FolderEmails {
-		for i := range folderEmails {
-			if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
-				folderEmails[i].IsRead = false
-				s.FolderEmails[folderName] = folderEmails
-				SaveFolderEmailsAsync(folderName, folderEmails)
-				break
-			}
+	folderEmails := s.FolderEmails[folder]
+	for i := range folderEmails {
+		if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
+			folderEmails[i].IsRead = read
+			SaveFolderEmailsAsync(folder, folderEmails)
+			break
 		}
 	}
 }
@@ -374,11 +351,21 @@ func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[s
 			uids[e.UID] = true
 		}
 	}
-	go func() {
+	backgroundWrites.Go(func() {
 		if err := config.PruneEmailBodyCacheByAccount(folderName, valid, bodyCacheThreshold); err != nil {
 			log.Printf("Error pruning body cache for %s: %v", folderName, err)
 		}
-	}()
+	})
+}
+
+// backgroundWrites tracks the cache writes started in the background.
+var backgroundWrites sync.WaitGroup
+
+// WaitForBackgroundWrites blocks until the cache writes started in the
+// background so far have finished, for tests that remove their home
+// directory afterwards.
+func WaitForBackgroundWrites() {
+	backgroundWrites.Wait()
 }
 
 // folderSaves orders background saves of the same folder: each snapshot gets
@@ -401,7 +388,7 @@ func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
 	n := folderSaves.seq[folderName]
 	folderSaves.Unlock()
 
-	go func() {
+	backgroundWrites.Go(func() {
 		folderSaves.writeMu.Lock()
 		defer folderSaves.writeMu.Unlock()
 		folderSaves.Lock()
@@ -413,7 +400,7 @@ func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
 		if err := config.SaveFolderEmailCache(folderName, cached); err != nil {
 			log.Printf("Error saving folder email cache for %s: %v", folderName, err)
 		}
-	}()
+	})
 }
 
 func FilterUnique(existing, incoming []fetcher.Email) []fetcher.Email {
@@ -453,17 +440,18 @@ func LoadFolderEmailsFromCache(folderName string) []fetcher.Email {
 	return CacheToEmails(cached)
 }
 
-func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, emailsSnap, acctSnap, folderSnap []fetcher.Email) *PendingAction {
+// actionSeq keeps job IDs unique where the clock is coarse.
+var actionSeq atomic.Uint64
+
+func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, folderSnap []fetcher.Email) *PendingAction {
 	return &PendingAction{
-		JobID:      fmt.Sprintf("action-%d", time.Now().UnixNano()),
+		JobID:      fmt.Sprintf("action-%d-%d", time.Now().UnixNano(), actionSeq.Add(1)),
 		Kind:       kind,
 		UIDs:       uids,
 		AccountID:  accountID,
 		FolderName: folderName,
 		DestFolder: destFolder,
 		Mailbox:    mailbox,
-		EmailsSnap: emailsSnap,
-		AcctSnap:   acctSnap,
 		FolderSnap: folderSnap,
 	}
 }

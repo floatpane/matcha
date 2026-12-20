@@ -65,6 +65,9 @@ func commandPaletteKey() string {
 // normalizeInboxRowText replaces embedded line breaks and tabs with spaces so
 // sender and subject text stay on the single list row.
 func normalizeInboxRowText(s string) string {
+	if !strings.ContainsAny(s, "\r\n\t") {
+		return s
+	}
 	return labelSpaces.Replace(s)
 }
 
@@ -369,7 +372,7 @@ func (m *Inbox) updateList() {
 
 	// The inbox draws the list's window, title, counts and help itself;
 	// the list model keeps the items, the filter and the selection.
-	l := list.New(items, itemDelegate{inbox: m}, 20, 14)
+	l := list.New(nil, itemDelegate{inbox: m}, 20, 14)
 	l.SetShowTitle(false)
 	l.SetShowFilter(false)
 	l.SetShowStatusBar(false)
@@ -378,6 +381,10 @@ func (m *Inbox) updateList() {
 	l.SetFilteringEnabled(true)
 	l.FilterInput.Prompt = inboxFilterGlyph + " "
 	l.FilterInput.SetStyles(ThemedTextInputStyles())
+	// The items go in once, after the setters: each setter repaginates the
+	// whole item set. A fresh list is unfiltered, so this returns no command.
+	// The keys follow, as they were set on a list that already had its items.
+	l.SetItems(items)
 	setInboxListKeys(&l)
 
 	m.list = l

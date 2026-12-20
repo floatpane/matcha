@@ -614,12 +614,12 @@ func installPlugin(entry plugins.PluginEntry) tea.Cmd {
 			return PluginInstalledMsg{Name: entry.Name, Err: err}
 		}
 
-		home, err := os.UserHomeDir()
+		cfgDir, err := config.GetConfigDir()
 		if err != nil {
 			return PluginInstalledMsg{Name: entry.Name, Err: err}
 		}
 
-		dir := filepath.Join(home, ".config", "matcha", "plugins")
+		dir := filepath.Join(cfgDir, "plugins")
 		if err := os.MkdirAll(dir, 0750); err != nil {
 			return PluginInstalledMsg{Name: entry.Name, Err: err}
 		}
@@ -659,12 +659,12 @@ func downloadFromURL(url string) ([]byte, error) {
 
 func deletePlugin(name string) tea.Cmd {
 	return func() tea.Msg {
-		home, err := os.UserHomeDir()
+		cfgDir, err := config.GetConfigDir()
 		if err != nil {
 			return PluginDeletedMsg{Name: name, Err: err}
 		}
 
-		dest := filepath.Join(home, ".config", "matcha", "plugins", name+".lua")
+		dest := filepath.Join(cfgDir, "plugins", name+".lua")
 		if err := os.Remove(dest); err != nil {
 			return PluginDeletedMsg{Name: name, Err: err}
 		}
@@ -675,11 +675,11 @@ func deletePlugin(name string) tea.Cmd {
 
 func installedPlugins() map[string]bool {
 	installed := make(map[string]bool)
-	home, err := os.UserHomeDir()
+	cfgDir, err := config.GetConfigDir()
 	if err != nil {
 		return installed
 	}
-	dir := filepath.Join(home, ".config", "matcha", "plugins")
+	dir := filepath.Join(cfgDir, "plugins")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return installed

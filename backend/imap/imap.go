@@ -60,36 +60,36 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 	return toBackendEmails(emails), nil
 }
 
-func (p *Provider) MarkAsRead(_ context.Context, folder string, uid uint32) error {
-	return fetcher.MarkEmailAsReadInMailbox(p.account, folder, uid)
+func (p *Provider) MarkAsRead(ctx context.Context, folder string, uids []uint32) error {
+	return fetcher.MarkEmailsAsReadInMailbox(ctx, p.account, folder, uids)
 }
 
-func (p *Provider) MarkAsUnread(_ context.Context, folder string, uid uint32) error {
-	return fetcher.MarkEmailAsUnreadInMailbox(p.account, folder, uid)
+func (p *Provider) MarkAsUnread(ctx context.Context, folder string, uids []uint32) error {
+	return fetcher.MarkEmailsAsUnreadInMailbox(ctx, p.account, folder, uids)
 }
 
-func (p *Provider) DeleteEmail(_ context.Context, folder string, uid uint32) error {
-	return fetcher.DeleteEmailFromMailbox(p.account, folder, uid)
+func (p *Provider) DeleteEmail(ctx context.Context, folder string, uid uint32) error {
+	return fetcher.DeleteEmailFromMailbox(ctx, p.account, folder, uid)
 }
 
-func (p *Provider) ArchiveEmail(_ context.Context, folder string, uid uint32) error {
-	return fetcher.ArchiveEmailFromMailbox(p.account, folder, uid)
+func (p *Provider) ArchiveEmail(ctx context.Context, folder string, uid uint32) error {
+	return fetcher.ArchiveEmailFromMailbox(ctx, p.account, folder, uid)
 }
 
-func (p *Provider) MoveEmail(_ context.Context, uid uint32, srcFolder, dstFolder string) error {
-	return fetcher.MoveEmailToFolder(p.account, uid, srcFolder, dstFolder)
+func (p *Provider) MoveEmail(ctx context.Context, uid uint32, srcFolder, dstFolder string) error {
+	return fetcher.MoveEmailToFolder(ctx, p.account, uid, srcFolder, dstFolder)
 }
 
-func (p *Provider) DeleteEmails(_ context.Context, folder string, uids []uint32) error {
-	return fetcher.DeleteEmailsFromMailbox(p.account, folder, uids)
+func (p *Provider) DeleteEmails(ctx context.Context, folder string, uids []uint32) error {
+	return fetcher.DeleteEmailsFromMailbox(ctx, p.account, folder, uids)
 }
 
-func (p *Provider) ArchiveEmails(_ context.Context, folder string, uids []uint32) error {
-	return fetcher.ArchiveEmailsFromMailbox(p.account, folder, uids)
+func (p *Provider) ArchiveEmails(ctx context.Context, folder string, uids []uint32) error {
+	return fetcher.ArchiveEmailsFromMailbox(ctx, p.account, folder, uids)
 }
 
-func (p *Provider) MoveEmails(_ context.Context, uids []uint32, srcFolder, dstFolder string) error {
-	return fetcher.MoveEmailsToFolder(p.account, uids, srcFolder, dstFolder)
+func (p *Provider) MoveEmails(ctx context.Context, uids []uint32, srcFolder, dstFolder string) error {
+	return fetcher.MoveEmailsToFolder(ctx, p.account, uids, srcFolder, dstFolder)
 }
 
 func (p *Provider) SendEmail(_ context.Context, msg *backend.OutgoingEmail) error {

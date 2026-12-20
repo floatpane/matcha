@@ -1,9 +1,12 @@
 package pluginbridge
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/tui"
 	lua "github.com/yuin/gopher-lua"
@@ -12,8 +15,8 @@ import (
 // Store is the interface required by the plugin bridge for marking read/unread
 // state and updating local email stores.
 type Store interface {
-	MarkEmailAsReadInStores(uid uint32, accountID string)
-	MarkEmailAsUnreadInStores(uid uint32, accountID string)
+	MarkEmailAsReadInStores(uid uint32, accountID, folder string)
+	MarkEmailAsUnreadInStores(uid uint32, accountID, folder string)
 }
 
 // FlagCmdBuilder creates the backend commands that apply plugin flag ops.
@@ -26,14 +29,18 @@ type defaultFlagCmdBuilder struct{}
 
 func (defaultFlagCmdBuilder) MarkEmailAsReadCmd(account *config.Account, uid uint32, accountID string, folderName string) tea.Cmd {
 	return func() tea.Msg {
-		err := fetcher.MarkEmailAsReadInMailbox(account, folderName, uid)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		defer cancel()
+		err := fetcher.MarkEmailsAsReadInMailbox(ctx, account, folderName, []uint32{uid})
 		return tui.EmailMarkedReadMsg{UID: uid, AccountID: accountID, Err: err}
 	}
 }
 
 func (defaultFlagCmdBuilder) MarkEmailAsUnreadCmd(account *config.Account, uid uint32, accountID string, folderName string) tea.Cmd {
 	return func() tea.Msg {
-		err := fetcher.MarkEmailAsUnreadInMailbox(account, folderName, uid)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		defer cancel()
+		err := fetcher.MarkEmailsAsUnreadInMailbox(ctx, account, folderName, []uint32{uid})
 		return tui.EmailMarkedUnreadMsg{UID: uid, AccountID: accountID, Err: err}
 	}
 }
@@ -94,10 +101,10 @@ func (m *Manager) FlagCmds() []tea.Cmd {
 			continue
 		}
 		if op.Read {
-			m.store.MarkEmailAsReadInStores(op.UID, op.AccountID)
+			m.store.MarkEmailAsReadInStores(op.UID, op.AccountID, op.Folder)
 			cmds = append(cmds, m.cmdBuilder.MarkEmailAsReadCmd(account, op.UID, op.AccountID, op.Folder))
 		} else {
-			m.store.MarkEmailAsUnreadInStores(op.UID, op.AccountID)
+			m.store.MarkEmailAsUnreadInStores(op.UID, op.AccountID, op.Folder)
 			cmds = append(cmds, m.cmdBuilder.MarkEmailAsUnreadCmd(account, op.UID, op.AccountID, op.Folder))
 		}
 	}

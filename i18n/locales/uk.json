@@ -14,7 +14,9 @@
       "previous": "Попередній",
       "loading": "Завантаження...",
       "error": "Помилка",
-      "success": "Успіх"
+      "success": "Успіх",
+      "logs": "Журнали",
+      "no_logs_yet": "Журналів поки немає"
     },
     "composer": {
       "title": "Написати новий лист",
@@ -34,6 +36,9 @@
       "forwarding_note": "Пересилання «{subject}» від {from}. Лист додасться під вашим текстом під час надсилання.",
       "forwarding_no_subject": "(без теми)",
       "encrypt_smime": "Зашифрувати лист (S/MIME)",
+      "sign_smime": "Підписати лист (S/MIME)",
+      "sign_pgp": "Підписати лист (PGP)",
+      "encrypt_pgp": "Зашифрувати лист (PGP)",
       "send": "Надіслати",
       "switchable": "можна змінити",
       "enter_to_switch": "Enter щоб змінити",
@@ -90,6 +95,8 @@
       "help_visual": "v: візуальний режим • d: видалити • a: архівувати",
       "help_navigation": "j/k: навігація • enter: відкрити • r: оновити",
       "threaded": "ланцюжки",
+      "unread_only": "лише непрочитані",
+      "unread_only_partial": "лише непрочитані, старіші листи не завантажено",
       "search_title": "Пошук листів",
       "searching": "Пошук...",
       "search_summary": {
@@ -123,6 +130,8 @@
       "settings": "Налаштування",
       "marketplace": "Магазин плагінів",
       "drafts": "Чернетки",
+      "section_mail": "Пошта",
+      "section_tools": "Інструменти",
       "help": "Використовуйте {NavArrows} для навігації, enter для вибору, та {Quit} щоб вийти.",
       "unknown": "невідомо",
       "account_count": {
@@ -131,7 +140,9 @@
         "many": "{count} облікових записів",
         "other": "{count} облікового запису"
       },
-      "update_available": "Доступне оновлення: {latest} (встановлено: {current}) — виконайте `matcha update` для оновлення"
+      "update_available": "Доступне оновлення: {latest} (встановлено: {current}) — виконайте `matcha update` для оновлення",
+      "mouse_prompt": "Увімкнути підтримку миші? (натискання, прокручування та вибір мишею) [y/n]",
+      "mouse_help": "Натисніть y, щоб увімкнути, або n, щоб вимкнути. Це можна змінити пізніше в Налаштуваннях."
     },
     "folder_inbox": {
       "folders_title": "Теки",
@@ -168,6 +179,8 @@
       "imap_server_label": "IMAP сервер",
       "smtp_server_label": "SMTP сервер",
       "port_label": "Порт",
+      "smtp_username_label": "Ім'я користувача SMTP",
+      "smtp_password_label": "Пароль SMTP",
       "save": "Зберегти обліковий запис",
       "delete": "Видалити обліковий запис",
       "delete_confirm": "Видалити цей обліковий запис?",
@@ -300,7 +313,7 @@
       "hide_tips": "Приховати контекстні підказки",
       "disable_notifications": "Вимкнути сповіщення",
       "silent_notifications": "Сповіщення без звуку",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "Фонова служба",
       "enable_split_pane": "Розділений вигляд",
       "split_pane_orientation": "Орієнтація розділеного вигляду",
       "split_pane_orientation_horizontal": "Горизонтальна",
@@ -314,7 +327,10 @@
       "signature": "Редагувати підпис",
       "signature_configured": "налаштовано",
       "signature_not_configured": "не налаштовано",
+      "mouse_support": "Підтримка миші",
+      "show_original_on_reply": "Показувати оригінал під час відповіді",
       "show_cc_bcc_by_default": "Показувати CC/BCC за замовчуванням",
+      "suggest_contacts_from_all_accounts": "Пропонувати контакти з усіх облікових записів",
       "on": "УВІМК",
       "off": "ВИМК",
       "restart_required": "Для застосування зміни мови потрібен перезапуск",

@@ -14,7 +14,9 @@
       "previous": "Poprzedni",
       "loading": "Ładowanie...",
       "error": "Błąd",
-      "success": "Sukces"
+      "success": "Sukces",
+      "logs": "Logi",
+      "no_logs_yet": "Brak logów"
     },
     "composer": {
       "title": "Napisz Nową Wiadomość",
@@ -34,6 +36,9 @@
       "forwarding_note": "Przekazujesz „{subject}” od {from}. Zostanie dodana pod Twoim tekstem przy wysyłaniu.",
       "forwarding_no_subject": "(brak tematu)",
       "encrypt_smime": "Zaszyfruj Wiadomość (S/MIME)",
+      "sign_smime": "Podpisz Wiadomość (S/MIME)",
+      "sign_pgp": "Podpisz Wiadomość (PGP)",
+      "encrypt_pgp": "Zaszyfruj Wiadomość (PGP)",
       "send": "Wyślij",
       "switchable": "przełączalny",
       "enter_to_switch": "Enter aby przełączyć",
@@ -90,6 +95,8 @@
       "help_visual": "v: tryb wizualny • d: usuń • a: archiwizuj",
       "help_navigation": "j/k: nawigacja • enter: otwórz • r: odśwież",
       "threaded": "wątki",
+      "unread_only": "tylko nieprzeczytane",
+      "unread_only_partial": "tylko nieprzeczytane, starsze wiadomości niezaładowane",
       "search_title": "Szukaj w poczcie",
       "searching": "Wyszukiwanie...",
       "search_summary": {
@@ -124,6 +131,8 @@
       "settings": "Ustawienia",
       "marketplace": "Sklep z Wtyczkami",
       "drafts": "Szkice",
+      "section_mail": "Poczta",
+      "section_tools": "Narzędzia",
       "help": "Użyj {NavArrows} do nawigacji, enter do wyboru i {Quit} aby wyjść.",
       "unknown": "nieznany",
       "account_count": {
@@ -132,7 +141,9 @@
         "many": "{count} kont",
         "other": "{count} konta"
       },
-      "update_available": "Dostępna aktualizacja: {latest} (zainstalowana: {current}) — uruchom `matcha update` aby zaktualizować"
+      "update_available": "Dostępna aktualizacja: {latest} (zainstalowana: {current}) — uruchom `matcha update` aby zaktualizować",
+      "mouse_prompt": "Włączyć obsługę myszy? (klikanie, przewijanie i zaznaczanie myszą) [y/n]",
+      "mouse_help": "Naciśnij y, aby włączyć, lub n, aby wyłączyć. Możesz to później zmienić w Ustawieniach."
     },
     "folder_inbox": {
       "folders_title": "Foldery",
@@ -170,6 +181,8 @@
       "imap_server_label": "Serwer IMAP",
       "smtp_server_label": "Serwer SMTP",
       "port_label": "Port",
+      "smtp_username_label": "Nazwa użytkownika SMTP",
+      "smtp_password_label": "Hasło SMTP",
       "save": "Zapisz Konto",
       "delete": "Usuń Konto",
       "delete_confirm": "Usunąć to konto?",
@@ -303,7 +316,7 @@
       "hide_tips": "Ukryj Wskazówki Kontekstowe",
       "disable_notifications": "Wyłącz Powiadomienia",
       "silent_notifications": "Ciche Powiadomienia",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "Usługa w tle",
       "enable_split_pane": "Widok podzielony",
       "split_pane_orientation": "Orientacja widoku podzielonego",
       "split_pane_orientation_horizontal": "Poziomo",
@@ -317,7 +330,10 @@
       "signature": "Edytuj Podpis",
       "signature_configured": "skonfigurowany",
       "signature_not_configured": "nieskonfigurowany",
+      "mouse_support": "Obsługa myszy",
+      "show_original_on_reply": "Pokaż oryginał przy odpowiedzi",
       "show_cc_bcc_by_default": "Pokaż CC/BCC domyślnie",
+      "suggest_contacts_from_all_accounts": "Podpowiadaj kontakty ze wszystkich kont",
       "on": "WŁ",
       "off": "WYŁ",
       "restart_required": "Wymagane ponowne uruchomienie w celu zastosowania zmiany języka",

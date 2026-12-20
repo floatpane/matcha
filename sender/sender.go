@@ -21,11 +21,11 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
-	messagetextproto "github.com/emersion/go-message/textproto"
 	"github.com/emersion/go-pgpmail"
 	"github.com/floatpane/matcha/clib"
 	"github.com/floatpane/matcha/config"
@@ -38,6 +38,16 @@ import (
 	"go.mozilla.org/pkcs7"
 )
 
+// requireEncrypted mirrors smtp.PlainAuth: credentials may only be sent over
+// TLS, or to a local server. Without TLS nothing in server can be trusted,
+// since an attacker may have stripped STARTTLS from the EHLO reply.
+func requireEncrypted(server *smtp.ServerInfo) error {
+	if server.TLS || server.Name == "localhost" || server.Name == "127.0.0.1" || server.Name == "::1" {
+		return nil
+	}
+	return errors.New("unencrypted connection")
+}
+
 // xoauth2Auth implements the SMTP XOAUTH2 authentication mechanism for OAuth2.
 // See https://developers.google.com/gmail/imap/xoauth2-protocol
 type xoauth2Auth struct {
@@ -45,6 +55,9 @@ type xoauth2Auth struct {
 }
 
 func (a *xoauth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if err := requireEncrypted(server); err != nil {
+		return "", nil, err
+	}
 	resp := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", a.username, a.token)
 	return "XOAUTH2", []byte(resp), nil
 }
@@ -64,6 +77,9 @@ type loginAuth struct {
 }
 
 func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if err := requireEncrypted(server); err != nil {
+		return "", nil, err
+	}
 	return "LOGIN", nil, nil
 }
 
@@ -88,6 +104,8 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 var (
 	randReader = rand.Reader
 	osHostname = os.Hostname
+
+	smtpSessionTimeout = httpclient.SMTPSessionTimeout
 )
 
 // smimeOuterBoundary returns a fresh, high-entropy MIME boundary for an S/MIME
@@ -126,14 +144,113 @@ func extractBareEmail(addr string) string {
 	return parsed.Address
 }
 
-// generateMessageID creates a unique Message-ID header.
+// generateMessageID creates a unique Message-ID header whose domain is the
+// domain of the from address ("localhost" when it has none).
 func generateMessageID(from string) string {
+	domain := "localhost"
+	if bare := extractBareEmail(from); strings.Contains(bare, "@") {
+		if d := bare[strings.LastIndex(bare, "@")+1:]; d != "" {
+			domain = d
+		}
+	}
 	buf := make([]byte, 16)
 	_, err := rand.Read(buf)
 	if err != nil {
-		return fmt.Sprintf("<%d.%s>", time.Now().UnixNano(), from)
+		return fmt.Sprintf("<%d@%s>", time.Now().UnixNano(), domain)
 	}
-	return fmt.Sprintf("<%x@%s>", buf, from)
+	return fmt.Sprintf("<%x@%s>", buf, domain)
+}
+
+var headerNewlineReplacer = strings.NewReplacer("\r", " ", "\n", " ")
+
+// formatAddressList renders addresses for a To/Cc/From header, RFC 2047
+// encoding non-ASCII display names. Entries that do not parse are kept as given.
+func formatAddressList(addrs []string) string {
+	var out []string
+	for _, entry := range addrs {
+		entry = strings.TrimSpace(headerNewlineReplacer.Replace(entry))
+		if entry == "" {
+			continue
+		}
+		parsed, err := mail.ParseAddressList(entry)
+		if err != nil || len(parsed) == 0 {
+			out = append(out, entry) // e.g. a group such as "undisclosed-recipients:;"
+			continue
+		}
+		if len(parsed) == 1 && parsed[0].Name == "" {
+			out = append(out, entry) // nothing to encode; keeps a quoted local part
+			continue
+		}
+		for _, a := range parsed {
+			if a.Name == "" {
+				out = append(out, a.Address)
+			} else {
+				out = append(out, a.String())
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// normalizeMessageIDs returns the IDs wrapped in angle brackets, without
+// empties or duplicates, in first-seen order.
+func normalizeMessageIDs(ids ...string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, entry := range ids {
+		for id := range strings.FieldsSeq(entry) {
+			if !strings.HasPrefix(id, "<") {
+				id = "<" + id
+			}
+			if !strings.HasSuffix(id, ">") {
+				id += ">"
+			}
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// foldedHeader renders "name: <id1> <id2> ..." folding before any ID that would push
+// the line past 78 characters (RFC 5322 2.2.3).
+func foldedHeader(name string, ids []string) string {
+	var b strings.Builder
+	b.WriteString(name + ":")
+	lineLen := len(name) + 1
+	for i, id := range ids {
+		if i > 0 && lineLen+1+len(id) > 78 {
+			b.WriteString("\r\n")
+			lineLen = 0
+		}
+		b.WriteString(" " + id)
+		lineLen += 1 + len(id)
+	}
+	return b.String()
+}
+
+// writeMessageHeaders writes the top-level From/To/Cc/Subject/Date/Message-ID/
+// MIME-Version and threading headers shared by every message the sender builds.
+// Values are sanitised and RFC 2047 encoded where needed.
+func writeMessageHeaders(msg *bytes.Buffer, account *config.Account, to, cc []string, subject, inReplyTo string, references []string) {
+	fmt.Fprintf(msg, "From: %s\r\n", formatAddressList([]string{account.FormatFromHeader()}))
+	fmt.Fprintf(msg, "To: %s\r\n", formatAddressList(to))
+	if cc := formatAddressList(cc); cc != "" {
+		fmt.Fprintf(msg, "Cc: %s\r\n", cc)
+	}
+	encodedSubject := mime.QEncoding.Encode("utf-8", headerNewlineReplacer.Replace(subject))
+	fmt.Fprintf(msg, "Subject: %s\r\n", strings.ReplaceAll(encodedSubject, "?= =?", "?=\r\n =?"))
+	fmt.Fprintf(msg, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
+	fmt.Fprintf(msg, "Message-ID: %s\r\n", generateMessageID(account.GetSendAsEmail()))
+	msg.WriteString("MIME-Version: 1.0\r\n")
+
+	if parent := normalizeMessageIDs(inReplyTo); len(parent) > 0 {
+		fmt.Fprintf(msg, "In-Reply-To: %s\r\n", parent[0])
+		refs := slices.DeleteFunc(normalizeMessageIDs(references...), func(id string) bool { return id == parent[0] })
+		fmt.Fprintf(msg, "%s\r\n", foldedHeader("References", append(refs, parent[0])))
+	}
 }
 
 // containsMarkup returns true if the string contains Markdown or HTML elements.
@@ -197,9 +314,14 @@ func containsMarkup(body string) bool {
 }
 
 // detectPlaintextOnly returns true when the body contains only plain text
-// (no images, no attachments, no markdown/HTML formatting that requires multipart).
-func detectPlaintextOnly(body string, images, attachments map[string][]byte) bool {
+// (no images, no attachments, no markdown/HTML formatting that requires
+// multipart) and htmlBody adds nothing: it is empty or just the rendering of
+// body. Any other HTML, such as a forwarded original, must be sent.
+func detectPlaintextOnly(body, htmlBody string, images, attachments map[string][]byte) bool {
 	if len(images) > 0 || len(attachments) > 0 {
+		return false
+	}
+	if htmlBody != "" && htmlBody != string(clib.MarkdownToHTML([]byte(body))) {
 		return false
 	}
 	return !containsMarkup(body)
@@ -255,45 +377,15 @@ func SendEmail(account *config.Account, to, cc, bcc []string, subject, plainBody
 }
 
 func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plainBody, htmlBody string, images map[string][]byte, attachments map[string][]byte, inReplyTo string, references []string, signSMIME, encryptSMIME, signPGP, encryptPGP bool) ([]byte, error) { //nolint:gocyclo
-	fromHeader := account.FormatFromHeader()
-
-	// Set top-level headers (From/To/Subject/Date/etc)
-	headers := map[string]string{
-		"From":         fromHeader,
-		"To":           strings.Join(to, ", "),
-		"Subject":      subject,
-		"Date":         time.Now().Format(time.RFC1123Z),
-		"Message-ID":   generateMessageID(account.GetSendAsEmail()),
-		"MIME-Version": "1.0",
-	}
-
-	if len(cc) > 0 {
-		headers["Cc"] = strings.Join(cc, ", ")
-	}
-
-	if inReplyTo != "" {
-		headers["In-Reply-To"] = inReplyTo
-		if len(references) > 0 {
-			headers["References"] = strings.Join(references, " ") + " " + inReplyTo
-		} else {
-			headers["References"] = inReplyTo
-		}
-	}
-
 	// prepare final message buffer and S/MIME payload placeholder
 	var msg bytes.Buffer
-	headerOrder := []string{"From", "To", "Cc", "Subject", "Date", "Message-ID", "MIME-Version", "In-Reply-To", "References"}
-	for _, k := range headerOrder {
-		if v, ok := headers[k]; ok {
-			fmt.Fprintf(&msg, "%s: %s\r\n", k, v)
-		}
-	}
+	writeMessageHeaders(&msg, account, to, cc, subject, inReplyTo, references)
 
 	var payloadToEncrypt []byte
 	var innerBodyBytes []byte
 
 	// Detect plaintext-only mode
-	plaintextOnly := detectPlaintextOnly(plainBody, images, attachments)
+	plaintextOnly := detectPlaintextOnly(plainBody, htmlBody, images, attachments)
 
 	// If plaintext-only mode is requested, build a single text/plain part (or a multipart/signed wrapper when signing)
 	if plaintextOnly {
@@ -509,10 +601,14 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 		innerBodyBytes = append([]byte(innerHeaders), innerMsg.Bytes()...)
 
-		// If not signing, and not encrypting, write the multipart body now
+		// If not signing, and not encrypting, write the multipart body now;
+		// when only encrypting, the entity itself is what gets encrypted.
 		if !signSMIME && !encryptSMIME {
 			fmt.Fprintf(&msg, "Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", innerWriter.Boundary())
 			msg.Write(innerMsg.Bytes())
+		} else if !signSMIME {
+			payloadToEncrypt = bytes.ReplaceAll(innerBodyBytes, []byte("\r\n"), []byte("\n"))
+			payloadToEncrypt = bytes.ReplaceAll(payloadToEncrypt, []byte("\n"), []byte("\r\n"))
 		}
 	}
 
@@ -656,17 +752,9 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 	// Handle PGP Signing (if enabled and not already signed with S/MIME)
 	var pgpPayload []byte
 	if signPGP && !signSMIME {
-		// Determine what to sign
-		var toSign []byte
-		if len(payloadToEncrypt) > 0 {
-			// We have content prepared for encryption
-			toSign = payloadToEncrypt
-		} else {
-			// Use what we've built so far
-			toSign = msg.Bytes()
-		}
-
-		signed, err := signEmailPGP(toSign, account)
+		// Sign what has been built so far. payloadToEncrypt is the S/MIME
+		// plaintext, already encrypted into msg: signing it would send it in clear.
+		signed, err := signEmailPGP(msg.Bytes(), account)
 		if err != nil {
 			return nil, fmt.Errorf("PGP signing failed: %w", err)
 		}
@@ -687,17 +775,9 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 		allRecipients = append(allRecipients, cc...)
 		allRecipients = append(allRecipients, bcc...)
 
-		var toEncrypt []byte
-		switch {
-		case len(pgpPayload) > 0:
-			// Encrypt the signed message
-			toEncrypt = pgpPayload
-		case len(payloadToEncrypt) > 0:
-			// Encrypt pre-prepared payload
-			toEncrypt = payloadToEncrypt
-		default:
-			// Encrypt what we've built so far
-			toEncrypt = msg.Bytes()
+		toEncrypt := msg.Bytes()
+		if len(pgpPayload) > 0 {
+			toEncrypt = pgpPayload // the signed message
 		}
 
 		encrypted, err := encryptEmailPGP(toEncrypt, allRecipients, account)
@@ -735,7 +815,7 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 		},
 	}
 
-	var c *smtp.Client
+	var conn net.Conn
 	var err error
 
 	if smtpPort == 465 {
@@ -743,26 +823,26 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 			NetDialer: &net.Dialer{Timeout: httpclient.SMTPDialTimeout},
 			Config:    tlsConfig,
 		}
-		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return dialErr
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return err
-		}
+		conn, err = dialer.DialContext(context.Background(), "tcp", addr)
 	} else {
 		nd := &net.Dialer{Timeout: httpclient.SMTPDialTimeout}
-		conn, dialErr := nd.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return dialErr
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return err
-		}
+		conn, err = nd.DialContext(context.Background(), "tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
+
+	// The deadline covers the whole session, including after STARTTLS wraps conn.
+	// Large emails on slow links get longer: one more second per 16 KiB.
+	limit := smtpSessionTimeout + time.Duration(len(rawMsg)/(16<<10))*time.Second
+	if err = conn.SetDeadline(time.Now().Add(limit)); err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return err
+	}
+	c, err := smtp.NewClient(conn, smtpServer)
+	if err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return err
 	}
 	defer c.Close() //nolint:errcheck
 
@@ -826,7 +906,7 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 // Google Calendar requires:
 // - multipart/alternative with text/plain + text/calendar; method=REPLY
 // - text/calendar part must NOT be Content-Disposition: attachment
-func SendCalendarReply(account *config.Account, to []string, subject, plainBody string, icsData []byte, inReplyTo string, references []string) ([]byte, error) { //nolint:gocyclo
+func SendCalendarReply(account *config.Account, to []string, subject, plainBody string, icsData []byte, inReplyTo string, references []string) ([]byte, error) {
 	smtpServer := account.GetSMTPServer()
 	smtpPort := account.GetSMTPPort()
 
@@ -834,34 +914,8 @@ func SendCalendarReply(account *config.Account, to []string, subject, plainBody 
 		return nil, fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
 	}
 
-	smtpUser := account.GetSMTPUsername()
-	smtpPass := account.GetSMTPPassword()
-	if smtpPass == "" {
-		smtpPass = account.ResolvePassword()
-	}
-	plainAuth := smtp.PlainAuth("", smtpUser, smtpPass, smtpServer)
-	loginAuthFallback := &loginAuth{username: smtpUser, password: smtpPass}
-
-	fromHeader := account.FormatFromHeader()
-
 	var msg bytes.Buffer
-
-	// Headers
-	fmt.Fprintf(&msg, "From: %s\r\n", fromHeader)
-	fmt.Fprintf(&msg, "To: %s\r\n", strings.Join(to, ", "))
-	fmt.Fprintf(&msg, "Subject: %s\r\n", subject)
-	fmt.Fprintf(&msg, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
-	fmt.Fprintf(&msg, "Message-ID: %s\r\n", generateMessageID(account.GetSendAsEmail()))
-	fmt.Fprintf(&msg, "MIME-Version: 1.0\r\n")
-
-	if inReplyTo != "" {
-		fmt.Fprintf(&msg, "In-Reply-To: %s\r\n", inReplyTo)
-		if len(references) > 0 {
-			fmt.Fprintf(&msg, "References: %s %s\r\n", strings.Join(references, " "), inReplyTo)
-		} else {
-			fmt.Fprintf(&msg, "References: %s\r\n", inReplyTo)
-		}
-	}
+	writeMessageHeaders(&msg, account, to, nil, subject, inReplyTo, references)
 
 	// Build multipart/mixed containing:
 	//   multipart/alternative (text/plain + text/calendar inline)
@@ -938,112 +992,12 @@ func SendCalendarReply(account *config.Account, to []string, subject, plainBody 
 		return nil, err
 	}
 
-	// Send via SMTP
-	addr := net.JoinHostPort(smtpServer, fmt.Sprintf("%d", smtpPort))
-
-	tlsConfig := &tls.Config{
-		ServerName:         smtpServer,
-		InsecureSkipVerify: account.Insecure, //nolint:gosec
-		MinVersion:         tls.VersionTLS12,
-		ClientSessionCache: account.GetClientSessionCache(),
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			loglevel.Debugf("SMTP TLS connection resumed: %t", cs.DidResume)
-			return nil
-		},
-	}
-
-	var c *smtp.Client
-
-	if smtpPort == 465 {
-		dialer := tls.Dialer{
-			NetDialer: &net.Dialer{Timeout: httpclient.SMTPDialTimeout},
-			Config:    tlsConfig,
-		}
-		conn, err := dialer.DialContext(context.Background(), "tcp", addr)
-		if err != nil {
-			return nil, err
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return nil, err
-		}
-	} else {
-		nd := &net.Dialer{Timeout: httpclient.SMTPDialTimeout}
-		conn, dialErr := nd.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return nil, dialErr
-		}
-		c, err = smtp.NewClient(conn, smtpServer)
-		if err != nil {
-			conn.Close() //nolint:errcheck,gosec
-			return nil, err
-		}
-	}
-	defer c.Close() //nolint:errcheck
-
-	if err = c.Hello(smtpHelloHostname()); err != nil {
-		return nil, err
-	}
-
-	if smtpPort != 465 {
-		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err = c.StartTLS(tlsConfig); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	if ok, mechs := c.Extension("AUTH"); ok {
-		mechList := strings.ToUpper(mechs)
-		switch {
-		case account.IsOAuth2():
-			token, tokenErr := config.GetOAuth2Token(account.Email)
-			if tokenErr != nil {
-				return nil, fmt.Errorf("oauth2: %w", tokenErr)
-			}
-			err = c.Auth(&xoauth2Auth{username: account.Email, token: token})
-		case strings.Contains(mechList, "PLAIN"):
-			err = c.Auth(plainAuth)
-		case strings.Contains(mechList, "LOGIN"):
-			err = c.Auth(loginAuthFallback)
-		default:
-			err = c.Auth(plainAuth)
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if err = c.Mail(extractBareEmail(account.GetSendAsEmail())); err != nil {
-		return nil, err
-	}
-	for _, r := range to {
-		if err = c.Rcpt(r); err != nil {
-			return nil, err
-		}
-	}
-
-	w, err := c.Data()
-	if err != nil {
-		return nil, err
-	}
-	_, err = w.Write(msg.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	err = w.Close()
-	if err != nil {
-		return nil, err
-	}
-
-	rawMsg := make([]byte, len(msg.Bytes()))
+	rawMsg := make([]byte, msg.Len())
 	copy(rawMsg, msg.Bytes())
 
-	if err := c.Quit(); err != nil {
+	if err := deliverSMTP(account, smtpServer, smtpPort, to, rawMsg); err != nil {
 		return nil, err
 	}
-
 	return rawMsg, nil
 }
 
@@ -1093,38 +1047,7 @@ func signEmailPGP(payload []byte, account *config.Account) ([]byte, error) {
 	// pgpmail.Sign needs the transport headers in its header param so they
 	// appear at the top level of the output, not inside the signed part.
 	// Content headers (Content-Type, etc.) stay with the body as the signed part.
-	var header messagetextproto.Header
-	var bodyPayload []byte
-	if headerBytes, rawBody, ok := bytes.Cut(payload, []byte("\r\n\r\n")); ok {
-		var contentHeaders bytes.Buffer
-		for line := range bytes.SplitSeq(headerBytes, []byte("\r\n")) {
-			if len(line) == 0 {
-				continue
-			}
-			parts := bytes.SplitN(line, []byte(": "), 2)
-			if len(parts) != 2 {
-				continue
-			}
-			key := string(parts[0])
-			val := string(parts[1])
-			upper := strings.ToUpper(key)
-			if strings.HasPrefix(upper, "CONTENT-") || upper == "MIME-VERSION" {
-				// Keep content headers with the body for the signed part
-				contentHeaders.Write(line)
-				contentHeaders.WriteString("\r\n")
-			} else {
-				// Transport headers go to the top-level message
-				header.Set(key, val)
-			}
-		}
-
-		// Reconstruct body payload: content headers + blank line + body
-		contentHeaders.WriteString("\r\n")
-		contentHeaders.Write(rawBody)
-		bodyPayload = contentHeaders.Bytes()
-	} else {
-		bodyPayload = payload
-	}
+	header, bodyPayload := pgp.SplitTransportHeaders(payload)
 
 	// Create multipart/signed message using go-pgpmail
 	var signed bytes.Buffer
@@ -1245,34 +1168,7 @@ func encryptEmailPGP(payload []byte, recipients []string, account *config.Accoun
 	// pgpmail.Encrypt needs transport headers in its header param so they
 	// appear unencrypted in the outer message; only content headers + body
 	// are encrypted.
-	var header messagetextproto.Header
-	var bodyPayload []byte
-	if headerBytes, rawBody, ok := bytes.Cut(payload, []byte("\r\n\r\n")); ok {
-		var contentHeaders bytes.Buffer
-		for line := range bytes.SplitSeq(headerBytes, []byte("\r\n")) {
-			if len(line) == 0 {
-				continue
-			}
-			parts := bytes.SplitN(line, []byte(": "), 2)
-			if len(parts) != 2 {
-				continue
-			}
-			key := string(parts[0])
-			val := string(parts[1])
-			upper := strings.ToUpper(key)
-			if strings.HasPrefix(upper, "CONTENT-") || upper == "MIME-VERSION" {
-				contentHeaders.Write(line)
-				contentHeaders.WriteString("\r\n")
-			} else {
-				header.Set(key, val)
-			}
-		}
-		contentHeaders.WriteString("\r\n")
-		contentHeaders.Write(rawBody)
-		bodyPayload = contentHeaders.Bytes()
-	} else {
-		bodyPayload = payload
-	}
+	header, bodyPayload := pgp.SplitTransportHeaders(payload)
 
 	var encrypted bytes.Buffer
 	mw, err := pgpmail.Encrypt(&encrypted, header, entityList, nil, nil)

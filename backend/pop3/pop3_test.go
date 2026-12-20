@@ -1,12 +1,20 @@
 package pop3
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-message"
 	"github.com/floatpane/matcha/backend"
+	"github.com/floatpane/matcha/config"
 	pop3client "github.com/knadh/go-pop3"
 )
 
@@ -116,5 +124,149 @@ func TestSearchNotSupported(t *testing.T) {
 	_, err := p.Search(context.Background(), "INBOX", backend.SearchQuery{Raw: "subject:test"})
 	if !errors.Is(err, backend.ErrNotSupported) {
 		t.Fatalf("Search error = %v, want ErrNotSupported", err)
+	}
+}
+
+// fakePOP3 serves a single plain-TCP POP3 session holding the given UIDL
+// entries and records every command received until the connection closes.
+type fakePOP3 struct {
+	port int
+	done chan struct{}
+
+	mu       sync.Mutex
+	commands []string
+}
+
+func (f *fakePOP3) snapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.commands...)
+}
+
+func newFakePOP3(t *testing.T, uidls []string, deleResp string) *fakePOP3 {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	f := &fakePOP3{
+		port: ln.Addr().(*net.TCPAddr).Port,
+		done: make(chan struct{}),
+	}
+
+	go func() {
+		defer close(f.done)
+		defer ln.Close()
+
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		send := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
+		send("+OK ready")
+
+		sc := bufio.NewScanner(conn)
+		for sc.Scan() {
+			line := sc.Text()
+			f.mu.Lock()
+			f.commands = append(f.commands, line)
+			f.mu.Unlock()
+			switch strings.ToUpper(strings.Fields(line)[0]) {
+			case "UIDL":
+				send("+OK")
+				for i, u := range uidls {
+					send(strconv.Itoa(i+1) + " " + u)
+				}
+				send(".")
+			case "DELE":
+				send(deleResp)
+			case "QUIT":
+				send("+OK bye")
+				return
+			default:
+				send("+OK")
+			}
+		}
+	}()
+
+	t.Cleanup(func() { ln.Close() })
+	return f
+}
+
+// wait blocks until the server side of the session has ended and returns the
+// commands it saw after authentication.
+func (f *fakePOP3) wait(t *testing.T) []string {
+	t.Helper()
+
+	select {
+	case <-f.done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("session was never closed (leaked); commands so far: %v", f.snapshot())
+	}
+
+	cmds := f.snapshot()
+	for i, c := range cmds {
+		if strings.EqualFold(c, "NOOP") {
+			return cmds[i+1:]
+		}
+	}
+	t.Fatalf("no NOOP seen in %v", cmds)
+	return nil
+}
+
+func newTestProvider(port int) *Provider {
+	return &Provider{
+		account: &config.Account{Email: "user@example.com", Password: "pw"},
+		opt:     pop3client.Opt{Host: "127.0.0.1", Port: port},
+	}
+}
+
+func TestDeleteEmails_UnknownUIDQuitsWithoutDeleting(t *testing.T) {
+	srv := newFakePOP3(t, []string{"a", "b"}, "+OK")
+	p := newTestProvider(srv.port)
+
+	err := p.DeleteEmails(context.Background(), "INBOX", []uint32{hashUID("a"), hashUID("missing")})
+	if err == nil {
+		t.Fatal("DeleteEmails error = nil, want not-found error")
+	}
+
+	got := srv.wait(t)
+	want := []string{"UIDL", "QUIT"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("commands = %v, want %v", got, want)
+	}
+}
+
+func TestDeleteEmails_DeleFailureResetsAndQuits(t *testing.T) {
+	srv := newFakePOP3(t, []string{"a", "b"}, "-ERR nope")
+	p := newTestProvider(srv.port)
+
+	err := p.DeleteEmails(context.Background(), "INBOX", []uint32{hashUID("a"), hashUID("b")})
+	if err == nil {
+		t.Fatal("DeleteEmails error = nil, want dele error")
+	}
+
+	got := srv.wait(t)
+	want := []string{"UIDL", "DELE 1", "RSET", "QUIT"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("commands = %v, want %v", got, want)
+	}
+}
+
+func TestDeleteEmails_Success(t *testing.T) {
+	srv := newFakePOP3(t, []string{"a", "b"}, "+OK")
+	p := newTestProvider(srv.port)
+
+	if err := p.DeleteEmails(context.Background(), "INBOX", []uint32{hashUID("b"), hashUID("a")}); err != nil {
+		t.Fatalf("DeleteEmails: %v", err)
+	}
+
+	got := srv.wait(t)
+	want := []string{"UIDL", "DELE 2", "DELE 1", "QUIT"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("commands = %v, want %v", got, want)
 	}
 }

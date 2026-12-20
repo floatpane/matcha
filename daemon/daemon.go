@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -147,8 +148,9 @@ func (d *Daemon) Run() error {
 
 	log.Printf("daemon: listening on %s (PID %d)", sockPath, os.Getpid())
 
-	// Initialize providers for all accounts.
-	d.initProviders()
+	// Connect the accounts in the background: requests build the provider
+	// they need on demand, and a slow server must not delay answering them.
+	go d.initProviders()
 
 	// Start IMAP IDLE watchers for all accounts.
 	d.startIdleWatchers()
@@ -168,6 +170,7 @@ func (d *Daemon) Run() error {
 	d.syncCancel = cancel
 	go d.backgroundSync(ctx)
 
+	d.loadOutbox()
 	go d.processOutbox(ctx)
 
 	// Serve client connections via the shared RPC server. Canceling serveCtx
@@ -243,21 +246,49 @@ func (d *Daemon) ReloadConfig() error {
 }
 
 func (d *Daemon) initProviders() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	for i := range d.config.Accounts {
-		acct := &d.config.Accounts[i]
-		if _, exists := d.providers[acct.ID]; exists {
-			continue
+	// Build outside d.mu: constructing some providers (JMAP) does network I/O,
+	// and every RPC handler needs d.mu to reach its provider.
+	d.mu.RLock()
+	cfg := d.config
+	var missing []config.Account
+	for _, acct := range cfg.Accounts {
+		if _, exists := d.providers[acct.ID]; !exists {
+			missing = append(missing, acct)
 		}
+	}
+	d.mu.RUnlock()
+
+	for i := range missing {
+		acct := &missing[i]
 		p, err := backend.New(acct)
 		if err != nil {
 			log.Printf("daemon: failed to create provider for %s: %v", acct.Email, err)
 			continue
 		}
-		d.providers[acct.ID] = p
+
+		d.mu.Lock()
+		_, exists := d.providers[acct.ID]
+		stale := d.config != cfg
+		if !exists && !stale {
+			d.providers[acct.ID] = p
+		}
+		d.mu.Unlock()
+
+		if exists || stale {
+			closeProvider(acct.ID, p)
+			if stale {
+				// ReloadConfig replaced the config and rebuilds its own providers.
+				return
+			}
+			continue
+		}
 		log.Printf("daemon: provider ready for %s (%s)", acct.Email, acct.Protocol)
+	}
+}
+
+func closeProvider(id string, p backend.Provider) {
+	if err := p.Close(); err != nil {
+		log.Printf("daemon: error closing provider %s: %v", id, err)
 	}
 }
 
@@ -323,30 +354,69 @@ func (d *Daemon) getProvider(accountID string) (backend.Provider, error) {
 
 // createProvider builds and stores a provider for a known account.
 func (d *Daemon) createProvider(accountID string) (backend.Provider, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	for {
+		d.mu.RLock()
+		cfg := d.config
+		existing, ok := d.providers[accountID]
+		var acct config.Account
+		found := false
+		if a := cfg.GetAccountByID(accountID); a != nil {
+			acct, found = *a, true
+		}
+		d.mu.RUnlock()
 
-	// Another caller may have won the race while the lock was released.
-	if p, ok := d.providers[accountID]; ok {
-		return p, nil
-	}
+		if ok {
+			return existing, nil
+		}
+		if !found {
+			return nil, fmt.Errorf("no provider for account %s: account not found in config", accountID)
+		}
 
-	acct := d.config.GetAccountByID(accountID)
-	if acct == nil {
-		return nil, fmt.Errorf("no provider for account %s: account not found in config", accountID)
-	}
+		// Build outside d.mu (may hit the network), bound to a private copy of
+		// the account.
+		p, err := backend.New(&acct)
+		if err != nil {
+			return nil, fmt.Errorf("create provider for %s: %w", acct.Email, err)
+		}
 
-	p, err := backend.New(acct)
-	if err != nil {
-		return nil, fmt.Errorf("create provider for %s: %w", acct.Email, err)
+		d.mu.Lock()
+		existing, ok = d.providers[accountID]
+		stale := d.config != cfg
+		if !ok && !stale {
+			d.providers[accountID] = p
+		}
+		d.mu.Unlock()
+
+		switch {
+		case stale:
+			// ReloadConfig replaced the config mid-build; start over against it.
+			closeProvider(accountID, p)
+		case ok:
+			// Another caller won the race.
+			closeProvider(accountID, p)
+			return existing, nil
+		default:
+			log.Printf("daemon: provider created on demand for %s (%s)", acct.Email, acct.Protocol)
+			return p, nil
+		}
 	}
-	d.providers[accountID] = p
-	log.Printf("daemon: provider created on demand for %s (%s)", acct.Email, acct.Protocol)
-	return p, nil
 }
 
-// getAccount returns the account config for the given ID.
+// getAccount returns the account config for the given ID. Like getProvider it
+// reloads the config once when the account is unknown, since the daemon may
+// predate an account added later.
 func (d *Daemon) getAccount(accountID string) *config.Account {
+	d.mu.RLock()
+	acct := d.config.GetAccountByID(accountID)
+	d.mu.RUnlock()
+	if acct != nil {
+		return acct
+	}
+
+	if err := d.ReloadConfig(); err != nil {
+		log.Printf("daemon: config reload for unknown account %s failed: %v", accountID, err)
+		return nil
+	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.config.GetAccountByID(accountID)
@@ -499,7 +569,11 @@ func (d *Daemon) idleEventLoop() {
 
 // fetchAndCache fetches emails for an account/folder and saves to disk cache.
 func (d *Daemon) fetchAndCache(accountID, folder string) {
-	acct := d.getAccount(accountID)
+	// No reload on a miss here: IDLE only runs for accounts known at start,
+	// so a missing one was deleted, and every new email would reload again.
+	d.mu.RLock()
+	acct := d.config.GetAccountByID(accountID)
+	d.mu.RUnlock()
 	if acct == nil {
 		return
 	}
@@ -554,7 +628,11 @@ func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 	})
 }
 
+// sendOutboxEntry delivers entry. Success or failure, the email is done with
+// the outbox afterwards: a failure is reported to the clients and the draft
+// stays, so the user can send it again.
 func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
+	defer removeOutboxEntry(entry.ID)
 	defer func() {
 		if r := recover(); r != nil {
 			d.reportSendFailure(entry, fmt.Errorf("panic: %v", r))
@@ -567,46 +645,60 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 		return
 	}
 
-	var rawMsg []byte
-
-	if len(entry.Params.PrebuiltRaw) > 0 {
-		// Message was pre-built (e.g. PGP-signed) in the client process; just deliver.
-		allRecipients := append(append([]string{}, entry.Params.To...), append(entry.Params.Cc, entry.Params.Bcc...)...)
-		if err := sender.DeliverRaw(acct, allRecipients, entry.Params.PrebuiltRaw); err != nil {
-			d.reportSendFailure(entry, err)
-			return
-		}
-		rawMsg = entry.Params.PrebuiltRaw
-	} else {
-		var err error
-		rawMsg, err = sender.SendEmail(
-			acct,
-			entry.Params.To,
-			entry.Params.Cc,
-			entry.Params.Bcc,
-			entry.Params.Subject,
-			entry.Params.Body,
-			entry.Params.HTMLBody,
-			entry.Params.Images,
-			entry.Params.Attachments,
-			entry.Params.InReplyTo,
-			entry.Params.References,
-			entry.Params.SignSMIME,
-			entry.Params.EncryptSMIME,
-			entry.Params.SignPGP,
-			entry.Params.EncryptPGP,
-		)
-		if err != nil {
-			d.reportSendFailure(entry, err)
-			return
-		}
+	rawMsg, err := deliverEmail(acct, entry.Params)
+	// Done with the outbox now: a stop during the slow steps below must not
+	// make the next start send the email again.
+	removeOutboxEntry(entry.ID)
+	if err != nil {
+		d.reportSendFailure(entry, err)
+		return
 	}
 
 	if acct.ServiceProvider != "gmail" {
-		if err := fetcher.AppendToSentMailbox(acct, rawMsg); err != nil {
+		if err := appendToSent(acct, rawMsg); err != nil {
 			log.Printf("daemon: append to sent failed for %s: %v", entry.ID, err)
 		}
 	}
 
 	log.Printf("daemon: outbox sent email %s", entry.ID)
+
+	if entry.Params.DraftID != "" {
+		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
+		}
+	}
+}
+
+// appendToSent copies a sent email to the account's Sent folder; tests
+// replace it to avoid the network.
+var appendToSent = fetcher.AppendToSentMailbox
+
+// deliverEmail sends p through acct and returns the raw message that went
+// out. Tests replace it to avoid the network.
+var deliverEmail = func(acct *config.Account, p daemonrpc.SendEmailParams) ([]byte, error) {
+	if len(p.PrebuiltRaw) > 0 {
+		// Message was pre-built (e.g. PGP-signed) in the client process; just deliver.
+		allRecipients := append(append([]string{}, p.To...), append(p.Cc, p.Bcc...)...)
+		if err := sender.DeliverRaw(acct, allRecipients, p.PrebuiltRaw); err != nil {
+			return nil, err
+		}
+		return p.PrebuiltRaw, nil
+	}
+	return sender.SendEmail(
+		acct,
+		p.To,
+		p.Cc,
+		p.Bcc,
+		p.Subject,
+		p.Body,
+		p.HTMLBody,
+		p.Images,
+		p.Attachments,
+		p.InReplyTo,
+		p.References,
+		p.SignSMIME,
+		p.EncryptSMIME,
+		p.SignPGP,
+		p.EncryptPGP,
+	)
 }

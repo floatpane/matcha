@@ -1,0 +1,208 @@
+package fetcher
+
+import (
+	"bufio"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/floatpane/matcha/config"
+)
+
+// fakeIdleServer is a minimal IMAP server for IDLE tests: SELECT reports the
+// current exists/uidNext, IDLE waits for DONE, and the test can push untagged
+// lines to, or drop, the most recent connection.
+type fakeIdleServer struct {
+	mu      sync.Mutex
+	exists  int
+	uidNext int
+	current *fakeIdleConn
+	conns   atomic.Int32
+	idling  chan struct{}
+}
+
+type fakeIdleConn struct {
+	push chan string
+	drop chan struct{}
+}
+
+func startFakeIdleServer(t *testing.T, exists, uidNext int) (*fakeIdleServer, *config.Account) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("starting test IMAP server: %v", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	s := &fakeIdleServer{exists: exists, uidNext: uidNext, idling: make(chan struct{}, 16)}
+	cert := newTestTLSCertificate(t)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			s.conns.Add(1)
+			go s.serve(conn, cert)
+		}
+	}()
+
+	host, portText, _ := net.SplitHostPort(listener.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	return s, &config.Account{
+		ID:              "test-account",
+		Email:           "user@me.com",
+		Password:        "password",
+		ServiceProvider: "custom",
+		IMAPServer:      host,
+		IMAPPort:        port,
+		Insecure:        true,
+		CatchAll:        true,
+		SC:              &config.SessionCache{},
+	}
+}
+
+// arrive adds a message to the mailbox as seen by later SELECTs.
+func (s *fakeIdleServer) arrive() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exists++
+	s.uidNext++
+}
+
+func (s *fakeIdleServer) push(lines ...string) {
+	s.mu.Lock()
+	c := s.current
+	s.mu.Unlock()
+	for _, line := range lines {
+		c.push <- line
+	}
+}
+
+func (s *fakeIdleServer) dropConn() {
+	s.mu.Lock()
+	c := s.current
+	s.mu.Unlock()
+	close(c.drop)
+}
+
+func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
+	defer conn.Close()
+
+	fc := &fakeIdleConn{push: make(chan string, 16), drop: make(chan struct{})}
+	s.mu.Lock()
+	s.current = fc
+	s.mu.Unlock()
+
+	reader := bufio.NewReader(conn)
+	writer := bufio.NewWriter(conn)
+	write := func(format string, args ...any) {
+		fmt.Fprintf(writer, format+"\r\n", args...)
+		writer.Flush()
+	}
+
+	write("* OK matcha test server")
+	for upgraded := false; !upgraded; {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return
+		}
+		switch strings.ToUpper(fields[1]) {
+		case "CAPABILITY":
+			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS IDLE")
+			write("%s OK CAPABILITY completed", fields[0])
+		case "STARTTLS":
+			write("%s OK BEGIN TLS negotiation", fields[0])
+			tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
+			if err := tlsConn.Handshake(); err != nil {
+				return
+			}
+			reader = bufio.NewReader(tlsConn)
+			writer = bufio.NewWriter(tlsConn)
+			upgraded = true
+		default:
+			return
+		}
+	}
+
+	lines := make(chan string)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		defer close(lines)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			select {
+			case lines <- strings.TrimRight(line, "\r\n"):
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	idleTag := ""
+	for {
+		var line string
+		select {
+		case <-fc.drop:
+			return
+		case p := <-fc.push:
+			write("%s", p)
+			continue
+		case l, ok := <-lines:
+			if !ok {
+				return
+			}
+			line = l
+		}
+
+		if idleTag != "" {
+			if strings.EqualFold(line, "DONE") {
+				write("%s OK IDLE terminated", idleTag)
+				idleTag = ""
+			}
+			continue
+		}
+
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return
+		}
+		tag := fields[0]
+		switch strings.ToUpper(fields[1]) {
+		case "CAPABILITY":
+			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS IDLE")
+			write("%s OK CAPABILITY completed", tag)
+		case "SELECT":
+			s.mu.Lock()
+			exists, uidNext := s.exists, s.uidNext
+			s.mu.Unlock()
+			write("* %d EXISTS", exists)
+			write("* OK [UIDVALIDITY 1] valid")
+			write("* OK [UIDNEXT %d] next", uidNext)
+			write("%s OK [READ-WRITE] SELECT completed", tag)
+		case "IDLE":
+			idleTag = tag
+			write("+ idling")
+			s.idling <- struct{}{}
+		case "LOGOUT":
+			write("* BYE logging out")
+			write("%s OK LOGOUT completed", tag)
+			return
+		default:
+			write("%s OK completed", tag)
+		}
+	}
+}

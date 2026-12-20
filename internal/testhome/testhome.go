@@ -39,12 +39,15 @@ func Isolate() (cleanup func(), err error) {
 
 // Use points the home directory at dir until t ends. Setting HOME alone is
 // not enough: os.UserHomeDir reads USERPROFILE on Windows, so there such a
-// test would read and write the package's shared home instead.
+// test would read and write the package's shared home instead. It also
+// clears XDG_CONFIG_HOME, which would otherwise move the config directory
+// out of dir.
 func Use(t testing.TB, dir string) {
 	t.Helper()
 	for key, value := range homeEnv(dir) {
 		t.Setenv(key, value)
 	}
+	t.Setenv("XDG_CONFIG_HOME", "")
 }
 
 // Main runs a package's tests with an isolated home directory and exits.
