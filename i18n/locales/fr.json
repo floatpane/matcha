@@ -14,7 +14,9 @@
       "previous": "Précédent",
       "loading": "Chargement...",
       "error": "Erreur",
-      "success": "Succès"
+      "success": "Succès",
+      "logs": "Journaux",
+      "no_logs_yet": "Aucun journal pour le moment"
     },
     "composer": {
       "title": "Rédiger un Nouveau Message",
@@ -34,6 +36,9 @@
       "forwarding_note": "Transfert de « {subject} » de {from}. Il est ajouté sous votre texte à l'envoi.",
       "forwarding_no_subject": "(sans objet)",
       "encrypt_smime": "Chiffrer l'E-mail (S/MIME)",
+      "sign_smime": "Signer l'E-mail (S/MIME)",
+      "sign_pgp": "Signer l'E-mail (PGP)",
+      "encrypt_pgp": "Chiffrer l'E-mail (PGP)",
       "send": "Envoyer",
       "switchable": "interchangeable",
       "enter_to_switch": "Entrée pour changer",
@@ -90,6 +95,8 @@
       "help_visual": "v: mode visuel • d: supprimer • a: archiver",
       "help_navigation": "j/k: naviguer • enter: ouvrir • r: actualiser",
       "threaded": "conversations",
+      "unread_only": "non lus uniquement",
+      "unread_only_partial": "non lus uniquement, anciens messages non chargés",
       "search_title": "Rechercher des e-mails",
       "searching": "Recherche en cours...",
       "search_summary": {
@@ -122,13 +129,17 @@
       "settings": "Paramètres",
       "marketplace": "Marketplace de Plugins",
       "drafts": "Brouillons",
+      "section_mail": "Courrier",
+      "section_tools": "Outils",
       "help": "Utilisez {NavArrows} pour naviguer, entrée pour sélectionner, et {Quit} pour quitter.",
       "unknown": "inconnu",
       "account_count": {
         "one": "{count} compte",
         "other": "{count} comptes"
       },
-      "update_available": "Mise à jour disponible : {latest} (installée : {current}) — exécutez `matcha update` pour mettre à jour"
+      "update_available": "Mise à jour disponible : {latest} (installée : {current}) — exécutez `matcha update` pour mettre à jour",
+      "mouse_prompt": "Activer la prise en charge de la souris ? (cliquer, faire défiler et sélectionner avec la souris) [y/n]",
+      "mouse_help": "Appuyez sur y pour activer ou n pour désactiver. Vous pourrez modifier ce choix plus tard dans les Paramètres."
     },
     "folder_inbox": {
       "folders_title": "Dossiers",
@@ -164,6 +175,8 @@
       "imap_server_label": "Serveur IMAP",
       "smtp_server_label": "Serveur SMTP",
       "port_label": "Port",
+      "smtp_username_label": "Identifiant SMTP",
+      "smtp_password_label": "Mot de passe SMTP",
       "save": "Enregistrer le Compte",
       "delete": "Supprimer le Compte",
       "delete_confirm": "Supprimer ce compte ?",
@@ -294,7 +307,7 @@
       "auto_load_remote_images": "Charger les Images Distantes",
       "hide_tips": "Masquer les Conseils Contextuels",
       "disable_notifications": "Désactiver les Notifications",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "Service en arrière-plan",
       "enable_split_pane": "Vue divisée",
       "split_pane_orientation": "Orientation de la vue divisée",
       "split_pane_orientation_horizontal": "Horizontale",
@@ -308,7 +321,10 @@
       "signature": "Modifier la Signature",
       "signature_configured": "configurée",
       "signature_not_configured": "non configurée",
+      "mouse_support": "Prise en charge de la souris",
+      "show_original_on_reply": "Afficher l'original lors de la réponse",
       "show_cc_bcc_by_default": "Afficher CC/BCC par défaut",
+      "suggest_contacts_from_all_accounts": "Suggérer les contacts de tous les comptes",
       "on": "ACTIVÉ",
       "off": "DÉSACTIVÉ",
       "restart_required": "Redémarrage requis pour appliquer le changement de langue",

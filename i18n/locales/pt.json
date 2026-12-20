@@ -14,7 +14,9 @@
       "previous": "Anterior",
       "loading": "Carregando...",
       "error": "Erro",
-      "success": "Sucesso"
+      "success": "Sucesso",
+      "logs": "Registros",
+      "no_logs_yet": "Nenhum registro ainda"
     },
     "composer": {
       "title": "Redigir Novo E-mail",
@@ -34,6 +36,9 @@
       "forwarding_note": "Encaminhando “{subject}” de {from}. Ela é adicionada abaixo do seu texto ao enviar.",
       "forwarding_no_subject": "(sem assunto)",
       "encrypt_smime": "Criptografar E-mail (S/MIME)",
+      "sign_smime": "Assinar E-mail (S/MIME)",
+      "sign_pgp": "Assinar E-mail (PGP)",
+      "encrypt_pgp": "Criptografar E-mail (PGP)",
       "send": "Enviar",
       "switchable": "alterável",
       "enter_to_switch": "Enter para trocar",
@@ -90,6 +95,8 @@
       "help_visual": "v: modo visual • d: excluir • a: arquivar",
       "help_navigation": "j/k: navegar • enter: abrir • r: atualizar",
       "threaded": "conversas",
+      "unread_only": "somente não lidos",
+      "unread_only_partial": "somente não lidos, e-mails antigos não carregados",
       "search_title": "Buscar e-mails",
       "searching": "Buscando...",
       "search_summary": {
@@ -122,13 +129,17 @@
       "settings": "Configurações",
       "marketplace": "Loja de Plugins",
       "drafts": "Rascunhos",
+      "section_mail": "E-mail",
+      "section_tools": "Ferramentas",
       "help": "Use {NavArrows} para navegar, enter para selecionar e {Quit} para sair.",
       "unknown": "desconhecido",
       "account_count": {
         "one": "{count} conta",
         "other": "{count} contas"
       },
-      "update_available": "Atualização disponível: {latest} (instalada: {current}) — execute `matcha update` para atualizar"
+      "update_available": "Atualização disponível: {latest} (instalada: {current}) — execute `matcha update` para atualizar",
+      "mouse_prompt": "Ativar suporte a mouse? (clique, role e selecione com o mouse) [y/n]",
+      "mouse_help": "Pressione y para ativar ou n para desativar. Você pode mudar isso depois em Configurações."
     },
     "folder_inbox": {
       "folders_title": "Pastas",
@@ -164,6 +175,8 @@
       "imap_server_label": "Servidor IMAP",
       "smtp_server_label": "Servidor SMTP",
       "port_label": "Porta",
+      "smtp_username_label": "Usuário SMTP",
+      "smtp_password_label": "Senha SMTP",
       "save": "Salvar Conta",
       "delete": "Excluir Conta",
       "delete_confirm": "Excluir esta conta?",
@@ -294,7 +307,7 @@
       "auto_load_remote_images": "Carregar Imagens Remotas",
       "hide_tips": "Ocultar Dicas Contextuais",
       "disable_notifications": "Desativar Notificações",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "Serviço em segundo plano",
       "enable_split_pane": "Vista dividida",
       "split_pane_orientation": "Orientação da vista dividida",
       "split_pane_orientation_horizontal": "Horizontal",
@@ -308,7 +321,10 @@
       "signature": "Editar Assinatura",
       "signature_configured": "configurada",
       "signature_not_configured": "não configurada",
+      "mouse_support": "Suporte a mouse",
+      "show_original_on_reply": "Mostrar original ao responder",
       "show_cc_bcc_by_default": "Mostrar CC/BCC por padrão",
+      "suggest_contacts_from_all_accounts": "Sugerir contatos de todas as contas",
       "on": "ATIVADO",
       "off": "DESATIVADO",
       "restart_required": "Reinicialização necessária para aplicar a mudança de idioma",
