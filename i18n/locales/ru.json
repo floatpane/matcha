@@ -14,7 +14,9 @@
       "previous": "Предыдущий",
       "loading": "Загрузка...",
       "error": "Ошибка",
-      "success": "Успех"
+      "success": "Успех",
+      "logs": "Журналы",
+      "no_logs_yet": "Журналов пока нет"
     },
     "composer": {
       "title": "Создать Новое Письмо",
@@ -34,6 +36,9 @@
       "forwarding_note": "Пересылка «{subject}» от {from}. Письмо добавится под вашим текстом при отправке.",
       "forwarding_no_subject": "(без темы)",
       "encrypt_smime": "Зашифровать Письмо (S/MIME)",
+      "sign_smime": "Подписать Письмо (S/MIME)",
+      "sign_pgp": "Подписать Письмо (PGP)",
+      "encrypt_pgp": "Зашифровать Письмо (PGP)",
       "send": "Отправить",
       "switchable": "переключаемый",
       "enter_to_switch": "Enter для переключения",
@@ -90,6 +95,8 @@
       "help_visual": "v: визуальный режим • d: удалить • a: архивировать",
       "help_navigation": "j/k: навигация • enter: открыть • r: обновить",
       "threaded": "цепочки",
+      "unread_only": "только непрочитанные",
+      "unread_only_partial": "только непрочитанные, старые письма не загружены",
       "search_title": "Поиск писем",
       "searching": "Поиск...",
       "search_summary": {
@@ -124,6 +131,8 @@
       "settings": "Настройки",
       "marketplace": "Магазин Плагинов",
       "drafts": "Черновики",
+      "section_mail": "Почта",
+      "section_tools": "Инструменты",
       "help": "Используйте {NavArrows} для навигации, enter для выбора и {Quit} для выхода.",
       "unknown": "неизвестно",
       "account_count": {
@@ -132,7 +141,9 @@
         "many": "{count} учётных записей",
         "other": "{count} учётной записи"
       },
-      "update_available": "Доступно обновление: {latest} (установлено: {current}) — запустите `matcha update` для обновления"
+      "update_available": "Доступно обновление: {latest} (установлено: {current}) — запустите `matcha update` для обновления",
+      "mouse_prompt": "Включить поддержку мыши? (нажатие, прокрутка и выбор мышью) [y/n]",
+      "mouse_help": "Нажмите y, чтобы включить, или n, чтобы отключить. Это можно изменить позже в Настройках."
     },
     "folder_inbox": {
       "folders_title": "Папки",
@@ -170,6 +181,8 @@
       "imap_server_label": "IMAP Сервер",
       "smtp_server_label": "SMTP Сервер",
       "port_label": "Порт",
+      "smtp_username_label": "Имя пользователя SMTP",
+      "smtp_password_label": "Пароль SMTP",
       "save": "Сохранить Учётную Запись",
       "delete": "Удалить Учётную Запись",
       "delete_confirm": "Удалить эту учётную запись?",
@@ -302,7 +315,7 @@
       "auto_load_remote_images": "Загружать Внешние Изображения",
       "hide_tips": "Скрыть Контекстные Подсказки",
       "disable_notifications": "Отключить Уведомления",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "Фоновая служба",
       "enable_split_pane": "Разделённый вид",
       "split_pane_orientation": "Ориентация разделённого вида",
       "split_pane_orientation_horizontal": "Горизонтальная",
@@ -316,7 +329,10 @@
       "signature": "Редактировать Подпись",
       "signature_configured": "настроена",
       "signature_not_configured": "не настроена",
+      "mouse_support": "Поддержка мыши",
+      "show_original_on_reply": "Показывать оригинал при ответе",
       "show_cc_bcc_by_default": "Показывать CC/BCC по умолчанию",
+      "suggest_contacts_from_all_accounts": "Предлагать контакты из всех учётных записей",
       "on": "ВКЛ",
       "off": "ВЫКЛ",
       "restart_required": "Требуется перезапуск для применения изменения языка",

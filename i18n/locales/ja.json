@@ -14,7 +14,9 @@
       "previous": "前へ",
       "loading": "読み込み中...",
       "error": "エラー",
-      "success": "成功"
+      "success": "成功",
+      "logs": "ログ",
+      "no_logs_yet": "ログはまだありません"
     },
     "composer": {
       "title": "新規メール作成",
@@ -34,6 +36,9 @@
       "forwarding_note": "{from} からの「{subject}」を転送します。送信時に本文の下に追加されます。",
       "forwarding_no_subject": "(件名なし)",
       "encrypt_smime": "メールを暗号化 (S/MIME)",
+      "sign_smime": "メールに署名 (S/MIME)",
+      "sign_pgp": "メールに署名 (PGP)",
+      "encrypt_pgp": "メールを暗号化 (PGP)",
       "send": "送信",
       "switchable": "切替可能",
       "enter_to_switch": "Enterで切替",
@@ -90,6 +95,8 @@
       "help_visual": "v: ビジュアルモード • d: 削除 • a: アーカイブ",
       "help_navigation": "j/k: 移動 • enter: 開く • r: 更新",
       "threaded": "スレッド表示",
+      "unread_only": "未読のみ",
+      "unread_only_partial": "未読のみ、古いメールは未読み込み",
       "search_title": "メールを検索",
       "searching": "検索中...",
       "search_summary": {
@@ -121,12 +128,16 @@
       "settings": "設定",
       "marketplace": "プラグインマーケットプレイス",
       "drafts": "下書き",
+      "section_mail": "メール",
+      "section_tools": "ツール",
       "help": "{NavArrows}で移動、Enterで選択、{Quit}で終了します。",
       "unknown": "不明",
       "account_count": {
         "other": "{count}個のアカウント"
       },
-      "update_available": "アップデート利用可能: {latest} (インストール済み: {current}) — `matcha update`を実行してアップグレード"
+      "update_available": "アップデート利用可能: {latest} (インストール済み: {current}) — `matcha update`を実行してアップグレード",
+      "mouse_prompt": "マウスサポートを有効にしますか? (マウスでクリック、スクロール、選択) [y/n]",
+      "mouse_help": "y で有効、n で無効にします。あとで設定から変更できます。"
     },
     "folder_inbox": {
       "folders_title": "フォルダ",
@@ -161,6 +172,8 @@
       "imap_server_label": "IMAPサーバー",
       "smtp_server_label": "SMTPサーバー",
       "port_label": "ポート",
+      "smtp_username_label": "SMTP ユーザー名",
+      "smtp_password_label": "SMTP パスワード",
       "save": "アカウントを保存",
       "delete": "アカウントを削除",
       "delete_confirm": "このアカウントを削除しますか?",
@@ -290,7 +303,7 @@
       "auto_load_remote_images": "リモート画像を読み込む",
       "hide_tips": "コンテキストヒントを非表示",
       "disable_notifications": "通知を無効化",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "バックグラウンドデーモン",
       "enable_split_pane": "分割ビュー",
       "split_pane_orientation": "分割ビューの向き",
       "split_pane_orientation_horizontal": "水平",
@@ -304,7 +317,10 @@
       "signature": "署名を編集",
       "signature_configured": "設定済み",
       "signature_not_configured": "未設定",
+      "mouse_support": "マウスサポート",
+      "show_original_on_reply": "返信時に元のメールを表示",
       "show_cc_bcc_by_default": "デフォルトでCC/BCCを表示",
+      "suggest_contacts_from_all_accounts": "すべてのアカウントから連絡先を候補表示",
       "on": "オン",
       "off": "オフ",
       "restart_required": "言語変更を適用するには再起動が必要です",

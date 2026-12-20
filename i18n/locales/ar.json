@@ -14,7 +14,9 @@
       "previous": "السابق",
       "loading": "جاري التحميل...",
       "error": "خطأ",
-      "success": "نجاح"
+      "success": "نجاح",
+      "logs": "السجلات",
+      "no_logs_yet": "لا توجد سجلات بعد"
     },
     "composer": {
       "title": "إنشاء بريد إلكتروني جديد",
@@ -34,6 +36,9 @@
       "forwarding_note": "إعادة توجيه «{subject}» من {from}. تُضاف أسفل نصك عند الإرسال.",
       "forwarding_no_subject": "(بلا موضوع)",
       "encrypt_smime": "تشفير البريد الإلكتروني (S/MIME)",
+      "sign_smime": "توقيع البريد الإلكتروني (S/MIME)",
+      "sign_pgp": "توقيع البريد الإلكتروني (PGP)",
+      "encrypt_pgp": "تشفير البريد الإلكتروني (PGP)",
       "send": "إرسال",
       "switchable": "قابل للتبديل",
       "enter_to_switch": "اضغط Enter للتبديل",
@@ -90,6 +95,8 @@
       "help_visual": "v: الوضع المرئي • d: حذف • a: أرشفة",
       "help_navigation": "j/k: التنقل • enter: فتح • r: تحديث",
       "threaded": "محادثات",
+      "unread_only": "غير المقروءة فقط",
+      "unread_only_partial": "غير المقروءة فقط، لم يتم تحميل البريد الأقدم",
       "search_title": "البحث في البريد",
       "searching": "جاري البحث...",
       "search_summary": {
@@ -126,6 +133,8 @@
       "settings": "الإعدادات",
       "marketplace": "متجر الإضافات",
       "drafts": "المسودات",
+      "section_mail": "البريد",
+      "section_tools": "الأدوات",
       "help": "استخدم {NavArrows} للتنقل، enter للاختيار، و{Quit} للخروج.",
       "unknown": "غير معروف",
       "account_count": {
@@ -135,7 +144,9 @@
         "many": "{count} حساباً",
         "other": "{count} حساب"
       },
-      "update_available": "تحديث متاح: {latest} (المثبت: {current}) — قم بتشغيل `matcha update` للترقية"
+      "update_available": "تحديث متاح: {latest} (المثبت: {current}) — قم بتشغيل `matcha update` للترقية",
+      "mouse_prompt": "تفعيل دعم الفأرة؟ (النقر والتمرير والتحديد بالفأرة) [y/n]",
+      "mouse_help": "اضغط y للتفعيل أو n للتعطيل. يمكنك تغيير ذلك لاحقًا من الإعدادات."
     },
     "folder_inbox": {
       "folders_title": "المجلدات",
@@ -173,6 +184,8 @@
       "imap_server_label": "خادم IMAP",
       "smtp_server_label": "خادم SMTP",
       "port_label": "المنفذ",
+      "smtp_username_label": "اسم مستخدم SMTP",
+      "smtp_password_label": "كلمة مرور SMTP",
       "save": "حفظ الحساب",
       "delete": "حذف الحساب",
       "delete_confirm": "حذف هذا الحساب؟",
@@ -305,7 +318,7 @@
       "auto_load_remote_images": "تحميل الصور الخارجية",
       "hide_tips": "إخفاء النصائح السياقية",
       "disable_notifications": "تعطيل الإشعارات",
-      "disable_daemon": "Background Daemon",
+      "disable_daemon": "الخدمة الخلفية",
       "enable_split_pane": "عرض مقسم",
       "split_pane_orientation": "اتجاه العرض المقسم",
       "split_pane_orientation_horizontal": "أفقي",
@@ -319,7 +332,10 @@
       "signature": "تعديل التوقيع",
       "signature_configured": "مكوّن",
       "signature_not_configured": "غير مكوّن",
+      "mouse_support": "دعم الفأرة",
+      "show_original_on_reply": "عرض الرسالة الأصلية عند الرد",
       "show_cc_bcc_by_default": "إظهار CC/BCC افتراضياً",
+      "suggest_contacts_from_all_accounts": "اقتراح جهات الاتصال من جميع الحسابات",
       "on": "تشغيل",
       "off": "إيقاف",
       "restart_required": "يتطلب إعادة التشغيل لتطبيق تغيير اللغة",
