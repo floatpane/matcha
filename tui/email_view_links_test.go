@@ -30,9 +30,10 @@ func TestOpenLinkKeyOffersLinksInPalette(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("o did nothing")
 	}
-	open, ok := cmd().(OpenPaletteMsg)
+	msg := cmd()
+	open, ok := msg.(OpenPaletteMsg)
 	if !ok {
-		t.Fatalf("o sent %T, want OpenPaletteMsg", cmd())
+		t.Fatalf("o sent %T, want OpenPaletteMsg", msg)
 	}
 	urls := make([]string, 0, len(open.Commands))
 	for _, c := range open.Commands {
@@ -52,7 +53,17 @@ func TestOpenLinkKeyWithoutLinksNotifies(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("o did nothing")
 	}
-	if _, ok := cmd().(InfoNotifyMsg); !ok {
-		t.Fatalf("o sent %T, want InfoNotifyMsg", cmd())
+	msg := cmd()
+	if _, ok := msg.(InfoNotifyMsg); !ok {
+		t.Fatalf("o sent %T, want InfoNotifyMsg", msg)
+	}
+}
+
+func TestLinksMsgListsLinks(t *testing.T) {
+	ev := NewEmailView(fetcher.Email{Body: "see https://example.com/", BodyMIMEType: "text/plain"}, 0, 80, 24, MailboxInbox, true)
+	msg := ev.LinksMsg()
+	open, ok := msg.(OpenPaletteMsg)
+	if !ok || len(open.Commands) != 1 || open.Commands[0].Title != "https://example.com/" {
+		t.Fatalf("LinksMsg = %+v", msg)
 	}
 }

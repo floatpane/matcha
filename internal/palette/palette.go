@@ -226,6 +226,11 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 				tui.PaletteCommand{Title: "Open in full screen", Keywords: "fullscreen full screen maximize expand", Action: func() tea.Msg { return tui.OpenFullscreenFromSplitMsg{} }},
 			)
 			if ev := fi.GetPreviewPane(); ev != nil {
+				if ev.HasLinks() {
+					cmds = append(cmds,
+						tui.PaletteCommand{Title: "Open link…", Keywords: "url browser web href preview", Action: ev.LinksMsg},
+					)
+				}
 				if ev.OffersRemoteImages() {
 					cmds = append(cmds,
 						tui.PaletteCommand{Title: "Load remote images", Keywords: "remote content privacy tracking preview", Action: func() tea.Msg { return tui.LoadRemoteImagesMsg{} }},

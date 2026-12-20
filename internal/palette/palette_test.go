@@ -364,3 +364,23 @@ func TestExportOffersPlainText(t *testing.T) {
 	}
 	t.Fatal("the export palette does not offer plain text")
 }
+
+func TestOpenLinkOfferedOnlyForEmailsThatHaveLinks(t *testing.T) {
+	openLink := func(v *tui.EmailView) *tui.PaletteCommand {
+		for _, c := range BuildCommands(v, nil, nil) {
+			if c.Title == "Open link…" {
+				return &c
+			}
+		}
+		return nil
+	}
+	plain := tui.NewEmailView(fetcher.Email{Body: "hi", BodyMIMEType: "text/plain"}, 0, 80, 24, tui.MailboxInbox, true)
+	if openLink(plain) != nil {
+		t.Fatal("the palette offers links for an email without any")
+	}
+	linked := tui.NewEmailView(fetcher.Email{Body: "see https://example.com/", BodyMIMEType: "text/plain"}, 0, 80, 24, tui.MailboxInbox, true)
+	c := openLink(linked)
+	if c == nil || c.Hint != "o" {
+		t.Fatalf("the palette's open link command = %+v, want one with hint o", c)
+	}
+}

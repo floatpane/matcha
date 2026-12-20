@@ -98,7 +98,8 @@ when the first page does not contain enough unread messages to fill the view.
 When viewing an email, the palette also includes:
 
 - **Open link…** (`o`) — lists the email's web links, each with its full address;
-  type to filter, `enter` opens the chosen one in the system's browser.
+  type to filter, `enter` opens the chosen one in the system's browser. Also
+  offered for the email in the split preview.
 - **Load remote images** — fetches remote content for the current message only.
 - **Export as…** — opens a second palette to choose the format, then exports the
   email with full headers and metadata. Opens a system save dialog on macOS, or

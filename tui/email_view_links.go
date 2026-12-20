@@ -12,7 +12,7 @@ import (
 
 var (
 	// osc8Open is the start of a terminal hyperlink, its target captured.
-	osc8Open = regexp.MustCompile("\x1b\\]8;[^;\x07\x1b]*;([^\x07\x1b]+)(?:\x07|\x1b\\\\)")
+	osc8Open = regexp.MustCompile(`\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]+)(?:\x07|\x1b\\)`)
 	// webURL is a web address written out in text.
 	webURL = regexp.MustCompile("https?://[^\\s<>\"'`]+")
 )
@@ -44,17 +44,23 @@ func bodyLinks(text string) []string {
 	return links
 }
 
-// openLinkCmd offers the email's links in the palette, where the user sees
-// the whole address before opening it.
+// openLinkCmd offers the email's links in the palette (see LinksMsg).
 func (m *EmailView) openLinkCmd() tea.Cmd {
+	msg := m.LinksMsg()
+	return func() tea.Msg { return msg }
+}
+
+// LinksMsg opens the palette on the email's links, where the user sees the
+// whole address before opening it, or says the email has none.
+func (m *EmailView) LinksMsg() tea.Msg {
 	if len(m.links) == 0 {
-		return func() tea.Msg { return InfoNotifyMsg{Message: "This email has no links", Duration: 3} }
+		return InfoNotifyMsg{Message: "This email has no links", Duration: 3}
 	}
 	cmds := make([]PaletteCommand, len(m.links))
 	for i, u := range m.links {
 		cmds[i] = PaletteCommand{Title: u, Action: func() tea.Msg { return OpenLinkMsg{URL: u} }}
 	}
-	return func() tea.Msg { return OpenPaletteMsg{Commands: cmds} }
+	return OpenPaletteMsg{Commands: cmds}
 }
 
 // HasLinks reports whether the email's body has web links to open.
