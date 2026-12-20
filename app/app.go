@@ -3048,6 +3048,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case tui.OpenEmailInBrowserMsg:
 		return m, exportcmd.OpenEmailInBrowserCmd(m.config, msg.Email, msg.Account, msg.Folder)
 
+	case tui.OpenLinkMsg:
+		return m, exportcmd.OpenURLCmd(msg.URL)
+
 	case tui.EmailOpenedInBrowserMsg:
 		if msg.Err != nil {
 			return m, m.showErrorCmd(fmt.Sprintf("Failed to open in browser: %v", msg.Err))

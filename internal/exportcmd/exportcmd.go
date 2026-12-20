@@ -3,6 +3,7 @@ package exportcmd
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -281,5 +282,33 @@ func OpenEmailInBrowserCmd(cfg *config.Config, email fetcher.Email, accountID, f
 		}
 
 		return tui.EmailOpenedInBrowserMsg{Err: nil}
+	}
+}
+
+// OpenURLCmd opens a web link from an email in the system's browser. Only
+// http and https links are opened, and never through a shell: the link
+// comes from the email's sender.
+func OpenURLCmd(link string) tea.Cmd {
+	return func() tea.Msg {
+		u, err := url.Parse(link)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return tui.EmailOpenedInBrowserMsg{Err: fmt.Errorf("not a web link: %q", link)}
+		}
+		var cmd *exec.Cmd
+		switch runtime.GOOS {
+		case goosDarwin:
+			cmd = exec.Command("open", u.String()) //nolint:noctx
+		case goosLinux:
+			cmd = exec.Command("xdg-open", u.String()) //nolint:noctx
+		case goosWindows:
+			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u.String()) //nolint:noctx
+		default:
+			return tui.EmailOpenedInBrowserMsg{Err: fmt.Errorf("unsupported OS: %s", runtime.GOOS)}
+		}
+		if err := cmd.Start(); err != nil {
+			return tui.EmailOpenedInBrowserMsg{Err: err}
+		}
+		go cmd.Wait() //nolint:errcheck
+		return tui.EmailOpenedInBrowserMsg{}
 	}
 }

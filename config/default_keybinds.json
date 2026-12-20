@@ -28,6 +28,7 @@
     "archive": "a",
     "toggle_images": "i",
     "load_remote_images": "I",
+    "open_link": "o",
     "rsvp_accept": "1",
     "rsvp_decline": "2",
     "rsvp_tentative": "3",

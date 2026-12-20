@@ -164,6 +164,10 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 			tui.PaletteCommand{Title: "Toggle CC/BCC fields", Keywords: "cc bcc carbon copy blind show hide", Action: func() tea.Msg { return tui.ToggleCcBccMsg{} }},
 		)
 	case *tui.EmailView:
+		openLinkKey := kb.Email.OpenLink
+		if openLinkKey == "" {
+			openLinkKey = "o"
+		}
 		loadRemoteImagesKey := kb.Email.LoadRemoteImages
 		if loadRemoteImagesKey == "" {
 			loadRemoteImagesKey = "I"
@@ -175,6 +179,11 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 			tui.PaletteCommand{Title: "Delete email", Hint: kb.Email.Delete, Keywords: "trash remove", Action: KeyAction(kb.Email.Delete)},
 			tui.PaletteCommand{Title: "Toggle images", Hint: kb.Email.ToggleImages, Keywords: "pictures show hide", Action: KeyAction(kb.Email.ToggleImages)},
 		)
+		if v.HasLinks() {
+			cmds = append(cmds,
+				tui.PaletteCommand{Title: "Open link…", Hint: openLinkKey, Keywords: "url browser web href", Action: KeyAction(openLinkKey)},
+			)
+		}
 		if v.OffersRemoteImages() {
 			cmds = append(cmds,
 				tui.PaletteCommand{Title: "Load remote images", Hint: loadRemoteImagesKey, Keywords: "remote content privacy tracking", Action: KeyAction(loadRemoteImagesKey)},
@@ -217,6 +226,11 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 				tui.PaletteCommand{Title: "Open in full screen", Keywords: "fullscreen full screen maximize expand", Action: func() tea.Msg { return tui.OpenFullscreenFromSplitMsg{} }},
 			)
 			if ev := fi.GetPreviewPane(); ev != nil {
+				if ev.HasLinks() {
+					cmds = append(cmds,
+						tui.PaletteCommand{Title: "Open link…", Keywords: "url browser web href preview", Action: ev.LinksMsg},
+					)
+				}
 				if ev.OffersRemoteImages() {
 					cmds = append(cmds,
 						tui.PaletteCommand{Title: "Load remote images", Keywords: "remote content privacy tracking preview", Action: func() tea.Msg { return tui.LoadRemoteImagesMsg{} }},
