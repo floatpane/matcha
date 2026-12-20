@@ -61,6 +61,7 @@ type EmailKeys struct {
 	Archive          string `json:"archive"`
 	ToggleImages     string `json:"toggle_images"`
 	LoadRemoteImages string `json:"load_remote_images"`
+	OpenLink         string `json:"open_link"`
 	RsvpAccept       string `json:"rsvp_accept"`
 	RsvpDecline      string `json:"rsvp_decline"`
 	RsvpTentative    string `json:"rsvp_tentative"`
@@ -152,6 +153,7 @@ func ValidateKeybinds(kb KeybindsConfig) []string {
 			"archive":            kb.Email.Archive,
 			"toggle_images":      kb.Email.ToggleImages,
 			"load_remote_images": kb.Email.LoadRemoteImages,
+			"open_link":          kb.Email.OpenLink,
 			"rsvp_accept":        kb.Email.RsvpAccept,
 			"rsvp_decline":       kb.Email.RsvpDecline,
 			"rsvp_tentative":     kb.Email.RsvpTentative,

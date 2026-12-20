@@ -80,6 +80,7 @@ type EmailView struct {
 	remoteBody          *view.RenderedBody
 	remoteFailed        []string // remote image URLs the last load could not show
 	remoteImageCount    int      // remote images the body refers to
+	links               []string // the body's web links (see bodyLinks)
 	renderedProtocol    view.ImageProtocol
 	resizedWhileLoading bool // the loading images were sized for an old viewport
 	isSMIME             bool
@@ -603,6 +604,9 @@ func (m *EmailView) handleEmailBodyKey(msg tea.KeyPressMsg) (bool, func() (tea.M
 			cmd := m.autoLoadRemoteImagesCmd()
 			return true, func() (tea.Model, tea.Cmd) { return m, cmd }
 		}
+	case openLinkKey():
+		cmd := m.openLinkCmd()
+		return true, func() (tea.Model, tea.Cmd) { return m, cmd }
 	case m.loadRemoteImagesKey():
 		if m.canLoadRemoteImages() {
 			cmd := m.requestRemoteImages()
@@ -728,14 +732,18 @@ func (m *EmailView) regenerateBody() {
 	if m.isPatch {
 		if patchBody, ok := view.RenderPatchBody(m.email.Body, m.email.BodyMIMEType, m.email.Subject, m.email.From, width); ok {
 			m.imagePlacements = nil
-			m.viewport.SetContent(wrapBodyToWidth(applyBodyTransform(patchBody, m.email), width) + "\n")
+			patchBody = applyBodyTransform(patchBody, m.email)
+			m.links = bodyLinks(patchBody)
+			m.viewport.SetContent(wrapBodyToWidth(patchBody, width) + "\n")
 			return
 		}
 	}
 	rendered := m.renderedBody()
 	m.renderedProtocol = view.ActiveImageProtocol()
 	m.remoteImageCount = rendered.RemoteImages
-	wrapped := wrapBodyToWidth(applyBodyTransform(rendered.Text, m.email), width)
+	body := applyBodyTransform(rendered.Text, m.email)
+	m.links = bodyLinks(body)
+	wrapped := wrapBodyToWidth(body, width)
 	text, placements := rendered.Finalize(wrapped)
 	m.imagePlacements = placements
 	m.viewport.SetContent(text + "\n")
