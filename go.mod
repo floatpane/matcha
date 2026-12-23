@@ -33,7 +33,6 @@ require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/wagslane/go-password-validator v0.3.0
 	github.com/yuin/goldmark v1.4.13
-	github.com/yuin/goldmark/v2 v2.2.0
 	github.com/yuin/gopher-lua v1.1.2
 	github.com/zalando/go-keyring v0.2.9
 	go.mozilla.org/pkcs7 v0.10.0
