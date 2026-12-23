@@ -87,3 +87,26 @@ func TestLoadKeybindsFromDir_ParsesCustom(t *testing.T) {
 		t.Errorf("expected composer.undo_send=u, got %q", Keybinds.Composer.UndoSend)
 	}
 }
+
+func TestLoadKeybindsFromDir_ShiftedLetter(t *testing.T) {
+	orig := Keybinds
+	t.Cleanup(func() { Keybinds = orig })
+
+	dir := t.TempDir()
+	custom := `{"email":{"reply_all":"shift+r"},"composer":{"prev_field":"shift+tab"}}`
+	if err := os.WriteFile(filepath.Join(dir, "keybinds.json"), []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadKeybindsFromDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := Keybinds.Email.ReplyAll; got != "R" {
+		t.Errorf("reply_all = %q, want R", got)
+	}
+	if got := Keybinds.Composer.PrevField; got != "shift+tab" {
+		t.Errorf("prev_field = %q, want shift+tab", got)
+	}
+	if got := Keybinds.Email.Forward; got != "f" {
+		t.Errorf("forward = %q, want the default f", got)
+	}
+}

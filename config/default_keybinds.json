@@ -22,7 +22,7 @@
   },
   "email": {
     "reply": "r",
-    "reply_all": "shift+r",
+    "reply_all": "R",
     "forward": "f",
     "delete": "d",
     "archive": "a",

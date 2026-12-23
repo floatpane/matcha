@@ -37,7 +37,7 @@ Plain text, not encrypted. Edit with any text editor. Restart matcha to apply ch
   },
   "email": {
     "reply": "r",
-    "reply_all": "shift+r",
+    "reply_all": "R",
     "forward": "f",
     "delete": "d",
     "archive": "a",
@@ -153,6 +153,7 @@ Standard [bubbletea](https://charm.land/bubbletea) key strings:
 | Form              | Examples                          |
 | ----------------- | --------------------------------- |
 | Single character  | `a`, `1`, `?`                     |
+| Shifted letter    | `R` (or `shift+r`)                |
 | Modifier + key    | `ctrl+c`, `ctrl+e`, `shift+tab`   |
 | Named key         | `enter`, `esc`, `tab`, `space`    |
 | Arrow             | `up`, `down`, `left`, `right`     |

@@ -123,7 +123,7 @@ func (m *EmailView) actionEntries() []helpEntry {
 	kb := config.Keybinds
 	entries := []helpEntry{
 		helpItem(emailReplyIcon, kbKey(kb.Email.Reply, "r"), "reply"),
-		helpItem(emailForwardIcon, kbKey(kb.Email.ReplyAll, "shift+r"), "reply all"),
+		helpItem(emailForwardIcon, kbKey(kb.Email.ReplyAll, "R"), "reply all"),
 		helpItem(emailForwardIcon, kbKey(kb.Email.Forward, "f"), "forward"),
 		helpItem(emailDeleteIcon, kbKey(kb.Email.Delete, "d"), "delete"),
 		helpItem(emailArchiveIcon, kbKey(kb.Email.Archive, "a"), "archive"),

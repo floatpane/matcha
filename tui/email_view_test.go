@@ -1457,3 +1457,15 @@ func TestEmailViewActionsCarryItsFolder(t *testing.T) {
 		t.Fatalf("download = %+v, want folder Trash", dl)
 	}
 }
+
+func TestShiftRRepliesAll(t *testing.T) {
+	setKeybinds(t, func(_ *config.KeybindsConfig) {})
+
+	_, cmd := emailViewWithAttachment().Update(tea.KeyPressMsg{Code: 'r', ShiftedCode: 'R', Text: "R", Mod: tea.ModShift})
+	if cmd == nil {
+		t.Fatal("shift+r did nothing")
+	}
+	if msg, ok := cmd().(ReplyAllEmailMsg); !ok {
+		t.Errorf("shift+r sent %T, want ReplyAllEmailMsg", msg)
+	}
+}

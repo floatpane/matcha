@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"log"
+	"regexp"
 	"sync"
 
 	keybind "github.com/floatpane/go-keybind"
@@ -15,6 +17,10 @@ const keyDelete = "delete" // used in ValidateKeybinds action map keys
 var defaultKeybindsJSON []byte
 
 var keybindsMu sync.Mutex
+
+// Must stay above Keybinds, whose initializer needs it through UnmarshalJSON,
+// a dependency the compiler can't see.
+var shiftedLetter = regexp.MustCompile(`"shift\+\p{L}"`)
 
 // Keybinds is the active keybind configuration. Initialized to defaults at
 // package init; overwritten by LoadKeybindsFromDir when config is loaded.
@@ -28,6 +34,16 @@ type KeybindsConfig struct {
 	Composer ComposerKeys `json:"composer"`
 	Folder   FolderKeys   `json:"folder"`
 	Drafts   DraftsKeys   `json:"drafts"`
+}
+
+// UnmarshalJSON reads "shift+r" as "R", since Bubble Tea reports a shifted
+// letter as the text it types.
+func (kb *KeybindsConfig) UnmarshalJSON(data []byte) error {
+	type plain KeybindsConfig
+	data = shiftedLetter.ReplaceAllFunc(data, func(m []byte) []byte {
+		return bytes.ToUpper(bytes.Replace(m, []byte("shift+"), nil, 1))
+	})
+	return json.Unmarshal(data, (*plain)(kb))
 }
 
 type GlobalKeys struct {
