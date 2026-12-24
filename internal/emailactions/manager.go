@@ -266,7 +266,7 @@ func (m *Manager) shows(folderName string) bool {
 func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string) (*emailstore.PendingAction, string) {
 	folderSnap := m.store.CloneFolder(folderName)
 
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
+	unread := m.decrementFolderUnread(folderName, msg.AccountID, []uint32{msg.UID})
 	if m.shows(folderName) {
 		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
 	}
@@ -288,7 +288,7 @@ func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string
 func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName string) (*emailstore.PendingAction, string) {
 	folderSnap := m.store.CloneFolder(folderName)
 
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
+	unread := m.decrementFolderUnread(folderName, msg.AccountID, []uint32{msg.UID})
 	if m.shows(folderName) {
 		m.store.RemoveEmailFromStores(msg.UID, msg.AccountID)
 	}
@@ -331,7 +331,7 @@ func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName st
 func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
 	folderSnap := m.store.CloneFolder(folderName)
 
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
+	unread := m.decrementFolderUnread(folderName, msg.AccountID, msg.UIDs)
 	if m.shows(folderName) {
 		for _, uid := range msg.UIDs {
 			m.store.RemoveEmailFromStores(uid, msg.AccountID)
@@ -358,7 +358,7 @@ func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folde
 func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
 	folderSnap := m.store.CloneFolder(folderName)
 
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
+	unread := m.decrementFolderUnread(folderName, msg.AccountID, msg.UIDs)
 	if m.shows(folderName) {
 		for _, uid := range msg.UIDs {
 			m.store.RemoveEmailFromStores(uid, msg.AccountID)
@@ -507,9 +507,16 @@ func (m *Manager) BatchMoveEmailsCmd(jobID string, uids []uint32, accountID, sou
 	}
 }
 
-// decrementFolderUnreadForRemoved takes the unread emails among uids off the
+// MarkEmailAsRead updates the folder count before the store loses the
+// message's unread flag. A repeated open then leaves the count alone.
+func (m *Manager) MarkEmailAsRead(folderName, accountID string, uid uint32) {
+	m.decrementFolderUnread(folderName, accountID, []uint32{uid})
+	m.store.MarkEmailAsReadInStores(uid, accountID, folderName)
+}
+
+// decrementFolderUnread takes the unread emails among uids off the
 // folder's counter and returns how many there were.
-func (m *Manager) decrementFolderUnreadForRemoved(folderName, accountID string, uids []uint32) int {
+func (m *Manager) decrementFolderUnread(folderName, accountID string, uids []uint32) int {
 	if m.folderInbox == nil || len(uids) == 0 || m.store == nil {
 		return 0
 	}

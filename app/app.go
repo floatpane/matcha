@@ -590,7 +590,12 @@ func (m *Model) folderName() string {
 func (m *Model) updateSubordinates() {
 	m.actionManager.UpdateDependencies(emailactions.Dependencies{Service: m.service, Config: m.config})
 	m.actionManager.UpdateStore(m.store)
-	m.actionManager.SetFolderInbox(m.folderInbox)
+	// A typed nil would make the manager think a sidebar is available.
+	if m.folderInbox == nil {
+		m.actionManager.SetFolderInbox(nil)
+	} else {
+		m.actionManager.SetFolderInbox(m.folderInbox)
+	}
 	m.pluginBridge.SetConfig(m.config)
 	m.pluginBridge.SetFolderInbox(m.folderInbox)
 }
@@ -1142,7 +1147,7 @@ func (m *Model) markEmailReadAndQueue(accountID string, uid uint32, folder strin
 	if skip {
 		return nil
 	}
-	m.store.MarkEmailAsReadInStores(uid, accountID, folder)
+	m.actionManager.MarkEmailAsRead(folder, accountID, uid)
 	listCmd := m.markInboxRowRead(uid, accountID)
 	account := m.config.GetAccountByID(accountID)
 	if account != nil {
@@ -2671,17 +2676,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			return m, nil
 		}
-		var markReadCmd tea.Cmd
 		pluginSuppressed := m.plugins != nil && m.plugins.TakeAutoReadSuppressed()
-		if !email.IsRead && !pluginSuppressed {
-			m.store.MarkEmailAsReadInStores(msg.UID, msg.AccountID, bodyFolder)
-			rowCmd := m.markInboxRowRead(msg.UID, msg.AccountID)
-			account := m.config.GetAccountByID(msg.AccountID)
-			if account != nil {
-				markReadCmd = fetchcmd.MarkEmailAsReadCmd(account, msg.UID, msg.AccountID, bodyFolder)
-			}
-			markReadCmd = tea.Batch(rowCmd, markReadCmd)
-		}
+		markReadCmd := m.markEmailReadAndQueue(msg.AccountID, msg.UID, bodyFolder, pluginSuppressed || email.IsRead)
 		emailIndex := m.store.GetEmailIndex(msg.UID, msg.AccountID)
 		sz := m.currentWindowSize()
 		emailView := tui.NewEmailView(*email, emailIndex, sz.Width, sz.Height, msg.Mailbox, m.config.DisableImages)

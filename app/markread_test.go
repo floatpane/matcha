@@ -108,6 +108,38 @@ func TestSplitViewMarksOnlyUnreadEmailsRead(t *testing.T) {
 	}
 }
 
+func TestOpenThenArchiveUpdatesFolderUnreadOnce(t *testing.T) {
+	for _, view := range []string{"split", "fullscreen"} {
+		t.Run(view, func(t *testing.T) {
+			unread := fetcher.Email{UID: 5, AccountID: "acct", Subject: "unread"}
+			m := newMarkReadModel(t, []fetcher.Email{unread})
+			m.config.EnableSplitPane = view == "split"
+			m.folderInbox.SetUnreadCounts(map[string]int{"INBOX": 2, "Trash": 1})
+			checkCounts := func(step string) {
+				t.Helper()
+				counts := m.folderInbox.GetUnreadCountsCopy()
+				if counts["INBOX"] != 1 || counts["Trash"] != 1 {
+					t.Fatalf("after %s: unread counts = %v, want INBOX 1 and Trash 1", step, counts)
+				}
+			}
+
+			if m.config.EnableSplitPane {
+				msg := tui.ViewEmailMsg{UID: 5, AccountID: "acct", Folder: "INBOX", Email: &unread}
+				m.Update(msg)
+				checkCounts("opening")
+				// A second view event can carry the same stale unread snapshot.
+				m.Update(msg)
+				checkCounts("reopening")
+			} else {
+				m.Update(tui.EmailBodyFetchedMsg{UID: 5, AccountID: "acct", Folder: "INBOX", Body: "hello"})
+				checkCounts("opening")
+			}
+			m.Update(tui.ArchiveEmailMsg{UID: 5, AccountID: "acct", Folder: "INBOX"})
+			checkCounts("archiving")
+		})
+	}
+}
+
 func TestSuppressedAutoReadLeavesTheEmailUnread(t *testing.T) {
 	unread := fetcher.Email{UID: 5, AccountID: "acct", Subject: "unread"}
 	m := newMarkReadModel(t, []fetcher.Email{unread})

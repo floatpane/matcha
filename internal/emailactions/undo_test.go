@@ -79,6 +79,22 @@ func TestUndoAfterFolderSwitchKeepsCurrentFolder(t *testing.T) {
 	}
 }
 
+func TestMarkReadPersistsOneAccountDelta(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(emailstore.WaitForBackgroundWrites)
+	deltas := stubUnreadCache(t)
+	mgr, _ := newCounterManager([]fetcher.Email{
+		{UID: 1, AccountID: "acct-a"},
+		{UID: 1, AccountID: "acct-b"},
+	}, 2)
+
+	mgr.MarkEmailAsRead(emailstore.FolderInbox, "acct-b", 1)
+	mgr.MarkEmailAsRead(emailstore.FolderInbox, "acct-b", 1)
+	if len(*deltas) != 1 || (*deltas)[0] != (unreadDelta{"acct-b", emailstore.FolderInbox, -1}) {
+		t.Fatalf("deltas = %+v", *deltas)
+	}
+}
+
 // Deleting an unread email must persist only this account's delta, not the
 // folder inbox's merged folder list and summed counts.
 func TestDeletePersistsPerAccountUnreadDelta(t *testing.T) {
