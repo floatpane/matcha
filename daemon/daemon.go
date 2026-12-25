@@ -189,7 +189,7 @@ func (d *Daemon) Run() error {
 	// closes the listener and unblocks Serve.
 	serveCtx, serveCancel := context.WithCancel(context.Background())
 	go func() {
-		if err := d.server.Serve(serveCtx, listener); err != nil {
+		if err := d.server.Serve(serveCtx, clientListener{listener}); err != nil {
 			log.Printf("daemon: serve error: %v", err)
 		}
 	}()
@@ -481,13 +481,10 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	copy(accounts, d.config.Accounts)
 	d.mu.RUnlock()
 
-	for _, acct := range accounts {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
+	if ctx.Err() != nil {
+		return
+	}
+	syncInbox := func(acct config.Account) {
 		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
 			AccountID: acct.ID,
 			Folder:    inboxFolder,
@@ -502,7 +499,7 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 				Folder:    inboxFolder,
 				Error:     err.Error(),
 			})
-			continue
+			return
 		}
 
 		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
@@ -514,6 +511,12 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 			d.announceNewMail(&acct, inboxFolder, arrived)
 		}
 	}
+	// Side by side: a server that hangs must not hold up the other accounts.
+	var syncs sync.WaitGroup
+	for _, acct := range accounts {
+		syncs.Go(func() { syncInbox(acct) })
+	}
+	syncs.Wait()
 }
 
 // watchInboxes makes the IMAP IDLE watchers cover the INBOX of every account

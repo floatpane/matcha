@@ -91,7 +91,7 @@ func serveDaemon(t *testing.T, d *Daemon) *daemonrpc.Conn {
 		t.Fatalf("listen: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = d.server.Serve(ctx, l) }()
+	go func() { _ = d.server.Serve(ctx, clientListener{l}) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = l.Close()
