@@ -351,6 +351,11 @@ func (a *Account) GetSMTPPassword() string {
 	return a.Password
 }
 
+// IsIMAP reports whether the account uses IMAP, the default protocol.
+func (a *Account) IsIMAP() bool {
+	return a.Protocol == "" || a.Protocol == "imap"
+}
+
 // GetFetchEmail returns the configured fetch identity, falling back to Email.
 func (a *Account) GetFetchEmail() string {
 	if a.FetchEmail != "" {
