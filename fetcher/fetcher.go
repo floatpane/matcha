@@ -521,7 +521,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 		}
 		if err := c.Authenticate(newXOAuth2Client(account.Email, token)); err != nil {
 			c.Close() //nolint:errcheck,gosec
-			return nil, fmt.Errorf("XOAUTH2 authentication failed: %w", err)
+			return nil, fmt.Errorf("XOAUTH2 %w: %w", errLogin, err)
 		}
 	} else {
 		password := account.ResolvePassword()
@@ -531,7 +531,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 		}
 		if err := c.Login(account.Email, password).Wait(); err != nil {
 			c.Close() //nolint:errcheck,gosec
-			return nil, fmt.Errorf("authentication error: %w", err)
+			return nil, fmt.Errorf("%w: %w", errLogin, err)
 		}
 	}
 

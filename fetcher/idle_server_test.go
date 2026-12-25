@@ -24,6 +24,9 @@ type fakeIdleServer struct {
 	current *fakeIdleConn
 	conns   atomic.Int32
 	idling  chan struct{}
+	// failLogins are the replies to the next LOGINs, "" dropping the
+	// connection instead. Logins succeed once they are used up.
+	failLogins []string
 }
 
 type fakeIdleConn struct {
@@ -185,6 +188,17 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 		case "CAPABILITY":
 			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS IDLE")
 			write("%s OK CAPABILITY completed", tag)
+		case "LOGIN":
+			s.mu.Lock()
+			reply := "OK LOGIN completed"
+			if len(s.failLogins) > 0 {
+				reply, s.failLogins = s.failLogins[0], s.failLogins[1:]
+			}
+			s.mu.Unlock()
+			if reply == "" {
+				return
+			}
+			write("%s %s", tag, reply)
 		case "SELECT":
 			s.mu.Lock()
 			exists, uidNext := s.exists, s.uidNext

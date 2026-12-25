@@ -726,8 +726,8 @@ func (m *Model) listenForEvents() tea.Cmd {
 }
 
 // forgetDirectWatches makes the next watchFolder restart every direct IDLE
-// connection. They keep a copy of the account settings, and one that hit an
-// authentication error has stopped for good.
+// connection. They keep a copy of the account settings, and one whose login
+// was refused waits a long time before it tries again.
 func (m *Model) forgetDirectWatches() {
 	for id := range m.directWatch {
 		m.directWatch[id] = staleWatch
