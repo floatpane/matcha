@@ -268,6 +268,61 @@ func TestSearchFiltersBySubject(t *testing.T) {
 	}
 }
 
+// TestSearchFindsPlainWordsAnywhere: a plain word was only looked for in the
+// body.
+func TestSearchFindsPlainWordsAnywhere(t *testing.T) {
+	root := makeMaildir(t)
+	t0 := time.Now()
+	dropMessage(t, root, "k1.host", "alpha report", "numbers inside", t0)
+	dropMessage(t, root, "k2.host", "beta notice", "the alpha numbers", t0.Add(time.Hour))
+	p := newProvider(t, root)
+	for query, want := range map[string]string{
+		"alpha":          "beta notice,alpha report",
+		"alpha report":   "alpha report",
+		"ALICE beta":     "beta notice",
+		"me@local":       "beta notice,alpha report",
+		"body:alpha":     "beta notice",
+		`"beta numbers"`: "",
+	} {
+		results, err := p.Search(context.Background(), "INBOX", backend.ParseSearchQuery(query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := joinedSubjects(results); got != want {
+			t.Errorf("search %q found %q, want %q", query, got, want)
+		}
+	}
+}
+
+func TestSearchHonoursSizeAndLimit(t *testing.T) {
+	root := makeMaildir(t)
+	t0 := time.Now()
+	dropMessage(t, root, "k1.host", "oldest", "x", t0.Add(-2*time.Hour))
+	dropMessage(t, root, "k2.host", "large", strings.Repeat("x", 5000), t0.Add(-time.Hour))
+	dropMessage(t, root, "k3.host", "newest", "x", t0)
+	p := newProvider(t, root)
+	for want, query := range map[string]backend.SearchQuery{
+		"large":        {LargerThan: 5000},
+		"newest,large": {Limit: 2},
+	} {
+		results, err := p.Search(context.Background(), "INBOX", query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := joinedSubjects(results); got != want {
+			t.Errorf("search %+v found %q, want %q", query, got, want)
+		}
+	}
+}
+
+func joinedSubjects(emails []backend.Email) string {
+	list := make([]string, len(emails))
+	for i, e := range emails {
+		list[i] = e.Subject
+	}
+	return strings.Join(list, ",")
+}
+
 func TestCapabilitiesReflectsArchivePresence(t *testing.T) {
 	root := makeMaildir(t)
 	pNoArchive := newProvider(t, root)

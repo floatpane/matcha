@@ -11,7 +11,7 @@ Matcha provides comprehensive tools for managing your emails directly from the t
 - **⚡ Smart Caching**: Instant inbox display with background refresh for optimal performance.
 - **🔄 Real-time Refresh**: Manually refresh your inbox at any time with a single keypress.
 - **♾️ Infinite Scroll**: Automatically loads more emails as you scroll through your inbox.
-- **🔍 Search & Filter**: Built-in filtering to quickly find emails by subject, sender, or content.
+- **🔍 Search & Filter**: Built-in filtering to quickly find emails by subject, sender, recipient, or content. See [Search](/usage#search).
 
 ## Rich Email Viewing
 

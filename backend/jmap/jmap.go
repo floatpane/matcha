@@ -297,6 +297,7 @@ func buildSearchFilter(mboxID jmapclient.ID, query backend.SearchQuery) *email.F
 	if query.Body != "" {
 		f.Body = query.Body
 	}
+	f.Text = searchText(query.Text)
 	if !query.Since.IsZero() {
 		f.After = &query.Since
 	}
@@ -307,6 +308,21 @@ func buildSearchFilter(mboxID jmapclient.ID, query backend.SearchQuery) *email.F
 		f.MinSize = uint64(query.LargerThan)
 	}
 	return f
+}
+
+// searchText joins terms for the "text" filter, which wants every word of it to
+// match. A term with spaces or quotes has to be quoted (RFC 8621, section
+// 4.4.1); the others are not, as the server may find "invoices" for "invoice".
+func searchText(terms []string) string {
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `'`, `\'`)
+	quoted := make([]string, len(terms))
+	for i, term := range terms {
+		quoted[i] = term
+		if strings.ContainsAny(term, " \t\"'\\") {
+			quoted[i] = `"` + escape.Replace(term) + `"`
+		}
+	}
+	return strings.Join(quoted, " ")
 }
 
 func searchLimit(query backend.SearchQuery) uint32 {
