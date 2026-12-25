@@ -309,7 +309,7 @@ func TestNotificationsFitNarrowScreens(t *testing.T) {
 func TestReturningViewReceivesCurrentSize(t *testing.T) {
 	m := newTestModel(t)
 	back := &recordingView{}
-	m.current = &recordingView{}
+	m.current = tui.NewFilePicker(t.TempDir())
 	m.previousModel = back
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.Update(tui.RestoreViewMsg{})
@@ -1105,7 +1105,7 @@ func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
 		t.Fatal("the reader did not start loading its remote images")
 	}
 	// Parked as the file pickers park the screen they cover.
-	m.previousModel, m.current = reader, &recordingView{}
+	m.previousModel, m.current = reader, tui.NewFilePicker(t.TempDir())
 	m.Update(load())
 	m.Update(tui.RestoreViewMsg{})
 	if m.current != tea.Model(reader) {

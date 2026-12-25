@@ -281,16 +281,7 @@ func TestEmailIsNotSentWithoutADraft(t *testing.T) {
 	fake := newFakeService(true)
 	useSlowService(t, fake)()
 	m := newConfiguredModel(t)
-	dir, err := config.GetCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "drafts.json"), []byte("{damaged"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	breakDrafts(t)
 	composer := newEmail(m)
 	finishSend(t, m, startSend(t, m, composer))
 
@@ -324,7 +315,7 @@ func TestFailedUndoDoesNotRestoreTheComposer(t *testing.T) {
 	useFreshHome(t)
 	m := newConfiguredModel(t)
 	composer := tui.NewComposerWithAccounts(m.config.Accounts, "acct", "you@example.com", "Hi", "Body", true)
-	m.previousModel = composer
+	m.sentFrom = composer
 	m.current = m.newHomeMenu()
 	m.service = failingCancelService{}
 	m.pendingJobID = "job"
@@ -344,7 +335,7 @@ func TestFailedUndoDoesNotRestoreTheComposer(t *testing.T) {
 	if strings.Contains(toast, "Failed to send") || !strings.Contains(toast, "may have already been sent") {
 		t.Fatalf("toast = %q, want it to say the email may have already been sent", toast)
 	}
-	if m.sendNotice != "" || m.previousModel != nil {
-		t.Errorf("state left behind: notice %q, previous model %T", m.sendNotice, m.previousModel)
+	if m.sendNotice != "" || m.sentFrom != nil {
+		t.Errorf("state left behind: notice %q, composer %T", m.sendNotice, m.sentFrom)
 	}
 }
