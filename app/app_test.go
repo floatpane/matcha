@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -121,6 +122,98 @@ func TestUnlockAppliesTheSavedSettings(t *testing.T) {
 	if got := plugins.AllSettingValues()["demo"]["greeting"]; got != "hello" {
 		t.Errorf("after the unlock the plugin setting is %v, want the saved hello", got)
 	}
+}
+
+// TestUnlockReportsABrokenConfig: the sign-in form came up without a word,
+// and signing in replaced the file.
+func TestUnlockReportsABrokenConfig(t *testing.T) {
+	useFreshHome(t)
+	dir, err := config.GetConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"accounts": [],}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(nil, nil, nil, false, nil, nil)
+	m.SetPasswordPrompt()
+	m.Update(tea.WindowSizeMsg{Width: 400, Height: 30}) // room for the path of a temporary file
+
+	m.Update(tui.PasswordVerifiedMsg{})
+	if _, ok := m.current.(*tui.PasswordPrompt); !ok {
+		t.Fatalf("the unlock went on to %T with a config that cannot be loaded", m.current)
+	}
+	if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, path) {
+		t.Fatalf("the screen does not say that %s is broken:\n%s", path, screen)
+	}
+}
+
+// TestSignInKeepsTheSettings: signing in without an account so far started a
+// new config, which replaced the theme, the mailing lists and so on.
+func TestSignInKeepsTheSettings(t *testing.T) {
+	signIn := func(t *testing.T, m *Model, want *config.Config) {
+		t.Helper()
+		m.Update(tui.Credentials{Provider: "gmail", Name: "Me", Host: "me@example.com", Password: "secret"})
+		got, err := config.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Accounts) != 1 {
+			t.Fatalf("%d accounts after the sign-in, want 1", len(got.Accounts))
+		}
+		got.Accounts = nil
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("settings after the sign-in = %+v, want %+v", got, want)
+		}
+	}
+
+	t.Run("of a config without accounts", func(t *testing.T) {
+		useFreshHome(t)
+		keyring.MockInit()
+		setMouse(t, nil)
+		on := true
+		saved := &config.Config{
+			Theme:             "Rose",
+			HasSeenSetupGuide: true,
+			MouseEnabled:      &on,
+			MailingLists:      []config.MailingList{{Name: "Team", Addresses: []string{"team@example.com"}}},
+			PluginSettings:    map[string]map[string]any{"demo": {"greeting": "hello"}},
+		}
+		if err := config.SaveConfig(saved); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := NewModel(cfg, nil, nil, false, nil, nil)
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		if got := m.View().MouseMode; got != tea.MouseModeAllMotion {
+			t.Errorf("MouseMode = %v, want all motion, as saved", got)
+		}
+		signIn(t, m, saved)
+	})
+
+	t.Run("changed just before", func(t *testing.T) {
+		useFreshHome(t)
+		keyring.MockInit()
+		m := newTestModel(t)
+		m.Update(tui.GoToSettingsMsg{})
+		m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // toggles the first setting
+		changed, err := config.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reflect.DeepEqual(changed, &config.Config{}) {
+			t.Fatal("no setting was changed")
+		}
+		signIn(t, m, changed)
+	})
 }
 
 func TestPaletteSwallowsClicks(t *testing.T) {

@@ -3,8 +3,10 @@ package app
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/mail"
 	"net/url"
@@ -272,9 +274,9 @@ func (m *Model) updateCurrentFromConfig(cfg *config.Config, mailtoURL *url.URL) 
 		hideTips := false
 		if cfg != nil {
 			hideTips = cfg.HideTips
+			config.MouseEnabled = cfg.MouseEnabled
 		}
 		m.current = tui.NewLogin(hideTips)
-		m.config = nil
 		return
 	}
 
@@ -324,6 +326,9 @@ func newSetupGuide() *tui.SetupGuide {
 }
 
 func (m *Model) newSettings() *tui.Settings {
+	if m.config == nil {
+		m.config = &config.Config{} // shared, for the first sign-in to keep what is changed there
+	}
 	s := tui.NewSettings(m.config)
 	if m.plugins != nil {
 		s.SetPlugins(m.plugins)
@@ -2470,6 +2475,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		config.SetSessionKey(msg.Key)
 		cfg, err := config.LoadConfig()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// The sign-in form would replace the config with a new one. Stay
+			// locked, so that trying again asks for the right password.
+			config.ClearSessionKey()
+			m.current, cmd = m.current.Update(tui.PasswordVerifiedMsg{Err: err})
+			return m, cmd
+		}
 		if err == nil {
 			if migrateErr := config.MigrateContactsCacheUsage(cfg.GetAccountIDs()); migrateErr != nil {
 				log.Printf("warning: contacts migration failed: %v", migrateErr)

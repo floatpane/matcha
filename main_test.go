@@ -2,18 +2,65 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"image/color"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/testhome"
 	"github.com/floatpane/matcha/tui"
 )
+
+// runMatchaEnv makes the test binary run matcha instead of the tests.
+const runMatchaEnv = "MATCHA_TEST_RUN_MATCHA"
+
+// TestMain keeps the tests away from the developer's real matcha config and
+// caches.
+func TestMain(m *testing.M) {
+	if os.Getenv(runMatchaEnv) != "" {
+		main()
+		return
+	}
+	testhome.Main(m)
+}
+
+// A mistake in config.json brought up the sign-in form without a word, and
+// signing in replaced the file.
+func TestBrokenConfigStopsMatcha(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	dir, err := config.GetConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"accounts": [],}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0])
+	cmd.Env = append(os.Environ(), runMatchaEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), path) {
+		t.Fatalf("matcha with a broken config: %v, want exit status 1; output, which should name %s:\n%s", err, path, out)
+	}
+}
 
 // plainScreen is a standalone screen without hover, like the marketplace.
 // It logs the messages it receives and counts its renders.

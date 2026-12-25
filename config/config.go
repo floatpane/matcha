@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -823,6 +824,10 @@ func LoadConfig() (*Config, error) {
 			}
 			return &config, nil
 		}
+		var syntaxErr *json.SyntaxError
+		if errors.As(err, &syntaxErr) {
+			err = fmt.Errorf("line %d: %w", 1+bytes.Count(data[:syntaxErr.Offset], []byte("\n")), err)
+		}
 		return nil, fmt.Errorf("could not parse config file %s: %w", path, err)
 	}
 
@@ -886,7 +891,7 @@ func LoadConfig() (*Config, error) {
 
 		// Validate PGPKeySource
 		if acc.PGPKeySource != "" && acc.PGPKeySource != "file" && acc.PGPKeySource != "yubikey" {
-			return nil, fmt.Errorf("account %q: invalid pgp_key_source %q (must be \"file\" or \"yubikey\")", acc.Name, acc.PGPKeySource)
+			return nil, fmt.Errorf("config file %s: account %q: invalid pgp_key_source %q (must be \"file\" or \"yubikey\")", path, acc.Name, acc.PGPKeySource)
 		}
 
 		switch {

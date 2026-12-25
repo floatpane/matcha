@@ -203,7 +203,11 @@ func DisableSecureMode(cfg *Config) error {
 func SecureReadFile(path string) ([]byte, error) {
 	v := getVault()
 	if !v.Locked() {
-		return v.ReadFile(path)
+		data, err := v.ReadFile(path)
+		if errors.Is(err, secretbox.ErrDecrypt) {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+		return data, err
 	}
 	if v.Initialized() {
 		return nil, fmt.Errorf("%s: %w", path, ErrLocked)

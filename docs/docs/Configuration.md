@@ -7,6 +7,8 @@ sidebar_position: 5
 
 Configuration is stored in `~/.config/matcha/config.json`.
 
+If Matcha cannot read this file, for example because of a typo, it prints the error and exits with status 1 instead of starting. Your file is left as it is: correct it and start Matcha again.
+
 ## Example Configuration
 
 > Passwords have been removed since [v0.19.0](https://github.com/floatpane/matcha/releases/tag/v0.19.0)

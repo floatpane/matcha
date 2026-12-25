@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
@@ -296,6 +297,11 @@ func loadConfigAndSetup() *config.Config {
 	}
 
 	cfg, err := config.LoadConfig()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// The sign-in form would replace the file with a new one.
+		fmt.Fprintf(os.Stderr, "matcha: %v\n", err)
+		cliutil.Exit(1)
+	}
 	if err == nil {
 		loglevel.Verbosef("matcha: loaded config with %d account(s)", len(cfg.GetAccountIDs()))
 		if migrateErr := config.MigrateContactsCacheUsage(cfg.GetAccountIDs()); migrateErr != nil {
