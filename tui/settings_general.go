@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -113,16 +114,7 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 			return m, nil
 		}
 		sort.Strings(langs)
-		currentLang := m.cfg.GetLanguage()
-		currentIdx := -1
-		for i, lang := range langs {
-			if lang == currentLang {
-				currentIdx = i
-				break
-			}
-		}
-		nextIdx := (currentIdx + 1) % len(langs)
-		m.cfg.Language = langs[nextIdx]
+		m.cfg.Language = langs[(slices.Index(langs, m.cfg.GetLanguage())+1)%len(langs)]
 		saveErr := m.saveConfig()
 		// Apply language change immediately
 		i18n.GetManager().SetLanguage(m.cfg.Language) //nolint:errcheck,gosec
