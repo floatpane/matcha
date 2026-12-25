@@ -521,8 +521,10 @@ func (m *Inbox) accountLabelForEmail(email fetcher.Email) string {
 		}
 	}
 
-	if owningAcc != nil && owningAcc.CatchAll && len(email.To) > 0 {
-		return extractEmailAddress(email.To[0])
+	if owningAcc != nil {
+		if addr := fetcher.CatchAllAddress(email.To, owningAcc); addr != "" {
+			return addr
+		}
 	}
 
 	for _, acc := range m.accounts {
@@ -974,7 +976,11 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	return m, m.updateListModel(msg)
+	cmd := m.updateListModel(msg)
+	if m.searchOverlay != nil { // pasted text
+		cmd = tea.Batch(cmd, m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID))
+	}
+	return m, cmd
 }
 
 // updateListModel passes msg on to the list model (keys it navigates or
@@ -1369,8 +1375,17 @@ func (m *Inbox) IsFiltering() bool {
 	return m != nil && m.list.FilterState() == list.Filtering
 }
 
+// TakesText implements TextTaker.
+func (m *Inbox) TakesText() bool { return m.IsSearchOverlayOpen() || m.IsFiltering() }
+
 func (m *Inbox) IsFilterActive() bool {
 	return m != nil && (m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied)
+}
+
+// CancelCloses reports whether the cancel key closes or ends something in the
+// list, rather than leave it.
+func (m *Inbox) CancelCloses() bool {
+	return m.visualMode || m.IsSearchActive() || m.IsFilterActive()
 }
 
 // GetEmailAtIndex returns the email at the given index for the current view
@@ -1387,10 +1402,11 @@ func (m *Inbox) GetMailbox() MailboxKind {
 	return m.mailbox
 }
 
-// GetSelectedEmail returns the currently selected email, or nil if none is selected.
+// GetSelectedEmail returns the currently selected email, or nil if none is
+// selected: the row that closes a thread is no email.
 func (m *Inbox) GetSelectedEmail() *fetcher.Email {
 	selectedItem, ok := m.list.SelectedItem().(item)
-	if !ok {
+	if !ok || selectedItem.uid == 0 {
 		return nil
 	}
 	return m.GetEmailAtIndex(selectedItem.originalIndex)
@@ -1410,13 +1426,18 @@ func (m *Inbox) MarkEmailAsUnread(uid uint32, accountID string) {
 // and redraws its row. While a filter narrows the list, the rows are
 // updated in place: rebuilding the list would drop the filter.
 func (m *Inbox) setRead(uid uint32, accountID string, read bool) {
+	listed := false
 	for _, emails := range [][]fetcher.Email{m.allEmails, m.emailsByAccount[accountID], m.searchResults} {
 		for i := range emails {
 			if emails[i].UID == uid && emails[i].AccountID == accountID {
 				emails[i].IsRead = read
+				listed = true
 				break
 			}
 		}
+	}
+	if !listed {
+		return
 	}
 	if m.list.FilterState() == list.Unfiltered {
 		m.updateList()

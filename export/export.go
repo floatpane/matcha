@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/charset"
 	"github.com/floatpane/matcha/internal/htmltext"
 )
 
@@ -59,8 +59,8 @@ func ParseMetadata(rawMsg []byte) (*EmailMetadata, error) {
 	meta := &EmailMetadata{}
 	header := mr.Header
 
-	meta.Subject = decodeHeader(header, "Subject")
-	meta.From = decodeHeader(header, "From")
+	meta.Subject = charset.DecodeHeader(header.Get("Subject"))
+	meta.From = charset.DecodeHeader(header.Get("From"))
 	meta.MessageID = strings.TrimSpace(header.Get("Message-ID"))
 	meta.InReplyTo = strings.TrimSpace(header.Get("In-Reply-To"))
 	meta.ContentType = header.Get("Content-Type")
@@ -106,8 +106,8 @@ func parseMetadataFallback(rawMsg []byte) (*EmailMetadata, error) {
 	}
 
 	meta := &EmailMetadata{}
-	meta.Subject = decodeNetMailHeader(msg.Header, "Subject")
-	meta.From = decodeNetMailHeader(msg.Header, "From")
+	meta.Subject = charset.DecodeHeader(msg.Header.Get("Subject"))
+	meta.From = charset.DecodeHeader(msg.Header.Get("From"))
 	meta.MessageID = strings.TrimSpace(msg.Header.Get("Message-ID"))
 	meta.InReplyTo = strings.TrimSpace(msg.Header.Get("In-Reply-To"))
 	meta.ContentType = msg.Header.Get("Content-Type")
@@ -164,18 +164,14 @@ func ExtractBodyText(rawMsg []byte) string {
 // attachment, decoded to UTF-8. ok is false when the message can't be parsed.
 func extractBody(rawMsg []byte, mediaType string) (body string, ok bool) {
 	mr, err := gomail.CreateReader(bytes.NewReader(rawMsg))
-	if mr == nil {
+	if err != nil {
 		return "", false
 	}
 	defer mr.Close() //nolint:errcheck
 
-	// go-message only decodes UTF-8 and US-ASCII itself; other charsets are
-	// reported as unknown, by CreateReader for a single-part message and by
-	// NextPart otherwise.
-	topUnknown := message.IsUnknownCharset(err)
 	for {
 		p, err := mr.NextPart()
-		if err != nil && !message.IsUnknownCharset(err) {
+		if err != nil {
 			return "", true
 		}
 		if _, isAttachment := p.Header.(*gomail.AttachmentHeader); isAttachment {
@@ -186,12 +182,7 @@ func extractBody(rawMsg []byte, mediaType string) (body string, ok bool) {
 			continue
 		}
 		data, _ := io.ReadAll(p.Body)
-		if topUnknown || message.IsUnknownCharset(err) {
-			if decoded, dErr := fetcher.DecodeCharset(data, params["charset"]); dErr == nil {
-				data = decoded
-			}
-		}
-		return string(data), true
+		return charset.Decode(data, params["charset"]), true
 	}
 }
 
@@ -526,9 +517,9 @@ func textToHTML(text string) string {
 // parseAddressList parses a comma-separated address header into a list of
 // email addresses.
 func parseAddressList(header string) []string {
-	addrs, err := mail.ParseAddressList(header)
+	addrs, err := charset.ParseAddressList(header)
 	if err != nil {
-		return []string{header}
+		return []string{charset.DecodeHeader(header)}
 	}
 	var result []string
 	for _, addr := range addrs {
@@ -552,32 +543,6 @@ func parseMessageIDList(header string) []string {
 		}
 	}
 	return result
-}
-
-// decodeHeader decodes a MIME-encoded header value using mime.WordDecoder.
-func decodeHeader(header gomail.Header, key string) string {
-	val := header.Get(key)
-	if val == "" {
-		return ""
-	}
-	dec := new(mime.WordDecoder)
-	if decoded, err := dec.DecodeHeader(val); err == nil {
-		return decoded
-	}
-	return val
-}
-
-// decodeNetMailHeader decodes a MIME-encoded header from a net/mail.Header.
-func decodeNetMailHeader(header mail.Header, key string) string {
-	val := header.Get(key)
-	if val == "" {
-		return ""
-	}
-	dec := new(mime.WordDecoder)
-	if decoded, err := dec.DecodeHeader(val); err == nil {
-		return decoded
-	}
-	return val
 }
 
 // extractRawHeaders extracts all raw header key-value pairs from the raw

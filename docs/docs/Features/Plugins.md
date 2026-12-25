@@ -140,7 +140,7 @@ end)
 
 ### matcha.bind_key(key, area, description, callback)
 
-Register a custom keyboard shortcut. The shortcut is scoped to a specific view area and shows up in the help bar. The callback receives a context table when the key is pressed.
+Register a custom keyboard shortcut. The shortcut is scoped to a specific view area and shows up in the help bar. The callback receives a context table when the key is pressed. A key that types a character, such as `"g"`, never runs while text is typed, so use a key such as `"ctrl+g"` in the composer.
 
 **Parameters:**
 
@@ -228,7 +228,7 @@ end)
 
 ### matcha.mark_read(uid, account_id, folder)
 
-Mark an email as read. The change is applied after the hook or keybinding callback returns — both the local UI and the server (IMAP/JMAP/Maildir) are updated.
+Mark an email as read. The change is applied after the hook or keybinding callback returns — both the local UI and the server (IMAP/JMAP/Maildir) are updated. POP3 servers cannot store it, so Matcha remembers it on this computer.
 
 ```lua
 matcha.bind_key("r", "inbox", "Mark read", function(email)
@@ -335,7 +335,7 @@ end)
 
 ### email_received
 
-Fired for each email when a folder's email list is fetched. Receives an email table.
+Fired for each email that arrived since the folder was last fetched. Receives an email table.
 
 ```lua
 matcha.on("email_received", function(email)

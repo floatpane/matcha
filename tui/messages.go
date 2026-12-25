@@ -85,7 +85,7 @@ type Credentials struct {
 	Host         string // Host (this was the previous "Email Address" field in the UI)
 	FetchEmail   string // Single email address to fetch messages for. If empty, code should default this to Host when creating the account.
 	SendAsEmail  string // Optional From header email. If empty, sending falls back to FetchEmail, then Host.
-	CatchAll     bool   // Show all inbox messages regardless of To address.
+	CatchAll     bool   // Every address on the account's domain is the user's.
 	Password     string
 	IMAPServer   string
 	IMAPPort     int
@@ -124,8 +124,9 @@ type ChooseServiceMsg struct {
 }
 
 type EmailResultMsg struct {
-	Err     error
-	Warning string
+	Err      error
+	Warning  string
+	InDrafts bool // Whether the email is kept in Drafts
 }
 
 // ApplyPatchMsg requests applying the currently viewed patch to a local repo.
@@ -240,7 +241,7 @@ type SearchRequestedMsg struct {
 type SearchResultsMsg struct {
 	Query  backend.SearchQuery
 	Emails []fetcher.Email
-	Err    error
+	Err    error // names the accounts that are missing from Emails
 }
 
 type ApplySearchResultsMsg struct {
