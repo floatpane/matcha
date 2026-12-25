@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -95,6 +96,7 @@ type EmailView struct {
 	hasCalendarInvite   bool
 	calendarEvent       *calendar.Event
 	originalICSData     []byte
+	calendarFiles       []fetcher.Attachment // the .ics files, which email.Attachments leaves out
 	isPreviewMode       bool
 	columnOffset        int // screen column of the view's left edge (split panes)
 	rowOffset           int // screen row of the view's top edge (split panes)
@@ -151,7 +153,7 @@ func newEmailView(email fetcher.Email, emailIndex int, mailbox MailboxKind, disa
 	isPGP := false
 	pgpTrusted := false
 	isPGPEncrypted := false
-	var filteredAtts []fetcher.Attachment
+	var filteredAtts, calendarFiles []fetcher.Attachment
 	var calendarEvent *calendar.Event
 	var originalICSData []byte
 
@@ -187,6 +189,7 @@ func newEmailView(email fetcher.Email, emailIndex int, mailbox MailboxKind, disa
 				}
 			}
 			// Don't show .ics in regular attachment list
+			calendarFiles = append(calendarFiles, att)
 		} else {
 			filteredAtts = append(filteredAtts, att)
 		}
@@ -213,6 +216,7 @@ func newEmailView(email fetcher.Email, emailIndex int, mailbox MailboxKind, disa
 		hasCalendarInvite: calendarEvent != nil,
 		calendarEvent:     calendarEvent,
 		originalICSData:   originalICSData,
+		calendarFiles:     calendarFiles,
 		isPatch:           patchInfo != nil,
 		patchInfo:         patchInfo,
 	}
@@ -307,7 +311,9 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	case kb.Email.ReplyAll:
 		return ReplyAllEmailMsg{Email: m.email}, true
 	case kb.Email.Forward:
-		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
+		email := m.email
+		email.Attachments = slices.Concat(email.Attachments, m.calendarFiles)
+		return ForwardEmailMsg{Email: email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
 	}
 	return nil, false
 }
