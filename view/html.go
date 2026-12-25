@@ -794,6 +794,12 @@ func renderHTMLToText(htmlBody []byte, inline map[string]string, h1Style, h2Styl
 			text.WriteString("\n\n")
 
 		case clib.HElemLink:
+			if strings.TrimSpace(strings.ReplaceAll(elem.Text, "\u00a0", " ")) == "" {
+				// An anchor with no text, typically one wrapping an <img>
+				// (rendered as its own element), would otherwise print its
+				// whole (often very long tracking) URL into the body.
+				continue
+			}
 			if hasTerminalControls(elem.Attr1) {
 				text.WriteString(stripTerminalControls(elem.Text))
 			} else {
