@@ -18,6 +18,10 @@ type (
 // Event.
 var DecodeMessage = udsrpc.DecodeMessage
 
+// Build is the version and commit of this binary, set by main. The daemon
+// outlives the app, so after an update the two may differ.
+var Build = "dev"
+
 // Standard error codes, re-exported from the shared library.
 const (
 	ErrCodeParse         = udsrpc.ErrCodeParse
@@ -26,6 +30,13 @@ const (
 	ErrCodeNotFound      = udsrpc.ErrCodeNotFound
 	ErrCodeInternal      = udsrpc.ErrCodeInternal
 )
+
+// ErrCodeUnreachable says that the mail server could not be reached, see
+// backend.IsUnreachable: of an error only its code and text reach the client.
+const ErrCodeUnreachable = -32000
+
+// ErrCodeBusy is the answer to a Restart that would cut off running work.
+const ErrCodeBusy = -32001
 
 // RPC method names.
 const (
@@ -51,6 +62,8 @@ const (
 	MethodQueueEmail      = "QueueEmail"
 	MethodCancelEmail     = "CancelEmail"
 	MethodSearch          = "Search"
+	MethodShutdown        = "Shutdown"
+	MethodRestart         = "Restart"
 )
 
 // Event type names.
@@ -70,6 +83,9 @@ const (
 
 type PingResult struct {
 	Pong bool `json:"pong"`
+	// Build is empty from older daemons, which also ignore
+	// QueueEmailParams.JobID.
+	Build string `json:"build,omitempty"`
 }
 
 type StatusResult struct {
@@ -77,6 +93,7 @@ type StatusResult struct {
 	Uptime   int64    `json:"uptime_seconds"`
 	Accounts []string `json:"accounts"`
 	PID      int      `json:"pid"`
+	Build    string   `json:"build,omitempty"` // empty from older daemons
 }
 
 type AccountInfo struct {
@@ -102,6 +119,9 @@ type FetchEmailBodyParams struct {
 type QueueEmailParams struct {
 	Email        SendEmailParams `json:"email"`
 	DelaySeconds int             `json:"delay_seconds"`
+	// JobID is a UUID the client chooses. The daemon queues an email only
+	// once, however often it is asked to.
+	JobID string `json:"job_id,omitempty"`
 }
 
 type QueueEmailResult struct {
@@ -225,6 +245,15 @@ type SearchParams struct {
 type NewMailEvent struct {
 	AccountID string `json:"account_id"`
 	Folder    string `json:"folder"`
+	// Count is how many emails arrived and Emails the newest of them. Both
+	// are empty when the mail could not be fetched.
+	Count  int              `json:"count,omitempty"`
+	Emails []NewMailSummary `json:"emails,omitempty"`
+}
+
+type NewMailSummary struct {
+	From    string `json:"from"`
+	Subject string `json:"subject"`
 }
 
 type SyncStartedEvent struct {

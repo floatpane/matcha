@@ -278,7 +278,7 @@ func renderDiffSection(diffText string, availableWidth int) string {
 	label := codeLangStyle().Render(" DIFF ")
 	content := label + "\n" + rendered
 
-	return "\n" + codeBoxStyle().Render(content) + "\n"
+	return "\n" + codeBox(content) + "\n"
 }
 
 func highlightDiffStat(text string) string {

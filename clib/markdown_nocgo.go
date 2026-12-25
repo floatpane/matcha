@@ -11,11 +11,14 @@ import (
 )
 
 // MarkdownToHTML converts Markdown bytes to HTML using goldmark (pure Go fallback).
+// Every newline stays a line break: those of an email are meaningful
+// (signatures, addresses, lists).
 func MarkdownToHTML(md []byte) []byte {
 	var buf bytes.Buffer
 	p := goldmark.New(
 		goldmark.WithRendererOptions(
 			html.WithUnsafe(),
+			html.WithHardWraps(),
 		),
 	)
 	if err := p.Convert(md, &buf); err != nil {

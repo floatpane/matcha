@@ -251,20 +251,32 @@ func TestConcurrentBodyCacheUse(t *testing.T) {
 	}
 }
 
-func TestAdjustCachedUnread(t *testing.T) {
+// TestSaveUnreadCounts: the folder names and the numbers of unread emails are
+// saved on their own, so that neither overwrites the other with an older one.
+func TestSaveUnreadCounts(t *testing.T) {
 	isolateHome(t)
-	if err := SaveAccountFolders("a", []string{"INBOX"}, map[string]int{"INBOX": 2}); err != nil {
+	if err := SaveAccountFolders("b", []string{"INBOX"}, map[string]int{"INBOX": 5}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveAccountFolders("b", []string{"INBOX", "Work"}, map[string]int{"INBOX": 5}); err != nil {
+	for _, save := range []func() error{
+		func() error { return SaveUnreadCounts("a", map[string]int{"INBOX": 2}) }, // before the first folder list
+		func() error { return SaveAccountFolders("a", []string{"INBOX", "Work"}, nil) },
+		func() error { return SaveUnreadCounts("a", map[string]int{"INBOX": 1, "Work": 3}) },
+	} {
+		if err := save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folders, a := GetCachedFolders("a")
+	_, b := GetCachedFolders("b")
+	if len(folders) != 2 || a["INBOX"] != 1 || a["Work"] != 3 || b["INBOX"] != 5 {
+		t.Fatalf("account a holds %q with %v, account b %v", folders, a, b)
+	}
+
+	if err := SaveAccountFolders("a", []string{"INBOX"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := AdjustCachedUnread("a", "INBOX", -3); err != nil {
-		t.Fatal(err)
-	}
-	_, a := GetCachedFolders("a")
-	folders, b := GetCachedFolders("b")
-	if a["INBOX"] != 0 || b["INBOX"] != 5 || len(folders) != 2 {
-		t.Fatalf("a=%v b=%v folders(b)=%v", a, b, folders)
+	if _, a = GetCachedFolders("a"); a["INBOX"] != 1 {
+		t.Fatalf("saving the folder list changed the numbers to %v", a)
 	}
 }

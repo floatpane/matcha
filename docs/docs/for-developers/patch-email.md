@@ -106,7 +106,8 @@ Press `p` in the email viewer when viewing a patch:
 3. **Commit** — `CommitPatchCmd()` builds a commit message by stripping the
    `[PATCH...]` prefix from the subject and appending the commit message body
    (including trailers like `Signed-off-by`, `Co-developed-by`). The original
-   author's name and email are extracted from the `From:` header and passed as
+   author's name and email are extracted from the `From:` line at the start of
+   the text, if there is one, or the `From:` header and passed as
    `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`. The commit runs via
    `tea.ExecProcess`, which releases the terminal so GPG pinentry can run for
    signed commits, then restores the TUI.
@@ -132,9 +133,10 @@ Press `P` in the email viewer to open the patch-send form:
 - **Fields**: repo path, commit range, To, Cc.
 - **Preview** — press `ctrl+p` to generate the patch and preview the output
   before sending.
-- **Send** — generates the patch via `git format-patch --stdout`, rewrites the
-  `From:` header to your account's sending identity, collects recipients from
-  the patch headers + form fields, and delivers via SMTP.
+- **Send** — generates the patches via `git format-patch --stdout`, turns them
+  into one email each (`gitmail.PatchEmails()`), rewrites the `From:` header to
+  your account's sending identity, collects recipients from the patch headers +
+  form fields, and delivers via SMTP.
 
 ### From the CLI (`matcha send-patch`)
 
@@ -149,9 +151,9 @@ examples.
 
 SMTP servers reject messages whose `From:` header doesn't match the
 authenticated account. Matcha rewrites the `From:` header to your configured
-account's sending identity before sending. The original git author is
-preserved in the patch body's `From:` line — this is standard `git
-format-patch` behavior, so the recipient still sees the true author.
+account's sending identity before sending. If somebody else wrote the commit,
+the text starts with a `From:` line that names the author, as with `git
+send-email`, so the patch is still applied under the author's name.
 
 ---
 
