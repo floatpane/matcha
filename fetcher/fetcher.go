@@ -2165,6 +2165,11 @@ func FetchArchiveAttachment(account *config.Account, uid uint32, partID string, 
 	return FetchAttachmentFromMailbox(account, archiveMailbox, uid, partID, encoding)
 }
 
+// statusBatchSize is how many STATUS commands are sent before their answers
+// are read. That is a few KB, which fits in the buffers of a connection, so
+// sending them never has to wait for a server that is busy with the first.
+const statusBatchSize = 50
+
 // FetchFolders lists all IMAP folders/mailboxes for an account.
 func FetchFolders(account *config.Account) ([]Folder, error) {
 	if hasBackendProvider(account) {
@@ -2236,19 +2241,27 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 	// STATUS per mailbox to populate them. Skip \Noselect folders, which can't
 	// be queried with STATUS.
 	if !hasListStatus {
-		for i := range folders {
-			if slices.Contains(folders[i].Attributes, string(imap.MailboxAttrNoSelect)) {
-				continue
+		for batch := range slices.Chunk(folders, statusBatchSize) {
+			cmds := make([]*imapclient.StatusCommand, len(batch))
+			for i, folder := range batch {
+				if !slices.Contains(folder.Attributes, string(imap.MailboxAttrNoSelect)) {
+					cmds[i] = c.Status(folder.Name, &imap.StatusOptions{NumUnseen: true})
+				}
 			}
-			status, err := c.Status(folders[i].Name, &imap.StatusOptions{NumUnseen: true}).Wait()
-			if err != nil {
-				// A single failing mailbox shouldn't abort the whole listing;
-				// leave its unread count at zero.
-				loglevel.Debugf("STATUS UNSEEN failed for %q: %v", folders[i].Name, err)
-				continue
-			}
-			if status.NumUnseen != nil {
-				folders[i].Unread = *status.NumUnseen
+			for i, cmd := range cmds {
+				if cmd == nil {
+					continue
+				}
+				status, err := cmd.Wait()
+				if err != nil {
+					// A single failing mailbox shouldn't abort the whole listing;
+					// leave its unread count at zero.
+					loglevel.Debugf("STATUS UNSEEN failed for %q: %v", batch[i].Name, err)
+					continue
+				}
+				if status.NumUnseen != nil {
+					batch[i].Unread = *status.NumUnseen
+				}
 			}
 		}
 	}

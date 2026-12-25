@@ -28,7 +28,9 @@ var syncNow = time.Now
 // fetch of every header (16 MB for a 44k-message Gmail INBOX) runs into
 // Gmail's IMAP bandwidth limit when it repeats, after which Gmail delays
 // every command by seconds. The full fetch now happens on the first sync,
-// when the folder's UIDVALIDITY changes, without CONDSTORE, and once a day.
+// when the folder's UIDVALIDITY changes, and once a day. Without CONDSTORE,
+// the flags of all mail are fetched each time, or everything if the server does
+// not send them all.
 //
 // The result is also written to the folder's email cache and sync state.
 func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
@@ -87,7 +89,28 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 		FullAt:        prev.FullAt,
 	}
 
-	if needsFullSync(prev, hasPrev, sel, caps.Has(imap.CapCondStore), state.Filter, now) {
+	full := needsFullSync(prev, hasPrev, sel, state.Filter, now)
+
+	// A server without CONDSTORE, such as Outlook, cannot tell which flags
+	// changed. It sends those of all mail, which also tells which mail is there.
+	var since uint64
+	if caps.Has(imap.CapCondStore) {
+		since = min(prev.HighestModSeq, sel.HighestModSeq)
+	}
+	var flags map[uint32][]imap.Flag
+	if !full && since == 0 {
+		flags, err = fetchFlags(c.Client, 0)
+		if err != nil && c.State() == imap.ConnStateLogout {
+			return nil, config.FolderSyncState{}, err
+		}
+		// Mail may have been removed since the SELECT. An answer for even fewer
+		// messages is incomplete: some servers send only the newest 1000 for one
+		// command, or refuse it (RFC 9738).
+		sel.NumMessages = min(sel.NumMessages, c.Mailbox().NumMessages)
+		full = len(flags) < int(sel.NumMessages)
+	}
+
+	if full {
 		emails, skipped, err := fetchSelectedEmails(c, account, mailbox, sel.NumMessages, 0, 0)
 		if err != nil {
 			return nil, config.FolderSyncState{}, err
@@ -99,17 +122,31 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	}
 
 	// Every UID in the folder: what is gone and what is new.
-	var searchOpts *imap.SearchOptions
-	if caps.Has(imap.CapESearch) {
-		searchOpts = &imap.SearchOptions{ReturnAll: true}
-	}
-	search, err := c.UIDSearch(&imap.SearchCriteria{}, searchOpts).Wait()
-	if err != nil {
-		return nil, config.FolderSyncState{}, err
-	}
 	present := make(map[uint32]struct{}, len(known))
-	for _, uid := range search.AllUIDs() {
-		present[uint32(uid)] = struct{}{}
+	for uid := range flags {
+		present[uid] = struct{}{}
+	}
+	if since > 0 {
+		var searchOpts *imap.SearchOptions
+		if caps.Has(imap.CapESearch) {
+			searchOpts = &imap.SearchOptions{ReturnAll: true}
+		}
+		search := c.UIDSearch(&imap.SearchCriteria{}, searchOpts)
+		if since < sel.HighestModSeq {
+			// Sent together with the search, to save a round trip. This answer
+			// has to be read first: until it is, go-imap may not read the other.
+			flags, err = fetchFlags(c.Client, since)
+			if err != nil {
+				return nil, config.FolderSyncState{}, err
+			}
+		}
+		uids, err := search.Wait()
+		if err != nil {
+			return nil, config.FolderSyncState{}, err
+		}
+		for _, uid := range uids.AllUIDs() {
+			present[uint32(uid)] = struct{}{}
+		}
 	}
 
 	// New mail is any UID not known yet, rather than UIDs past the last
@@ -132,16 +169,6 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	}
 	slices.Sort(newUIDs)
 
-	// Read flags come first: fetchEmailsByUID may replace c with a
-	// connection that has no CONDSTORE select.
-	var readFlags map[uint32]bool
-	if sel.HighestModSeq > prev.HighestModSeq {
-		readFlags, err = fetchChangedReadFlags(c.Client, prev.HighestModSeq)
-		if err != nil {
-			return nil, config.FolderSyncState{}, err
-		}
-	}
-
 	fresh, skipped, err := fetchEmailsByUID(c, account, mailbox, newUIDs)
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
@@ -149,7 +176,7 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	c.keep()
 	state.Skipped = append(state.Skipped, skipped...)
 
-	return mergeSync(known, present, readFlags, fresh), state, nil
+	return mergeSync(known, present, flags, fresh), state, nil
 }
 
 // syncFilter names the account settings that decide which mail is skipped,
@@ -161,10 +188,10 @@ func syncFilter(account *config.Account) string {
 	return determineFetchEmail(account)
 }
 
-func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectData, condStore bool, filter string, now time.Time) bool {
+func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectData, filter string, now time.Time) bool {
 	return !hasPrev ||
-		!condStore ||
-		sel.HighestModSeq == 0 ||
+		sel.NumMessages == 0 || // nothing to fetch, and 1:* may be refused
+		sel.UIDValidity == 0 || // the UIDs of this server do not last
 		prev.UIDValidity != sel.UIDValidity ||
 		prev.Filter != filter ||
 		now.Sub(prev.FullAt) >= fullSyncInterval
@@ -191,9 +218,9 @@ func fetchEmailsByUID(c *imapConn, account *config.Account, mailbox string, uids
 	return emails, skipped, nil
 }
 
-// fetchChangedReadFlags returns the read state of every message whose flags
-// changed after modSeq.
-func fetchChangedReadFlags(c *imapclient.Client, modSeq uint64) (map[uint32]bool, error) {
+// fetchFlags returns the flags of every message whose flags changed after
+// modSeq, or of all messages if it is 0.
+func fetchFlags(c *imapclient.Client, modSeq uint64) (map[uint32][]imap.Flag, error) {
 	var all imap.UIDSet
 	all.AddRange(1, 0) // 1:*
 	msgs, err := c.Fetch(all, &imap.FetchOptions{
@@ -204,9 +231,9 @@ func fetchChangedReadFlags(c *imapclient.Client, modSeq uint64) (map[uint32]bool
 	if err != nil {
 		return nil, err
 	}
-	flags := make(map[uint32]bool, len(msgs))
+	flags := make(map[uint32][]imap.Flag, len(msgs))
 	for _, msg := range msgs {
-		flags[uint32(msg.UID)] = hasSeenFlag(msg.Flags)
+		flags[uint32(msg.UID)] = msg.Flags
 	}
 	return flags, nil
 }
@@ -214,7 +241,7 @@ func fetchChangedReadFlags(c *imapclient.Client, modSeq uint64) (map[uint32]bool
 // mergeSync applies an incremental sync to the known emails: those no longer
 // present are dropped, changed read flags are applied, and fresh emails are
 // added (replacing a known copy). The result is sorted newest first.
-func mergeSync(known []Email, present map[uint32]struct{}, readFlags map[uint32]bool, fresh []Email) []Email {
+func mergeSync(known []Email, present map[uint32]struct{}, flags map[uint32][]imap.Flag, fresh []Email) []Email {
 	freshUIDs := make(map[uint32]struct{}, len(fresh))
 	for _, e := range fresh {
 		freshUIDs[e.UID] = struct{}{}
@@ -227,8 +254,8 @@ func mergeSync(known []Email, present map[uint32]struct{}, readFlags map[uint32]
 		if _, ok := freshUIDs[e.UID]; ok {
 			continue
 		}
-		if read, ok := readFlags[e.UID]; ok {
-			e.IsRead = read
+		if f, ok := flags[e.UID]; ok {
+			e.IsRead = hasSeenFlag(f)
 		}
 		merged = append(merged, e)
 	}
