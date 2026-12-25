@@ -223,6 +223,7 @@ type Inbox struct {
 	// Visual mode state (Vim-style multi-select)
 	visualMode     bool              // Whether visual mode is active
 	visualAnchor   int               // Index where visual selection started
+	touched        bool              // Whether the user has used the list since the folder was opened
 	selectedUIDs   map[uint32]string // map[uid]accountID for selected emails
 	selectionOrder []uint32          // Ordered list of UIDs for display
 
@@ -345,11 +346,18 @@ func NewInboxSingleAccount(emails []fetcher.Email) *Inbox {
 	return NewInbox(emails, nil)
 }
 
-// updateList rebuilds the list from the emails to show, keeping the
-// selected index and a window that shows it.
+// updateList rebuilds the list from the emails to show. The filter stays, and
+// so does the selected email, with the window around it: mail comes and goes
+// while the user aims at a row, and a key must not hit another email than the
+// one they see selected. Until they use the list, its first row is selected.
 func (m *Inbox) updateList() {
-	// Capture current index to restore later
-	currentIndex := m.list.Index()
+	oldIndex := m.list.Index()
+	selected, _ := m.list.SelectedItem().(item)
+	var anchor item
+	if rows := m.list.VisibleItems(); m.visualMode && m.visualAnchor < len(rows) {
+		anchor, _ = rows[m.visualAnchor].(item)
+	}
+	filterState, filterInput := m.list.FilterState(), m.list.FilterInput
 
 	displayEmails := m.displayEmails()
 	m.emailsCount = len(displayEmails)
@@ -388,21 +396,52 @@ func (m *Inbox) updateList() {
 	setInboxListKeys(&l)
 
 	m.list = l
+	if filterState != list.Unfiltered {
+		m.list.SetFilterText(filterInput.Value())
+		if filterState == list.Filtering {
+			m.list.SetFilterState(filterState)
+			m.list.FilterInput = filterInput
+		}
+	}
 	m.measureColumns()
 	m.sizeList()
 
-	// Restore index
-	// If index is out of bounds (e.g. list shrank), clamp it.
-	if currentIndex >= len(items) {
-		currentIndex = len(items) - 1
+	// An email that is gone leaves the cursor on its row, now the next one's.
+	currentIndex := oldIndex
+	if row := m.rowOf(selected); row >= 0 && m.touched {
+		currentIndex = row
 	}
-	if currentIndex < 0 {
-		currentIndex = 0
-	}
+	currentIndex = max(0, min(currentIndex, len(m.list.VisibleItems())-1))
 	m.list.Select(currentIndex)
+	if m.visualMode {
+		if m.visualAnchor = m.rowOf(anchor); m.visualAnchor < 0 {
+			m.exitVisualMode()
+		}
+	}
 	// The rows moved: what was under the pointer is gone.
 	m.pointer.clear()
+	if m.offset > 0 {
+		m.offset = max(0, m.offset+currentIndex-oldIndex)
+	}
 	m.followCursor(currentIndex)
+}
+
+// rowOf returns the index of the row that shows what it did before the list
+// was rebuilt, or -1. A thread stays selected as it opens and closes.
+func (m *Inbox) rowOf(it item) int {
+	if it.uid == 0 && it.threadKey == "" {
+		return -1
+	}
+	return slices.IndexFunc(m.list.VisibleItems(), func(li list.Item) bool {
+		row, ok := li.(item)
+		if !ok {
+			return false
+		}
+		if it.threadRoot && row.threadRoot && it.threadKey == row.threadKey {
+			return true
+		}
+		return it.uid != 0 && it.uid == row.uid && it.accountID == row.accountID
+	})
 }
 
 // setInboxListKeys sets the list model's key bindings for the inbox: the
@@ -484,8 +523,10 @@ func (m *Inbox) accountLabelForEmail(email fetcher.Email) string {
 		}
 	}
 
-	if owningAcc != nil && owningAcc.CatchAll && len(email.To) > 0 {
-		return extractEmailAddress(email.To[0])
+	if owningAcc != nil {
+		if addr := fetcher.CatchAllAddress(email.To, owningAcc); addr != "" {
+			return addr
+		}
 	}
 
 	for _, acc := range m.accounts {
@@ -858,6 +899,10 @@ func (m *Inbox) Init() tea.Cmd {
 }
 
 func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
+		m.touched = true
+	}
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
 		return m, m.handleMouseWheel(msg)
@@ -933,7 +978,11 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	return m, m.updateListModel(msg)
+	cmd := m.updateListModel(msg)
+	if m.searchOverlay != nil { // pasted text
+		cmd = tea.Batch(cmd, m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID))
+	}
+	return m, cmd
 }
 
 // updateListModel passes msg on to the list model (keys it navigates or
@@ -945,6 +994,7 @@ func (m *Inbox) updateListModel(msg tea.Msg) tea.Cmd {
 	m.list, cmd = m.list.Update(msg)
 	if m.list.Index() != index || len(m.list.VisibleItems()) != count {
 		m.followCursor(index)
+		m.updateVisualSelection()
 	}
 	return tea.Batch(cmd, m.fetchMoreIfNeeded())
 }
@@ -972,6 +1022,7 @@ func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			pages = -1
 		}
 		m.pageBy(pages)
+		m.updateVisualSelection()
 		return m.fetchMoreIfNeeded(), true
 	}
 	kb := config.Keybinds
@@ -993,9 +1044,7 @@ func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	case kb.Global.Cancel:
 		if m.searchActive {
-			m.searchActive = false
-			m.searchQuery = ""
-			m.searchResults = nil
+			m.leaveSearch()
 			m.updateList()
 			return nil, true
 		}
@@ -1069,8 +1118,26 @@ func (m *Inbox) isPicked(it item) bool {
 	if !m.visualMode {
 		return false
 	}
-	_, ok := m.selectedUIDs[it.uid]
-	return ok
+	accountID, ok := m.selectedUIDs[it.uid]
+	return ok && accountID == it.accountID
+}
+
+// leaveFolder drops everything that belongs to the folder shown until now, as
+// UIDs mean another email in the next one.
+func (m *Inbox) leaveFolder() {
+	m.exitVisualMode()
+	m.leaveSearch()
+	m.closeSearchOverlay()
+	m.isRefreshing, m.isFetching = false, false
+	m.touched = false
+	m.list.Select(0)
+	m.offset = 0
+}
+
+// leaveSearch goes back from the results of a search to the folder.
+func (m *Inbox) leaveSearch() {
+	m.searchActive, m.searchQuery, m.searchResults = false, "", nil
+	m.list.ResetFilter()
 }
 
 // selectTab shows the emails of account tab i, leaving visual mode.
@@ -1078,6 +1145,7 @@ func (m *Inbox) selectTab(i int) {
 	m.activeTabIndex = i
 	m.currentAccountID = m.tabs[i].ID
 	m.exitVisualMode()
+	m.list.ResetFilter()
 	m.updateList()
 }
 
@@ -1165,6 +1233,7 @@ func (m *Inbox) applySearchResults(query backend.SearchQuery, emails []fetcher.E
 	m.searchQuery = query.Raw
 	m.searchResults = dedupeEmailsForAccounts(emails, m.accounts)
 	m.exitVisualMode()
+	m.list.ResetFilter()
 	m.updateList()
 }
 
@@ -1307,8 +1376,17 @@ func (m *Inbox) IsFiltering() bool {
 	return m != nil && m.list.FilterState() == list.Filtering
 }
 
+// TakesText implements TextTaker.
+func (m *Inbox) TakesText() bool { return m.IsSearchOverlayOpen() || m.IsFiltering() }
+
 func (m *Inbox) IsFilterActive() bool {
 	return m != nil && (m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied)
+}
+
+// CancelCloses reports whether the cancel key closes or ends something in the
+// list, rather than leave it.
+func (m *Inbox) CancelCloses() bool {
+	return m.visualMode || m.IsSearchActive() || m.IsFilterActive()
 }
 
 // GetEmailAtIndex returns the email at the given index for the current view
@@ -1325,10 +1403,11 @@ func (m *Inbox) GetMailbox() MailboxKind {
 	return m.mailbox
 }
 
-// GetSelectedEmail returns the currently selected email, or nil if none is selected.
+// GetSelectedEmail returns the currently selected email, or nil if none is
+// selected: the row that closes a thread is no email.
 func (m *Inbox) GetSelectedEmail() *fetcher.Email {
 	selectedItem, ok := m.list.SelectedItem().(item)
-	if !ok {
+	if !ok || selectedItem.uid == 0 {
 		return nil
 	}
 	return m.GetEmailAtIndex(selectedItem.originalIndex)
@@ -1348,13 +1427,18 @@ func (m *Inbox) MarkEmailAsUnread(uid uint32, accountID string) {
 // and redraws its row. While a filter narrows the list, the rows are
 // updated in place: rebuilding the list would drop the filter.
 func (m *Inbox) setRead(uid uint32, accountID string, read bool) {
+	listed := false
 	for _, emails := range [][]fetcher.Email{m.allEmails, m.emailsByAccount[accountID], m.searchResults} {
 		for i := range emails {
 			if emails[i].UID == uid && emails[i].AccountID == accountID {
 				emails[i].IsRead = read
+				listed = true
 				break
 			}
 		}
+	}
+	if !listed {
+		return
 	}
 	if m.list.FilterState() == list.Unfiltered {
 		m.updateList()

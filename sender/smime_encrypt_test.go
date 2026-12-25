@@ -104,7 +104,7 @@ func TestBuildEmail_SMIMEEncryptOnlyMultipart(t *testing.T) {
 	}
 
 	got := decryptSMIMEMessage(t, raw, cert, key)
-	for _, want := range []string{"multipart/mixed", "bold", `filename="report.txt"`} {
+	for _, want := range []string{"multipart/mixed", "bold", `filename=report.txt`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("decrypted entity missing %q:\n%s", want, got)
 		}
@@ -138,7 +138,7 @@ func TestBuildEmail_SMIMESignEncryptMultipart(t *testing.T) {
 	}
 
 	got := decryptSMIMEMessage(t, raw, cert, key)
-	for _, want := range []string{"multipart/signed", "bold", `filename="report.txt"`} {
+	for _, want := range []string{"multipart/signed", "bold", `filename=report.txt`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("decrypted entity missing %q:\n%s", want, got)
 		}

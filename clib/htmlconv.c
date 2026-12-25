@@ -398,7 +398,7 @@ typedef struct {
     int list_index[MAX_LIST_DEPTH];       // 1-based item index per depth
     int in_li;                            // Currently inside a <li>
     Buffer li_buf;                        // Current list item text accumulator
-    int pending_space;                    // Keep next leading space after a span flush
+    int inline_end;                       // result.count after a link or styled text that a space may follow
     // Inline text style stack (bitmask of HTML_STYLE_*)
     int style_stack[MAX_STACK];
     int style_depth;
@@ -434,7 +434,6 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
 
     while (p < end) {
         if (*p == '<') {
-            state.pending_space = 0;
             // Check for comment
             if (p + 3 < end && p[1] == '!' && p[2] == '-' && p[3] == '-') {
                 const char* ce = strstr(p + 4, "-->");
@@ -592,11 +591,17 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
                         buf_free(&state.a_text);
                     } else {
                         flush_text(&result, &text_buf, state.cur_style);
+                        // A space at the end of the link belongs after it.
+                        if (state.a_text.len > 0 && state.a_text.data[state.a_text.len - 1] == ' ') {
+                            state.a_text.len--;
+                            buf_append_char(&text_buf, ' ');
+                        }
                         HTMLElement* e = result_add(&result);
                         e->type = HELEM_LINK;
                         e->text = buf_finish(&state.a_text);
                         e->attr1 = strdup(state.a_href ? state.a_href : "");
                         buf_init(&state.a_text);
+                        state.inline_end = result.count;
                     }
                 } else if (!tag.is_closing && tag.href_len > 0) {
                     if (state.bq_depth == 0 && !state.in_li) flush_text(&result, &text_buf, state.cur_style);
@@ -909,10 +914,10 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
                     state.h_level == 0 && state.bq_depth == 0 && !state.in_li) {
                     if (text_buf.len > 0) {
                         char last = text_buf.data[text_buf.len - 1];
+                        flush_text(&result, &text_buf, state.cur_style);
                         if (last != ' ' && last != '\n')
-                            state.pending_space = 1;
+                            state.inline_end = result.count;
                     }
-                    flush_text(&result, &text_buf, state.cur_style);
                 }
                 if (!tag.is_closing) {
                     if (state.style_depth < MAX_STACK) {
@@ -978,18 +983,13 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
 
         // Regular character — collapse whitespace like HTML (unless in <pre>)
         char c = *p++;
-        // Preserve a single leading space that followed a styled span flush.
-        if (state.pending_space) {
-            state.pending_space = 0;
-            if ((c == ' ' || c == '\n' || c == '\r' || c == '\t') &&
-                state.pre_depth == 0 && !state.in_td && !state.in_a &&
-                state.h_level == 0 && state.bq_depth == 0 && !state.in_li &&
-                text_buf.len == 0) {
-                buf_append_char(&text_buf, ' ');
-                if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
-                    continue;
-                }
-            }
+        // The space between a link or styled text and what follows it in the line.
+        if ((c == ' ' || c == '\n' || c == '\r' || c == '\t') &&
+            state.pre_depth == 0 && !state.in_td && !state.in_a &&
+            state.h_level == 0 && state.bq_depth == 0 && !state.in_li &&
+            text_buf.len == 0 && result.count > 0 && state.inline_end == result.count) {
+            buf_append_char(&text_buf, ' ');
+            continue;
         }
         if (state.pre_depth > 0) {
             buf_append_char(&state.pre_buf, c);
