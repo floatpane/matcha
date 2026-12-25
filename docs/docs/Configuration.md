@@ -119,6 +119,7 @@ Cache data is stored in `~/.cache/matcha/`:
 | `folder_cache.json` | Folder listings per account |
 | `folder_emails/` | Per-folder email list cache |
 | `email_bodies/` | Cached email body content |
+| `locks/` | Empty files that keep the app and the daemon from overwriting each other's changes |
 
 Cache files are automatically refreshed from the server on each app launch and manual refresh. If an email is removed from the server, its cache entry is cleaned up on the next refresh.
 
