@@ -134,6 +134,7 @@ func runSubcommand(args []string) {
 		printVersion()
 		cliutil.Exit(0)
 	case "update":
+		refuseArguments(args)
 		if err := updater.RunUpdateCLI(); err != nil {
 			fmt.Fprintf(os.Stderr, "update failed: %v\n", err)
 			cliutil.Exit(1)
@@ -181,12 +182,14 @@ func runSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	case "setup-mailto":
+		refuseArguments(args)
 		if err := matchaCli.SetupMailto(); err != nil {
 			fmt.Fprintf(os.Stderr, "setup-mailto failed: %v\n", err)
 			cliutil.Exit(1)
 		}
 		cliutil.Exit(0)
 	case "setup-protocol":
+		refuseArguments(args)
 		if err := matchaCli.SetupProtocolHandler(); err != nil {
 			fmt.Fprintf(os.Stderr, "setup-protocol failed: %v\n", err)
 			cliutil.Exit(1)
@@ -199,6 +202,7 @@ func runSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	case "marketplace":
+		refuseArguments(args)
 		_, _ = setupLogging(false)
 		if cfg, err := config.LoadConfig(); err == nil {
 			config.MouseEnabled = cfg.MouseEnabled
@@ -217,6 +221,15 @@ func runSubcommand(args []string) {
 		cliutil.Exit(0)
 	default:
 		runMailSubcommand(args)
+	}
+}
+
+// refuseArguments exits if a command that takes no arguments got some, so that
+// `matcha update --help` does not start an update.
+func refuseArguments(args []string) {
+	if len(args) > 2 {
+		fmt.Fprintf(os.Stderr, "matcha %s takes no arguments\n", args[1])
+		cliutil.Exit(1)
 	}
 }
 
@@ -242,6 +255,10 @@ func runMailSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	}
+	if !strings.HasPrefix(strings.ToLower(args[1]), "mailto:") {
+		fmt.Fprintf(os.Stderr, "unknown command %q, see matcha help\n", args[1])
+		cliutil.Exit(1)
+	}
 }
 
 func handleContactsSubcommand(args []string) {
@@ -261,6 +278,8 @@ func handleContactsSubcommand(args []string) {
 			cliutil.Exit(0)
 		}
 	}
+	fmt.Fprintln(os.Stderr, "usage: matcha contacts <export|sync>")
+	cliutil.Exit(1)
 }
 
 func parseMailto(args []string) *url.URL {
