@@ -105,9 +105,14 @@ func printLogPath() {
 }
 
 func runRun() {
+	// This and locked data are no failures, or systemd would start the daemon
+	// again and again.
+	if pid, running := matchaDaemon.IsRunning(daemonrpc.PIDPath()); running {
+		log.Printf("daemon: already running (PID %d)\n", pid)
+		return
+	}
 	cfg, err := config.LoadConfig()
 	if errors.Is(err, config.ErrLocked) {
-		// Not a failure, or systemd would start it again and again.
 		log.Println("daemon: not running, as it cannot read the encrypted local data; matcha works without it")
 		return
 	}
@@ -118,6 +123,9 @@ func runRun() {
 	d := matchaDaemon.New(cfg)
 	if err := d.Run(); err != nil {
 		log.Fatalf("daemon error: %v", err)
+	}
+	if err := d.Restart(); err != nil {
+		log.Fatalf("daemon: could not restart: %v", err)
 	}
 }
 

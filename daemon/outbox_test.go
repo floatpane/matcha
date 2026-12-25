@@ -103,6 +103,65 @@ func TestOutbox_SurvivesRestart(t *testing.T) {
 	}
 }
 
+// TestOutbox_SameJobIsQueuedOnce: a client that lost the connection asks
+// again with the same job ID.
+func TestOutbox_SameJobIsQueuedOnce(t *testing.T) {
+	isolateOutbox(t)
+	sending, release := make(chan struct{}), make(chan struct{})
+	stubDelivery(t, func(daemonrpc.SendEmailParams) error {
+		sending <- struct{}{}
+		<-release
+		return nil
+	})
+	const job = "7f1c2b7e-4b0e-4c43-9a52-6f0c1f3f7a10"
+	ask := func(d *Daemon) {
+		t.Helper()
+		params := json.RawMessage(`{"email":{"account_id":"` + outboxAccountID + `"},"job_id":"` + job + `"}`)
+		res, err := d.handleQueueEmail(context.Background(), nil, params)
+		if err != nil || res.(daemonrpc.QueueEmailResult).JobID != job {
+			t.Fatalf("handleQueueEmail = %v, %v; want job %s", res, err, job)
+		}
+	}
+
+	ask(newOutboxDaemon(t)) // which crashes before it answers
+
+	d := newOutboxDaemon(t)
+	d.loadOutbox()
+	queued := outboxEntry(d, job)
+	ask(d)
+	if outboxEntry(d, job) != queued {
+		t.Fatal("an email that is still queued was queued again")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.processOutbox(ctx)
+	<-sending
+	ask(d)
+	if outboxEntry(d, job) != nil {
+		t.Fatal("an email that is being sent was queued again")
+	}
+	release <- struct{}{}
+	if !d.finishWork() {
+		t.Fatal("the send never ended")
+	}
+	ask(d)
+	if outboxEntry(d, job) != nil {
+		t.Fatal("an email that was sent was queued again")
+	}
+}
+
+// TestOutbox_JobIDIsNoPath: the job ID names a file.
+func TestOutbox_JobIDIsNoPath(t *testing.T) {
+	isolateOutbox(t)
+	d := newOutboxDaemon(t)
+	if _, err := d.handleQueueEmail(context.Background(), nil, json.RawMessage(`{"job_id":"../../config"}`)); err == nil {
+		t.Error("a path was accepted as a job ID")
+	}
+	if len(d.outbox) != 0 {
+		t.Error("an email with a bad job ID was queued")
+	}
+}
+
 func TestOutbox_FilesArePrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permissions")

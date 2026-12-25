@@ -47,7 +47,17 @@ type Daemon struct {
 	shutdownOnce sync.Once
 	done         chan struct{}
 
+	// Held for reading by running requests and sends, see finishWork.
+	work sync.RWMutex
+
+	// The file this process was started from, and whether to go on as the one
+	// that is in its place by now. restart is set before shutdown is closed.
+	exe     string
+	exeInfo os.FileInfo
+	restart bool
+
 	outbox   map[string]*OutboxEntry
+	jobs     sync.Map // IDs of all emails this process had in the outbox
 	outboxMu sync.Mutex
 }
 
@@ -71,6 +81,8 @@ func New(cfg *config.Config) *Daemon {
 		outbox:        make(map[string]*OutboxEntry),
 	}
 
+	d.exe, d.exeInfo = startedFrom()
+
 	d.server = udsrpc.NewServer()
 	d.registerHandlers()
 	d.server.OnConnect(func(_ *daemonrpc.Conn) {
@@ -92,20 +104,21 @@ func (d *Daemon) registerHandlers() {
 	d.server.Handle(daemonrpc.MethodGetStatus, d.handleGetStatus)
 	d.server.Handle(daemonrpc.MethodGetAccounts, d.handleGetAccounts)
 	d.server.Handle(daemonrpc.MethodReloadConfig, d.handleReloadConfig)
-	d.server.Handle(daemonrpc.MethodFetchEmails, d.handleFetchEmails)
-	d.server.Handle(daemonrpc.MethodFetchEmailBody, d.handleFetchEmailBody)
-	d.server.Handle(daemonrpc.MethodDeleteEmails, d.handleDeleteEmails)
-	d.server.Handle(daemonrpc.MethodArchiveEmails, d.handleArchiveEmails)
-	d.server.Handle(daemonrpc.MethodMoveEmails, d.handleMoveEmails)
-	d.server.Handle(daemonrpc.MethodMarkRead, d.handleMarkRead)
-	d.server.Handle(daemonrpc.MethodFetchFolders, d.handleFetchFolders)
+	d.server.Handle(daemonrpc.MethodFetchEmails, d.tracked(d.handleFetchEmails))
+	d.server.Handle(daemonrpc.MethodFetchEmailBody, d.tracked(d.handleFetchEmailBody))
+	d.server.Handle(daemonrpc.MethodDeleteEmails, d.tracked(d.handleDeleteEmails))
+	d.server.Handle(daemonrpc.MethodArchiveEmails, d.tracked(d.handleArchiveEmails))
+	d.server.Handle(daemonrpc.MethodMoveEmails, d.tracked(d.handleMoveEmails))
+	d.server.Handle(daemonrpc.MethodMarkRead, d.tracked(d.handleMarkRead))
+	d.server.Handle(daemonrpc.MethodFetchFolders, d.tracked(d.handleFetchFolders))
 	d.server.Handle(daemonrpc.MethodRefreshFolder, d.handleRefreshFolder)
 	d.server.Handle(daemonrpc.MethodSubscribe, d.handleSubscribe)
 	d.server.Handle(daemonrpc.MethodUnsubscribe, d.handleUnsubscribe)
-	d.server.Handle(daemonrpc.MethodQueueEmail, d.handleQueueEmail)
-	d.server.Handle(daemonrpc.MethodCancelEmail, d.handleCancelEmail)
-	d.server.Handle(daemonrpc.MethodSearch, d.handleSearch)
+	d.server.Handle(daemonrpc.MethodQueueEmail, d.tracked(d.handleQueueEmail))
+	d.server.Handle(daemonrpc.MethodCancelEmail, d.tracked(d.handleCancelEmail))
+	d.server.Handle(daemonrpc.MethodSearch, d.tracked(d.handleSearch))
 	d.server.Handle(daemonrpc.MethodShutdown, d.handleShutdown)
+	d.server.Handle(daemonrpc.MethodRestart, d.handleRestart)
 }
 
 // Run starts the daemon: creates providers, starts the socket listener,
@@ -189,6 +202,7 @@ func (d *Daemon) Run() error {
 
 	// Cleanup.
 	log.Println("daemon: shutting down")
+	d.finishWork()
 	serveCancel()
 	for _, conn := range d.server.Clients() {
 		conn.Close() //nolint:errcheck,gosec
@@ -603,9 +617,12 @@ func (d *Daemon) processOutbox(ctx context.Context) {
 		case <-ticker.C:
 			d.outboxMu.Lock()
 			for id, entry := range d.outbox {
-				if time.Now().After(entry.SendAt) {
+				if time.Now().After(entry.SendAt) && d.work.TryRLock() {
 					delete(d.outbox, id)
-					go d.sendOutboxEntry(entry)
+					go func() {
+						defer d.work.RUnlock()
+						d.sendOutboxEntry(entry)
+					}()
 				}
 			}
 			d.outboxMu.Unlock()

@@ -1,12 +1,14 @@
 package daemonclient
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/floatpane/matcha/daemon"
@@ -26,6 +28,10 @@ const startTimeout = time.Minute
 // stopTimeout bounds how long StopDaemon waits. The daemon gives its IDLE
 // connections alone 5 s to end.
 const stopTimeout = 30 * time.Second
+
+// restartTimeout bounds how long replaceDaemon waits for a daemon that
+// restarts itself.
+const restartTimeout = 20 * time.Second
 
 // LogPath returns the log file of a daemon started by StartDaemon.
 func LogPath() string {
@@ -131,4 +137,66 @@ func requestStop(pid int) error {
 		return err
 	}
 	return process.Signal(os.Interrupt)
+}
+
+// replaced is set once this process has tried to replace the daemon. It tries
+// once: two versions of the app would replace each other's daemon forever.
+var replaced atomic.Bool
+
+// replaceDaemon makes room for a daemon of this build: the one behind client
+// is of another and would run every action with the bugs of that build. It
+// returns a connection to the daemon to use, which is the same one if it
+// cannot be replaced, or nil if none is running now.
+func replaceDaemon(client *Client, undoDelay time.Duration) *Client {
+	if replaced.Swap(true) {
+		return client
+	}
+	log.Printf("service: replacing the daemon of version %s with %s", cmp.Or(client.build, "unknown"), daemonrpc.Build)
+
+	if client.build == "" {
+		// An older daemon keeps a queued email in memory only: leave it the
+		// time to send what an app queued just before it quit.
+		time.Sleep(undoDelay + 5*time.Second)
+	} else {
+		err := client.Restart()
+		if err == nil {
+			client.Close() //nolint:errcheck,gosec
+			return awaitRestart()
+		}
+		var answer *daemonrpc.Error
+		if errors.As(err, &answer) && answer.Code == daemonrpc.ErrCodeBusy {
+			log.Printf("service: using the daemon as it is: %v", err)
+			return client
+		}
+		log.Printf("service: the daemon cannot restart itself: %v", err)
+	}
+
+	client.Close() //nolint:errcheck,gosec
+	if _, err := StopDaemon(); err != nil {
+		log.Printf("service: using the daemon as it is, stopping it failed: %v", err)
+		client, _ = dialDaemonFunc()
+		return client
+	}
+	return nil
+}
+
+// awaitRestart connects to a daemon that restarts itself. Until then its old
+// process may still answer, so another build is accepted only in the end.
+func awaitRestart() *Client {
+	for deadline := time.Now().Add(restartTimeout); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		client, err := dialDaemonFunc()
+		if err != nil {
+			continue
+		}
+		if client.build == daemonrpc.Build {
+			return client
+		}
+		client.Close() //nolint:errcheck,gosec
+	}
+	client, err := dialDaemonFunc()
+	if err != nil {
+		return nil
+	}
+	log.Printf("service: using the daemon as it is, after a restart it is of version %s", client.build)
+	return client
 }

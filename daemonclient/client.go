@@ -3,6 +3,7 @@ package daemonclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -25,7 +26,7 @@ func callTimeout(method string) time.Duration {
 		daemonrpc.MethodSubscribe, daemonrpc.MethodUnsubscribe, daemonrpc.MethodCancelEmail,
 		daemonrpc.MethodShutdown:
 		return 5 * time.Second
-	case daemonrpc.MethodReloadConfig, daemonrpc.MethodQueueEmail:
+	case daemonrpc.MethodReloadConfig, daemonrpc.MethodQueueEmail, daemonrpc.MethodRestart:
 		return time.Minute
 	default:
 		return 5 * time.Minute
@@ -41,7 +42,11 @@ type Client struct {
 	events  chan *daemonrpc.Event
 	done    chan struct{}
 	closeMu sync.Mutex // serializes close(done) between Close and readLoop
+	build   string     // the daemon's build, known after Ping
 }
+
+// errNotSent is in the error of a call whose request never reached the daemon.
+var errNotSent = errors.New("send request")
 
 // Dial connects to the daemon socket.
 func Dial() (*Client, error) {
@@ -105,7 +110,7 @@ func (c *Client) CallTimeout(method string, params any, result any, timeout time
 		Params: rawParams,
 	}
 	if err := c.conn.Send(req); err != nil {
-		return fmt.Errorf("send request: %w", err)
+		return fmt.Errorf("%w: %w", errNotSent, err)
 	}
 
 	var expired <-chan time.Time
@@ -198,7 +203,13 @@ func (c *Client) readLoop() {
 // Ping checks if the daemon is responsive.
 func (c *Client) Ping() error {
 	var result daemonrpc.PingResult
-	return c.Call(daemonrpc.MethodPing, nil, &result)
+	if err := c.Call(daemonrpc.MethodPing, nil, &result); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.build = result.Build
+	c.mu.Unlock()
+	return nil
 }
 
 // Status returns daemon status info.
@@ -210,10 +221,20 @@ func (c *Client) Status() (*daemonrpc.StatusResult, error) {
 	return &result, nil
 }
 
-// Shutdown asks the daemon to exit. It may close the connection before its
-// answer gets here.
+// Shutdown asks the daemon to exit.
 func (c *Client) Shutdown() error {
-	if err := c.Call(daemonrpc.MethodShutdown, nil, nil); err != nil && !isConnError(err) {
+	return c.stop(daemonrpc.MethodShutdown)
+}
+
+// Restart asks the daemon to continue as the binary that is on disk now.
+func (c *Client) Restart() error {
+	return c.stop(daemonrpc.MethodRestart)
+}
+
+// stop makes a request that ends the daemon process, which may close the
+// connection before its answer gets here.
+func (c *Client) stop(method string) error {
+	if err := c.Call(method, nil, nil); err != nil && !isConnError(err) {
 		return err
 	}
 	return nil

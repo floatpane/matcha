@@ -39,6 +39,8 @@ When you open the TUI:
 
 The TUI works in direct mode, where it talks to the mail servers itself, when the daemon cannot start, when **Settings → General → Background Daemon** is off, and while your local data is [encrypted](/Features/Encryption).
 
+If the daemon stops while the TUI is open, the TUI goes on in direct mode and starts the daemon again after a few seconds, also after `matcha daemon stop`. To do without the daemon, turn it off in the settings.
+
 ## Status
 
 ```bash
@@ -52,7 +54,7 @@ Accounts: 2
 Log: /home/alice/.cache/matcha/daemon.log, or the journal if systemd runs the daemon
 ```
 
-The daemon keeps running when you update Matcha. `matcha daemon status` tells you when it still runs another version than the command itself and must be restarted.
+The daemon keeps running when you update Matcha. The next time you open the TUI, it has the daemon switch to the new version, unless the daemon is busy for another TUI. `matcha daemon status` tells you when it still runs another version than the command itself and must be restarted.
 
 ## Log
 

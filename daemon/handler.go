@@ -41,7 +41,7 @@ func parseError(err error) error {
 }
 
 func (d *Daemon) handlePing(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
-	return daemonrpc.PingResult{Pong: true}, nil
+	return daemonrpc.PingResult{Pong: true, Build: daemonrpc.Build}, nil
 }
 
 func (d *Daemon) handleGetStatus(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
@@ -376,6 +376,19 @@ func (d *Daemon) handleQueueEmail(_ context.Context, _ *daemonrpc.Conn, params j
 	}
 
 	id := uuid.New().String()
+	if args.JobID != "" {
+		// It names the outbox file, so it must be nothing but an ID.
+		job, err := uuid.Parse(args.JobID)
+		if err != nil {
+			return nil, &daemonrpc.Error{Code: daemonrpc.ErrCodeInvalidParams, Message: "job ID: " + err.Error()}
+		}
+		id = job.String()
+	}
+	if _, known := d.jobs.LoadOrStore(id, nil); known {
+		log.Printf("daemon: email %s was queued before", id)
+		return daemonrpc.QueueEmailResult{JobID: id}, nil
+	}
+
 	entry := &OutboxEntry{
 		ID:     id,
 		Params: args.Email,

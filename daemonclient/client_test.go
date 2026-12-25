@@ -239,8 +239,8 @@ func TestClient_CallAfterConnectionClosed(t *testing.T) {
 // TestDaemonService_Reconnect verifies that daemonService transparently
 // reconnects after the socket dies.
 func TestDaemonService_Reconnect(t *testing.T) {
-	// We can't use tryConnectWithConfig (it dials the real daemon), so
-	// we build the daemonService manually with a mock client.
+	// Connecting dials the real daemon, so we build the daemonService
+	// manually with a mock client.
 
 	// Create first connection pair (original daemon).
 	serverConn1, clientConn1 := connPair(t)
