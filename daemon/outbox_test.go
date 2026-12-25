@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -313,11 +314,13 @@ func TestOutbox_SentWithMissingDraftIsFine(t *testing.T) {
 }
 
 // TestOutbox_FileGoesRightAfterDelivery: a stop while the sent email is
-// still being copied to the Sent folder must not send it again on restart.
+// still being copied to the Sent folder must not send it again on restart,
+// nor leave it in Drafts.
 func TestOutbox_FileGoesRightAfterDelivery(t *testing.T) {
 	dir := isolateOutbox(t)
+	saveTestDraft(t, "draft-1")
 	d := New(&config.Config{Accounts: []config.Account{{ID: outboxAccountID, Email: "user@example.com"}}})
-	id := queueEmail(t, d, 0, "")
+	id := queueEmail(t, d, 0, "draft-1")
 	stubDelivery(t, func(daemonrpc.SendEmailParams) error { return nil })
 	orig := appendToSent
 	t.Cleanup(func() { appendToSent = orig })
@@ -325,8 +328,49 @@ func TestOutbox_FileGoesRightAfterDelivery(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, id+".json")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("outbox file while copying to Sent: err = %v, want it gone", err)
 		}
+		if config.GetDraft("draft-1") != nil {
+			t.Error("the draft is still there while copying to Sent, want it gone")
+		}
 		return nil
 	}
 
 	d.sendOutboxEntry(outboxEntry(d, id))
+}
+
+// TestOutbox_FailedSendNotifies: with no app open to show the error, the
+// user hears of it on the desktop, as far as the settings allow.
+func TestOutbox_FailedSendNotifies(t *testing.T) {
+	const text = `Email "Hello" was not sent and was kept in Drafts: 550 rejected`
+	for name, tc := range map[string]struct {
+		disabled, silent, appOpen bool
+		want                      string
+	}{
+		"no app":   {want: text + ", sound true"},
+		"silent":   {silent: true, want: text + ", sound false"},
+		"disabled": {disabled: true},
+		"app open": {appOpen: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateOutbox(t)
+			stubDelivery(t, func(daemonrpc.SendEmailParams) error { return errors.New("550 rejected") })
+			var got string
+			orig := notifyDesktop
+			t.Cleanup(func() { notifyDesktop = orig })
+			notifyDesktop = func(_, body string, sound bool) error {
+				got += fmt.Sprintf("%s, sound %v", body, sound)
+				return nil
+			}
+			d := newOutboxDaemon(t)
+			d.config.DisableNotifications, d.config.SilentNotifications = tc.disabled, tc.silent
+			if tc.appOpen {
+				// The reply shows that the daemon knows the client.
+				roundTrip(t, serveDaemon(t, d), &daemonrpc.Request{ID: 1, Method: daemonrpc.MethodPing})
+			}
+			id := queueEmail(t, d, 0, "draft-1")
+			d.sendOutboxEntry(outboxEntry(d, id))
+			if got != tc.want {
+				t.Errorf("notification = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

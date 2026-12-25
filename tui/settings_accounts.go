@@ -108,6 +108,7 @@ func (m *Settings) enterCryptoConfig() {
 		m.pgpKeySource = acc.PGPKeySource
 	}
 	m.pgpPINInput.SetValue(acc.PGPPIN)
+	m.smimeSign, m.pgpSign = acc.SMIMESignByDefault, acc.PGPSignByDefault
 
 	m.cryptoFocusIndex = 0
 	m.smimeCertInput.Focus()

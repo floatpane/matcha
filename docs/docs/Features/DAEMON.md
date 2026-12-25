@@ -4,11 +4,12 @@ Matcha includes an optional background daemon that keeps email connections alive
 
 ## Features
 
-- **Always-On IMAP IDLE**: Maintains persistent connections to detect new mail instantly.
-- **Periodic Sync**: Fetches new emails every 5 minutes for all accounts.
-- **Desktop Notifications**: Sends notifications when new mail arrives and the TUI is not running.
+- **Always-On IMAP IDLE**: Maintains persistent connections to detect new mail instantly, in your inbox and in the folder that is open in the TUI.
+- **Periodic Sync**: Fetches new emails shortly after starting and then every 5 minutes for all accounts.
+- **Desktop Notifications**: Sends notifications when new mail arrives, whether the TUI is closed or open on another screen. When the TUI already shows the folder, it sends them itself.
 - **Instant TUI Startup**: When the TUI connects to a running daemon, email data is immediately available.
 - **Starts by Itself**: The TUI starts the daemon when it is not running, and works without it (direct mode) only when it cannot.
+- **Failed Emails**: An email that could not be sent stays in your [drafts](/Features/DRAFTS). When the TUI is not running, a desktop notification tells you.
 
 ## Commands
 
@@ -177,7 +178,7 @@ flowchart LR
     SYNC --> IMAP
     SYNC --> JMAP
     SYNC --> POP3
-    NOTIFY -->|"only when no TUI connected"| OS[OS Notification Service]
+    NOTIFY -->|"unless a TUI shows the folder"| OS[OS Notification Service]
 ```
 
 The daemon is split across three packages:

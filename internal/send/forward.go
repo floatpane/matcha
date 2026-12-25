@@ -1,11 +1,14 @@
 package send
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"html"
 	"mime"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -31,7 +34,9 @@ func isSignaturePart(att fetcher.Attachment) bool {
 func LoadForwardAttachmentsCmd(cfg *config.Config, msg tui.ForwardEmailMsg, folder string) tea.Cmd {
 	return func() tea.Msg {
 		ready := tui.ForwardReadyMsg{
-			Subject: forwardSubject(msg.Email.Subject),
+			Subject:      forwardSubject(msg.Email.Subject),
+			EncryptSMIME: msg.EncryptSMIME,
+			EncryptPGP:   msg.EncryptPGP,
 		}
 		ready.Forwarded = *NewForwardedMessage(msg.Email, nil)
 
@@ -71,6 +76,10 @@ func LoadForwardAttachmentsCmd(cfg *config.Config, msg tui.ForwardEmailMsg, fold
 			}
 			if fa.Err != "" {
 				ready.Failed = append(ready.Failed, fa.Filename)
+			} else if att.IsCalendarInvite && slices.ContainsFunc(ready.Forwarded.Attachments, func(other config.ForwardedAttachment) bool {
+				return bytes.Equal(other.Data, fa.Data)
+			}) {
+				continue // Most invitations hold the .ics twice: for calendars and as a file.
 			}
 			ready.Forwarded.Attachments = append(ready.Forwarded.Attachments, fa)
 		}
@@ -104,6 +113,9 @@ func forwardAttachmentName(att fetcher.Attachment) string {
 	name := att.Filename
 	if name == "" && att.Inline && att.ContentID != "" {
 		name = trimContentID(att.ContentID)
+	}
+	if name == "" && att.IsCalendarInvite {
+		name = "invite.ics"
 	}
 	if name == "" {
 		name = "attachment"
@@ -246,6 +258,19 @@ func HasFailedForwardedAttachments(f *config.ForwardedMessage) bool {
 		}
 	}
 	return false
+}
+
+// readAttachments adds the files to attachments, each under a name that is not
+// taken yet. It fails rather than leave out a file the user attached.
+func readAttachments(attachments map[string][]byte, paths []string) error {
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("could not read attachment %s: %w", filepath.Base(path), err)
+		}
+		attachments[uniqueAttachmentName(attachments, filepath.Base(path))] = data
+	}
+	return nil
 }
 
 func uniqueAttachmentName(taken map[string][]byte, name string) string {

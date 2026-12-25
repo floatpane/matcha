@@ -1,6 +1,7 @@
 package send
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -19,11 +20,11 @@ import (
 	calendar "github.com/floatpane/go-icalendar"
 	mailpatch "github.com/floatpane/go-mailpatch"
 	patchapply "github.com/floatpane/go-patchapply"
-	"github.com/floatpane/matcha/clib"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/gitmail"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/sender"
 	"github.com/floatpane/matcha/tui"
 )
@@ -46,6 +47,9 @@ func (s *StringSliceFlag) Set(val string) error {
 
 // ParseEmailAddress parses "Name <email>" or just "email" format.
 func ParseEmailAddress(addr string) (name, email string) {
+	if parsed, err := mail.ParseAddress(addr); err == nil {
+		return parsed.Name, parsed.Address
+	}
 	addr = strings.TrimSpace(addr)
 	if idx := strings.Index(addr, "<"); idx != -1 {
 		name = strings.TrimSpace(addr[:idx])
@@ -61,24 +65,9 @@ func ParseEmailAddress(addr string) (name, email string) {
 	return name, email
 }
 
-// SplitEmails splits a comma-separated list of addresses and trims whitespace.
+// SplitEmails splits a list of recipients (see address.Split).
 func SplitEmails(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	var res []string
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			res = append(res, trimmed)
-		}
-	}
-	return res
-}
-
-// MarkdownToHTML converts Markdown to HTML using the existing clib helper.
-func MarkdownToHTML(md []byte) []byte {
-	return clib.MarkdownToHTML(md)
+	return address.Split(s)
 }
 
 // IsFlagSet returns true if the named flag was explicitly provided on the command line.
@@ -163,7 +152,10 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 
 		body := BuildSendBody(msg.Body, msg.Signature, msg.QuotedText)
 		body, images := ExtractInlineImages(body)
-		htmlBody := string(MarkdownToHTML([]byte(body)))
+		htmlBody, err := BodyToHTML(body, msg.QuotedText)
+		if err != nil {
+			return tui.EmailResultMsg{Err: err}
+		}
 
 		if HasFailedForwardedAttachments(msg.Forwarded) {
 			return tui.EmailResultMsg{Err: ErrForwardedAttachmentMissing}
@@ -177,21 +169,14 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 		} else {
 			attachments = make(map[string][]byte)
 		}
-		for _, attachPath := range msg.AttachmentPaths {
-			fileData, err := os.ReadFile(attachPath)
-			if err != nil {
-				// Fail the send rather than silently delivering the email
-				// without the attachment the user added.
-				return tui.EmailResultMsg{Err: fmt.Errorf("could not read attachment %s: %w", filepath.Base(attachPath), err)}
-			}
-			_, filename := filepath.Split(attachPath)
-			attachments[uniqueAttachmentName(attachments, filename)] = fileData
+		if err := readAttachments(attachments, msg.AttachmentPaths); err != nil {
+			return tui.EmailResultMsg{Err: err}
 		}
 
 		delaySeconds := deps.Config.GetUndoDelaySeconds()
 
 		var prebuiltRaw []byte
-		if msg.SignPGP || msg.EncryptPGP || fromOverridden {
+		if msg.SignPGP || msg.EncryptPGP || msg.EncryptSMIME || fromOverridden {
 			var buildErr error
 			prebuiltRaw, buildErr = sender.BuildEmail(account, recipients, cc, bcc, msg.Subject, body, htmlBody, images, attachments, msg.InReplyTo, msg.References, msg.SignSMIME, msg.EncryptSMIME, msg.SignPGP, msg.EncryptPGP)
 			if buildErr != nil {
@@ -310,6 +295,12 @@ func RunSendCLI(args []string, exitFn func(int)) {
 		return
 	}
 
+	if fs.NArg() > 0 {
+		log.Printf("Error: unexpected arguments: %v", fs.Args())
+		exitFn(1)
+		return
+	}
+
 	if *to == "" || *subject == "" {
 		log.Println("Error: --to and --subject are required")
 		fs.Usage()
@@ -328,7 +319,7 @@ func RunSendCLI(args []string, exitFn func(int)) {
 		emailBody = string(data)
 	}
 
-	cfg, err := config.LoadConfig()
+	cfg, err := config.LoadConfigWithoutPasswords()
 	if err != nil {
 		log.Printf("Error loading config: %v", err)
 		exitFn(1)
@@ -346,6 +337,7 @@ func RunSendCLI(args []string, exitFn func(int)) {
 		exitFn(1)
 		return
 	}
+	account.LoadPasswords()
 
 	if !IsFlagSet(fs, "sign-smime") {
 		*signSMIME = account.SMIMESignByDefault
@@ -361,24 +353,25 @@ func RunSendCLI(args []string, exitFn func(int)) {
 	}
 
 	emailBody, images := ExtractInlineImages(emailBody)
-	htmlBody := MarkdownToHTML([]byte(emailBody))
+	htmlBody, err := BodyToHTML(emailBody, "")
+	if err != nil {
+		log.Printf("Error: %v", err)
+		exitFn(1)
+		return
+	}
 
 	attachMap := make(map[string][]byte)
-	for _, attachPath := range attachments {
-		fileData, err := os.ReadFile(attachPath)
-		if err != nil {
-			log.Printf("Error reading attachment %s: %v", attachPath, err)
-			exitFn(1)
-			return
-		}
-		attachMap[filepath.Base(attachPath)] = fileData
+	if err := readAttachments(attachMap, attachments); err != nil {
+		log.Printf("Error: %v", err)
+		exitFn(1)
+		return
 	}
 
 	recipients := SplitEmails(*to)
 	ccList := SplitEmails(*cc)
 	bccList := SplitEmails(*bcc)
 
-	rawMsg, sendErr := sender.SendEmail(account, recipients, ccList, bccList, *subject, emailBody, string(htmlBody), images, attachMap, "", nil, *signSMIME, *encryptSMIME, *signPGP, false)
+	rawMsg, sendErr := sender.SendEmail(account, recipients, ccList, bccList, *subject, emailBody, htmlBody, images, attachMap, "", nil, *signSMIME, *encryptSMIME, *signPGP, false)
 	if sendErr != nil {
 		log.Printf("Error: %v", sendErr)
 		exitFn(1)
@@ -404,6 +397,12 @@ func ApplyPatchCmd(repoDir string, msg tui.ApplyPatchMsg) tea.Cmd {
 		commitMsg, diff := mailpatch.SplitBodyDiff(cleanBody)
 		if diff == "" {
 			return tui.PatchApplyResultMsg{Subject: msg.Subject, Err: fmt.Errorf("no diff found in patch email")}
+		}
+		// A From line at the start names the author of a patch that somebody
+		// else sent.
+		firstLine, rest, _ := strings.Cut(commitMsg, "\n")
+		if author, ok := strings.CutPrefix(firstLine, "From: "); ok {
+			msg.From, commitMsg = author, rest
 		}
 
 		files, err := mailpatch.ParseDiff(diff)
@@ -575,6 +574,10 @@ func parseAuthor(from string) (name, email string) {
 	if strings.Contains(from, "@") && !strings.ContainsAny(from, "<>") {
 		return "", from
 	}
+	// git does not quote names like "Doe, Jane" in a From line.
+	if strings.Contains(from, "<") {
+		return ParseEmailAddress(from)
+	}
 	return from, ""
 }
 
@@ -590,8 +593,10 @@ func SendPatchCmd(deps *Dependencies, msg tui.SendPatchMsg) tea.Cmd {
 	}
 }
 
-// SendRawPatchCmd returns a tea.Cmd that sends a raw format-patch email
-// (already generated by git format-patch) via the configured SMTP account.
+// SendRawPatchCmd returns a tea.Cmd that sends the output of git format-patch
+// via the configured SMTP account, one email for each patch.
+// ponytail: each email opens a connection of its own; share one if servers
+// refuse long series.
 func SendRawPatchCmd(deps *Dependencies, msg tui.SendPatchMsg, rawPatch []byte) tea.Cmd {
 	return func() tea.Msg {
 		if deps == nil || deps.Config == nil {
@@ -601,21 +606,28 @@ func SendRawPatchCmd(deps *Dependencies, msg tui.SendPatchMsg, rawPatch []byte) 
 		if err != nil {
 			return tui.EmailResultMsg{Err: err}
 		}
-
-		// Rewrite the From header to use the configured account's sending
-		// identity. SMTP servers reject messages whose From address doesn't
-		// match the authenticated account. The original author is preserved
-		// in the patch body by git format-patch's "From: " line.
-		fromAddr := account.SendAsEmail
-		if fromAddr == "" {
-			fromAddr = account.FetchEmail
+		emails, err := gitmail.PatchEmails(rawPatch, account.FormatFromHeader())
+		if err != nil {
+			return tui.EmailResultMsg{Err: err}
 		}
-		if fromAddr == "" {
-			fromAddr = account.Email
+		var warning string
+		for i, email := range emails {
+			result := patchEmailCmd(account, msg, email)().(tui.EmailResultMsg)
+			if result.Err != nil {
+				if i > 0 {
+					result.Err = fmt.Errorf("sent %d of %d patches, then: %w", i, len(emails), result.Err)
+				}
+				return result
+			}
+			warning = cmp.Or(warning, result.Warning)
 		}
-		fromName := account.Name
-		rawPatch = rewriteFromHeader(rawPatch, fromName, fromAddr)
+		return tui.EmailResultMsg{Warning: warning}
+	}
+}
 
+// patchEmailCmd returns a tea.Cmd that sends one of the emails of PatchEmails.
+func patchEmailCmd(account *config.Account, msg tui.SendPatchMsg, rawPatch []byte) tea.Cmd {
+	return func() tea.Msg {
 		// Inject the To and Cc headers from the TUI form into the raw message so
 		// the delivered and sent copies actually contain the recipients. git
 		// format-patch --stdout does not emit To or Cc headers by default.
@@ -671,35 +683,12 @@ func patchAccount(cfg *config.Config, accountID string) (*config.Account, error)
 	return nil, fmt.Errorf("no account configured")
 }
 
-// rewriteFromHeader replaces the From header in a raw RFC 5322 message with
-// the given name and email address. It handles both \r\n and \n line endings.
-func rewriteFromHeader(raw []byte, name, email string) []byte {
-	var newFrom string
-	if name != "" {
-		newFrom = "From: " + name + " <" + email + ">"
-	} else {
-		newFrom = "From: " + email
-	}
-
-	// Try \r\n first (standard RFC 5322), then fall back to \n.
-	for _, sep := range []string{"\r\n", "\n"} {
-		lines := strings.Split(string(raw), sep)
-		for i, line := range lines {
-			if strings.HasPrefix(strings.ToLower(line), "from:") {
-				lines[i] = newFrom
-				return []byte(strings.Join(lines, sep))
-			}
-		}
-	}
-	return raw
-}
-
 // rewriteToHeader replaces or inserts a To header in a raw RFC 5322 message.
 func rewriteToHeader(raw []byte, to string) []byte {
 	if to == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "To", "To: "+to)
+	return rewriteHeader(raw, "To", strings.Join(SplitEmails(to), ", "))
 }
 
 // rewriteCcHeader replaces or inserts a Cc header in a raw RFC 5322 message.
@@ -707,7 +696,7 @@ func rewriteCcHeader(raw []byte, cc string) []byte {
 	if cc == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "Cc", "Cc: "+cc)
+	return rewriteHeader(raw, "Cc", strings.Join(SplitEmails(cc), ", "))
 }
 
 // rewriteHeader replaces the first header matching name (case-insensitive) in
@@ -720,10 +709,14 @@ func rewriteHeader(raw []byte, name, value string) []byte {
 	if strings.Contains(s, "\r\n") {
 		sep = "\r\n"
 	}
+	value = strings.ReplaceAll(sender.FoldedHeader(name, value), "\r\n", sep)
 	lines := strings.Split(s, sep)
 
 	found := false
 	for i, line := range lines {
+		if line == "" {
+			break // the text may have such lines too
+		}
 		if strings.HasPrefix(strings.ToLower(line), lowerName+":") {
 			lines[i] = value
 			found = true

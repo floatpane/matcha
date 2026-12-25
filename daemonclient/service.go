@@ -401,6 +401,17 @@ func (s *daemonService) emitResync() bool {
 	return true
 }
 
+// IsUnreachable reports whether an operation of a Service failed because the
+// mail server, or the daemon, could not be reached, so that it may succeed
+// later.
+func IsUnreachable(err error) bool {
+	var answer *daemonrpc.Error
+	if errors.As(err, &answer) {
+		return answer.Code == daemonrpc.ErrCodeUnreachable
+	}
+	return isConnError(err) || backend.IsUnreachable(err)
+}
+
 // isConnError reports whether err indicates a broken socket connection
 // rather than an application-level RPC error.
 func isConnError(err error) bool {
@@ -774,9 +785,10 @@ func (s *directService) getProvider(accountID string) (backend.Provider, error) 
 
 	// Build outside the lock (may hit the network), bound to a private copy
 	// of the account.
+	acct.LoadPasswords()
 	created, err := backend.New(&acct)
 	if err != nil {
-		return nil, &daemonrpc.Error{Code: daemonrpc.ErrCodeInternal, Message: "create provider for " + acct.Email + ": " + err.Error()}
+		return nil, fmt.Errorf("create provider for %s: %w", acct.Email, err)
 	}
 
 	s.mu.Lock()
@@ -811,9 +823,13 @@ func (s *directService) DeleteEmails(accountID, folder string, uids []uint32) er
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
-	return p.DeleteEmails(ctx, folder, uids)
+	if err := p.DeleteEmails(ctx, folder, uids); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
 }
 
 func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) error {
@@ -821,9 +837,13 @@ func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) e
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
-	return p.ArchiveEmails(ctx, folder, uids)
+	if err := p.ArchiveEmails(ctx, folder, uids); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
 }
 
 func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst string) error {
@@ -831,9 +851,13 @@ func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst str
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
-	return p.MoveEmails(ctx, uids, src, dst)
+	if err := p.MoveEmails(ctx, uids, src, dst); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(src, accountID, uids)
+	return nil
 }
 
 func (s *directService) MarkRead(accountID, folder string, uids []uint32) error {
@@ -841,7 +865,7 @@ func (s *directService) MarkRead(accountID, folder string, uids []uint32) error 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	return p.MarkAsRead(ctx, folder, uids)
 }
@@ -851,7 +875,7 @@ func (s *directService) MarkUnread(accountID, folder string, uids []uint32) erro
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	return p.MarkAsUnread(ctx, folder, uids)
 }
@@ -937,6 +961,7 @@ func (s *directService) QueueEmail(accountID string, to, cc, bcc []string, subje
 		return "", fmt.Errorf("no account for %s", accountID)
 	}
 	acct := &acctCopy
+	acct.LoadPasswords()
 
 	var rawMsg []byte
 	if len(prebuiltRaw) > 0 {

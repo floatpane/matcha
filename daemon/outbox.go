@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/notify"
 )
 
 const (
@@ -17,6 +18,9 @@ const (
 	outboxFileExt = ".json"
 	outboxTmpMark = ".tmp-"
 )
+
+// notifyDesktop shows a desktop notification; tests replace it.
+var notifyDesktop = notify.Send
 
 // outboxDir returns the directory holding one file per queued email, so a
 // queued email outlives the daemon. It sits with the drafts in the cache

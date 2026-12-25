@@ -68,7 +68,6 @@ func NewPatchSend(accounts []config.Account) *PatchSend {
 		t := textinput.New()
 		t.Placeholder = placeholder
 		t.Prompt = prompt
-		t.CharLimit = 512
 		t.SetStyles(tiStyles)
 		return t
 	}

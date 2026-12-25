@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/fetcher"
@@ -16,8 +17,11 @@ var (
 	trashMail6 = fetcher.Email{UID: 6, AccountID: "a", Subject: "more trash", IsRead: true}
 )
 
-// serverFolderFetch is a folder fetch landing with what the server reports.
+// serverFolderFetch is a folder fetch, begun after everything done so far,
+// landing with what the server reports.
 func serverFolderFetch(m *Model, folder string, emails ...fetcher.Email) {
+	m.fetchFolder(folder)
+	m.fetchStarted[folder] = time.Now().Add(time.Second) // later also on a coarse clock
 	m.Update(tui.FolderEmailsFetchedMsg{FolderName: folder, Emails: emails})
 }
 

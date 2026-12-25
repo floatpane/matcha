@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func isolateCache(t *testing.T) {
@@ -65,7 +67,7 @@ func TestReplaceAccountFolderEmails(t *testing.T) {
 	}
 	if err := ReplaceAccountFolderEmails("INBOX", "a", []CachedEmail{
 		{UID: 2, AccountID: "a", Subject: "a new", Date: day(3)},
-	}); err != nil {
+	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadFolderEmailCache("INBOX")
@@ -74,5 +76,66 @@ func TestReplaceAccountFolderEmails(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Subject != "a new" || got[1].Subject != "b kept" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// requireCached checks which emails a folder's cache holds, as account and UID.
+func requireCached(t *testing.T, folder string, want ...string) {
+	t.Helper()
+	cached, err := LoadFolderEmailCache(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(cached))
+	for i, e := range cached {
+		got[i] = e.AccountID + e.Subject
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s holds %q, want %q", folder, got, want)
+	}
+}
+
+func TestForgetFolderEmails(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	if err := SaveFolderEmailCache("INBOX", []CachedEmail{
+		{UID: 1, AccountID: "a", Subject: "1"},
+		{UID: 2, AccountID: "a", Subject: "2"},
+		{UID: 3, AccountID: "a", Subject: "3"},
+		{UID: 1, AccountID: "b", Subject: "1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ForgetFolderEmails("INBOX", "a", []uint32{1, 3, 77})
+	requireCached(t, "INBOX", "a2", "b1")
+
+	ForgetFolderEmails("Archive", "a", []uint32{2})
+	if _, err := LoadFolderEmailCache("Archive"); err == nil {
+		t.Error("a folder that was not cached is now")
+	}
+}
+
+// TestRunningSyncDoesNotBringEmailsBack: a sync that listed the folder before
+// an email was removed writes that list afterwards.
+func TestRunningSyncDoesNotBringEmailsBack(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	ForgetFolderEmails("INBOX", "a", []uint32{1})
+	before, after := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	list := func(account string) []CachedEmail {
+		return []CachedEmail{{UID: 1, AccountID: account, Subject: "1"}, {UID: 2, AccountID: account, Subject: "2"}}
+	}
+	for _, sync := range []struct {
+		account string
+		began   time.Time
+		want    []string
+	}{
+		{"a", before, []string{"a2"}},
+		{"b", before, []string{"a2", "b1", "b2"}},
+		{"a", after, []string{"a1", "a2", "b1", "b2"}}, // the server has it again
+	} {
+		if err := ReplaceAccountFolderEmails("INBOX", sync.account, list(sync.account), sync.began); err != nil {
+			t.Fatal(err)
+		}
+		requireCached(t, "INBOX", sync.want...)
 	}
 }

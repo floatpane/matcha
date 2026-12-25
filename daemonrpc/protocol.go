@@ -31,6 +31,10 @@ const (
 	ErrCodeInternal      = udsrpc.ErrCodeInternal
 )
 
+// ErrCodeUnreachable says that the mail server could not be reached, see
+// backend.IsUnreachable: of an error only its code and text reach the client.
+const ErrCodeUnreachable = -32000
+
 // ErrCodeBusy is the answer to a Restart that would cut off running work.
 const ErrCodeBusy = -32001
 
@@ -241,6 +245,15 @@ type SearchParams struct {
 type NewMailEvent struct {
 	AccountID string `json:"account_id"`
 	Folder    string `json:"folder"`
+	// Count is how many emails arrived and Emails the newest of them. Both
+	// are empty when the mail could not be fetched.
+	Count  int              `json:"count,omitempty"`
+	Emails []NewMailSummary `json:"emails,omitempty"`
+}
+
+type NewMailSummary struct {
+	From    string `json:"from"`
+	Subject string `json:"subject"`
 }
 
 type SyncStartedEvent struct {

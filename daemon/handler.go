@@ -6,21 +6,20 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"time"
 	"uuid"
 
+	udsrpc "github.com/floatpane/go-uds-jsonrpc"
 	"github.com/floatpane/matcha/backend"
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
+	"github.com/floatpane/matcha/internal/httpclient"
 )
 
-// Per-handler timeouts. fetchTimeout covers reads against the upstream IMAP
-// provider, which can return large bodies and so are given more headroom.
-// mutateTimeout covers state-changing operations and folder listings, which
-// are bounded by IMAP command latency rather than payload size.
-const (
-	fetchTimeout  = 60 * time.Second
-	mutateTimeout = 30 * time.Second
-)
+// fetchTimeout bounds the handlers that read from the mail server. Those that
+// change mail wait for their turn first; see httpclient.MailActionTimeout.
+const fetchTimeout = 60 * time.Second
 
 // decodeParams unmarshals raw JSON params into T. A nil/empty payload yields
 // the zero value.
@@ -38,6 +37,18 @@ func decodeParams[T any](params json.RawMessage) (T, error) {
 // server forwards it verbatim instead of mapping to ErrCodeInternal.
 func parseError(err error) error {
 	return &daemonrpc.Error{Code: daemonrpc.ErrCodeParse, Message: err.Error()}
+}
+
+// codeUnreachable makes the client able to tell a mail server that could not
+// be reached from one that refused: it tries the first again later.
+func codeUnreachable(handle udsrpc.HandlerFunc) udsrpc.HandlerFunc {
+	return func(ctx context.Context, conn *daemonrpc.Conn, params json.RawMessage) (any, error) {
+		result, err := handle(ctx, conn, params)
+		if backend.IsUnreachable(err) {
+			err = &daemonrpc.Error{Code: daemonrpc.ErrCodeUnreachable, Message: err.Error()}
+		}
+		return result, err
+	}
 }
 
 func (d *Daemon) handlePing(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
@@ -186,12 +197,13 @@ func (d *Daemon) handleDeleteEmails(ctx context.Context, _ *daemonrpc.Conn, para
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, httpclient.MailActionTimeout)
 	defer cancel()
 
 	if err := p.DeleteEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -206,12 +218,13 @@ func (d *Daemon) handleArchiveEmails(ctx context.Context, _ *daemonrpc.Conn, par
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, httpclient.MailActionTimeout)
 	defer cancel()
 
 	if err := p.ArchiveEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -226,12 +239,13 @@ func (d *Daemon) handleMoveEmails(ctx context.Context, _ *daemonrpc.Conn, params
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, httpclient.MailActionTimeout)
 	defer cancel()
 
 	if err := p.MoveEmails(ctx, args.UIDs, args.SourceFolder, args.DestFolder); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.SourceFolder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -246,7 +260,7 @@ func (d *Daemon) handleMarkRead(ctx context.Context, _ *daemonrpc.Conn, params j
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, httpclient.MailActionTimeout)
 	defer cancel()
 
 	if args.Read {
@@ -272,7 +286,7 @@ func (d *Daemon) handleFetchFolders(ctx context.Context, _ *daemonrpc.Conn, para
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 
 	folders, err := p.FetchFolders(ctx)
@@ -339,13 +353,18 @@ func (d *Daemon) handleSubscribe(_ context.Context, conn *daemonrpc.Conn, params
 		return nil, parseError(err)
 	}
 
-	key := args.AccountID + ":" + args.Folder
+	key := subscriptionKey(args.AccountID, args.Folder)
 
 	d.subMu.Lock()
 	if d.subscriptions[conn] == nil {
 		d.subscriptions[conn] = make(map[string]struct{})
 	}
 	d.subscriptions[conn][key] = struct{}{}
+	if !slices.Contains(d.server.Clients(), conn) {
+		// It disconnected meanwhile, so nothing else would clean this up.
+		delete(d.subscriptions, conn)
+	}
+	d.openFoldersChanged()
 	d.subMu.Unlock()
 
 	log.Printf("daemon: client subscribed to %s", key)
@@ -358,12 +377,13 @@ func (d *Daemon) handleUnsubscribe(_ context.Context, conn *daemonrpc.Conn, para
 		return nil, parseError(err)
 	}
 
-	key := args.AccountID + ":" + args.Folder
+	key := subscriptionKey(args.AccountID, args.Folder)
 
 	d.subMu.Lock()
 	if subs, ok := d.subscriptions[conn]; ok {
 		delete(subs, key)
 	}
+	d.openFoldersChanged()
 	d.subMu.Unlock()
 
 	return true, nil

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
@@ -72,9 +73,7 @@ func main() {
 		log.Printf("warning: cache migration failed: %v", err)
 	}
 
-	if err := i18n.Init("en"); err != nil {
-		log.Printf("Failed to initialize i18n: %v", err)
-	}
+	initLanguage()
 
 	mailtoURL := parseMailto(os.Args)
 	cfg := loadConfigAndSetup()
@@ -137,6 +136,7 @@ func runSubcommand(args []string) {
 		printVersion()
 		cliutil.Exit(0)
 	case "update":
+		refuseArguments(args)
 		if err := updater.RunUpdateCLI(); err != nil {
 			fmt.Fprintf(os.Stderr, "update failed: %v\n", err)
 			cliutil.Exit(1)
@@ -184,12 +184,14 @@ func runSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	case "setup-mailto":
+		refuseArguments(args)
 		if err := matchaCli.SetupMailto(); err != nil {
 			fmt.Fprintf(os.Stderr, "setup-mailto failed: %v\n", err)
 			cliutil.Exit(1)
 		}
 		cliutil.Exit(0)
 	case "setup-protocol":
+		refuseArguments(args)
 		if err := matchaCli.SetupProtocolHandler(); err != nil {
 			fmt.Fprintf(os.Stderr, "setup-protocol failed: %v\n", err)
 			cliutil.Exit(1)
@@ -202,8 +204,9 @@ func runSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	case "marketplace":
+		refuseArguments(args)
 		_, _ = setupLogging(false)
-		if cfg, err := config.LoadConfig(); err == nil {
+		if cfg, err := config.LoadConfigWithoutPasswords(); err == nil {
 			config.MouseEnabled = cfg.MouseEnabled
 			if cfg.Theme != "" {
 				theme.SetTheme(cfg.Theme)
@@ -220,6 +223,15 @@ func runSubcommand(args []string) {
 		cliutil.Exit(0)
 	default:
 		runMailSubcommand(args)
+	}
+}
+
+// refuseArguments exits if a command that takes no arguments got some, so that
+// `matcha update --help` does not start an update.
+func refuseArguments(args []string) {
+	if len(args) > 2 {
+		fmt.Fprintf(os.Stderr, "matcha %s takes no arguments\n", args[1])
+		cliutil.Exit(1)
 	}
 }
 
@@ -245,6 +257,10 @@ func runMailSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	}
+	if !strings.HasPrefix(strings.ToLower(args[1]), "mailto:") {
+		fmt.Fprintf(os.Stderr, "unknown command %q, see matcha help\n", args[1])
+		cliutil.Exit(1)
+	}
 }
 
 func handleContactsSubcommand(args []string) {
@@ -264,6 +280,8 @@ func handleContactsSubcommand(args []string) {
 			cliutil.Exit(0)
 		}
 	}
+	fmt.Fprintln(os.Stderr, "usage: matcha contacts <export|sync>")
+	cliutil.Exit(1)
 }
 
 func parseMailto(args []string) *url.URL {
@@ -292,6 +310,18 @@ func parseMatchaInstallURL(args []string) string {
 	return slug
 }
 
+// initLanguage loads the translations and picks the language of the system,
+// for the screens before there is a config that can be read.
+func initLanguage() {
+	if err := i18n.Init("en"); err != nil {
+		log.Printf("Failed to initialize i18n: %v", err)
+		return
+	}
+	if err := i18n.GetManager().SetLanguage(i18n.DetectLanguage(nil)); err != nil {
+		log.Printf("Failed to set language: %v", err)
+	}
+}
+
 func loadConfigAndSetup() *config.Config {
 	if config.IsSecureModeEnabled() {
 		tui.RebuildStyles()
@@ -299,6 +329,11 @@ func loadConfigAndSetup() *config.Config {
 	}
 
 	cfg, err := config.LoadConfig()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// The sign-in form would replace the file with a new one.
+		fmt.Fprintf(os.Stderr, "matcha: %v\n", err)
+		cliutil.Exit(1)
+	}
 	if err == nil {
 		loglevel.Verbosef("matcha: loaded config with %d account(s)", len(cfg.GetAccountIDs()))
 		if migrateErr := config.MigrateContactsCacheUsage(cfg.GetAccountIDs()); migrateErr != nil {

@@ -313,6 +313,7 @@
       "hide_tips": "Приховати контекстні підказки",
       "disable_notifications": "Вимкнути сповіщення",
       "silent_notifications": "Сповіщення без звуку",
+      "auto_fetch": "Отримувати пошту під час бездіяльності",
       "disable_daemon": "Фонова служба",
       "enable_split_pane": "Розділений вигляд",
       "split_pane_orientation": "Орієнтація розділеного вигляду",
@@ -401,6 +402,7 @@
       "archive": "Архівувати",
       "help": "r: відповісти • f: переслати • d: видалити • a: архівувати • esc: назад",
       "no_subject": "(без теми)",
+      "no_text": "(без тексту)",
       "encrypted": "зашифровано",
       "verified": "перевірено",
       "untrusted": "ненадійно",
@@ -466,48 +468,48 @@
     "time": {
       "just_now": "щойно",
       "minute_ago": {
-        "one": "1 хвилину тому",
+        "one": "{count} хвилину тому",
         "few": "{count} хвилини тому",
         "other": "{count} хвилин тому"
       },
       "hour_ago": {
-        "one": "1 годину тому",
+        "one": "{count} годину тому",
         "few": "{count} години тому",
         "other": "{count} годин тому"
       },
       "day_ago": {
-        "one": "1 день тому",
+        "one": "{count} день тому",
         "few": "{count} дні тому",
         "other": "{count} днів тому"
       },
       "week_ago": {
-        "one": "1 тиждень тому",
+        "one": "{count} тиждень тому",
         "few": "{count} тижні тому",
         "other": "{count} тижнів тому"
       },
       "month_ago": {
-        "one": "1 місяць тому",
+        "one": "{count} місяць тому",
         "few": "{count} місяці тому",
         "other": "{count} місяців тому"
       },
       "year_ago": {
-        "one": "1 рік тому",
+        "one": "{count} рік тому",
         "few": "{count} роки тому",
         "other": "{count} років тому"
       },
       "in_moment": "через мить",
       "in_minute": {
-        "one": "через 1 хвилину",
+        "one": "через {count} хвилину",
         "few": "через {count} хвилини",
         "other": "через {count} хвилин"
       },
       "in_hour": {
-        "one": "через 1 годину",
+        "one": "через {count} годину",
         "few": "через {count} години",
         "other": "через {count} годин"
       },
       "in_day": {
-        "one": "через 1 день",
+        "one": "через {count} день",
         "few": "через {count} дні",
         "other": "через {count} днів"
       },
