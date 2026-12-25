@@ -332,10 +332,6 @@ func uidsToUIDSet(uids []uint32) imap.UIDSet {
 	return uidSet
 }
 
-func connect(account *config.Account) (*imapclient.Client, error) {
-	return connectWithOptions(account, nil)
-}
-
 // connectContext connects like connect but gives up when ctx is done. A
 // connection that completes after that is closed.
 func connectContext(ctx context.Context, account *config.Account, handler *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
@@ -383,6 +379,15 @@ func (c deadlineConn) SetReadDeadline(t time.Time) error {
 		t = time.Now().Add(c.maxWait)
 	}
 	return c.Conn.SetReadDeadline(t)
+}
+
+// Write gives the server replyTimeout to answer, however long the connection
+// was silent before.
+func (c deadlineConn) Write(b []byte) (int, error) {
+	if err := c.Conn.SetReadDeadline(time.Now().Add(replyTimeout)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(b)
 }
 
 func dial(addr string, maxWait time.Duration) (net.Conn, error) {
@@ -603,6 +608,24 @@ func personalPrefix(c *imapclient.Client) string {
 	return ns.Personal[0].Prefix
 }
 
+// lookUpMailbox is getMailboxByAttr on a connection of its own. That one is
+// given back at once: the caller opens the mailbox next, and an operation must
+// not wait for a connection while it holds one.
+func lookUpMailbox(account *config.Account, attr imap.MailboxAttr, fallback string) (string, error) {
+	c, _, err := openMailbox(account, "", nil)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close() //nolint:errcheck
+
+	name, err := getMailboxByAttr(c.Client, attr, fallback)
+	if err != nil {
+		name = fallback
+	}
+	c.keep()
+	return name, nil
+}
+
 func buildDeliveryHeaderSection() *imap.FetchItemBodySection {
 	return &imap.FetchItemBodySection{
 		Specifier:    imap.PartSpecifierHeader,
@@ -635,18 +658,18 @@ func trimEmailsToLimit(emails []Email, limit uint32) []Email {
 }
 
 func fetchIMAPEmails(account *config.Account, mailbox string, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	c, selectData, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
+	defer c.Close() //nolint:errcheck
 
-	selectData, err := c.Select(mailbox, nil).Wait()
+	emails, _, err := fetchSelectedEmails(c, account, mailbox, selectData.NumMessages, limit, offset)
 	if err != nil {
 		return nil, err
 	}
-	emails, _, err := fetchSelectedEmails(&c, account, mailbox, selectData.NumMessages, limit, offset)
-	return emails, err
+	c.keep()
+	return emails, nil
 }
 
 // headerFilter turns fetched header messages into Emails for one account,
@@ -702,13 +725,13 @@ func (f *headerFilter) build(msgs []*imapclient.FetchMessageBuffer) (kept []Emai
 
 // fetchSelectedEmails fetches headers of the selected mailbox newest first,
 // in chunks. It also returns the UIDs fetched but left out by the filter.
-func fetchSelectedEmails(c **imapclient.Client, account *config.Account, mailbox string, numMessages, limit, offset uint32) ([]Email, []uint32, error) {
+func fetchSelectedEmails(c *imapConn, account *config.Account, mailbox string, numMessages, limit, offset uint32) ([]Email, []uint32, error) {
 	if numMessages == 0 || numMessages <= offset {
 		return []Email{}, nil, nil
 	}
 
 	cursor := numMessages - offset
-	filter := newHeaderFilter(*c, account, mailbox)
+	filter := newHeaderFilter(c.Client, account, mailbox)
 	chunkSize := determineChunkSize(limit)
 	fetchAll := limit == 0
 
@@ -723,7 +746,7 @@ func fetchSelectedEmails(c **imapclient.Client, account *config.Account, mailbox
 		var seqset imap.SeqSet
 		seqset.AddRange(from, cursor)
 
-		batchMsgs, err := fetchEnvelopes(c, account, mailbox, seqset, filter.fetchOptions())
+		batchMsgs, err := fetchEnvelopes(c, mailbox, seqset, filter.fetchOptions())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -887,15 +910,11 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		return body, mimeType, backendAttachmentsToFetcher(atts), nil
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return "", "", nil, err
 	}
 	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return "", "", nil, err
-	}
 
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 
@@ -974,6 +993,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		if prefetch {
 			return "", "", nil, err // the raw message can be large, or signed
 		}
+		c.Close() //nolint:errcheck,gosec // the raw fetch waits for a place of its own
 		rawBytes, rawErr := FetchRawMessageFromMailbox(account, mailbox, uid)
 		if rawErr != nil {
 			return "", "", nil, fmt.Errorf("body structure fetch failed: %w; raw fetch also failed: %w", err, rawErr)
@@ -988,6 +1008,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 
 	msg := bsMsgs[0]
 	if prefetch && !canPrefetch(msg.BodyStructure) {
+		c.keep()
 		return "", "", nil, ErrNotPrefetched
 	}
 
@@ -1020,6 +1041,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	if isDigest {
 		if raw, err := fetchWholeMessage(); err == nil {
 			if body, atts, ok := parseDigest(raw); ok {
+				c.keep()
 				return body, mimeTextPlain, atts, nil
 			}
 		}
@@ -1366,6 +1388,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 
 	// If we hijacked and decrypted the body, return it immediately
 	if extractedBodyMIMEType != "" {
+		c.keep()
 		return extractedBody, extractedBodyMIMEType, attachments, nil
 	}
 
@@ -1388,6 +1411,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	if bodyErr != nil {
 		return "", "", nil, bodyErr
 	}
+
+	c.keep()
 	return body, bodyMIMEType, attachments, nil
 }
 
@@ -1461,15 +1486,11 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 		return nil, errors.New("attachment has no part ID") // that would fetch the whole message
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return nil, err
-	}
 
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 	part := parsePartID(partID)
@@ -1485,6 +1506,7 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 	if err != nil {
 		return nil, err
 	}
+	c.keep()
 
 	if len(msgs) == 0 {
 		return nil, fmt.Errorf("could not fetch attachment")
@@ -1498,70 +1520,53 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 	return backend.DecodePart(rawBytes, encoding), nil
 }
 
-// accountSlots holds one single-slot channel per account, the lock withIMAP
-// takes. A channel rather than a mutex so waiting can be cut short by ctx.
-var accountSlots = struct {
-	sync.Mutex
-	slots map[string]chan struct{}
-}{slots: map[string]chan struct{}{}}
-
-func accountSlot(account *config.Account) chan struct{} {
-	key := accountKey(account)
-	accountSlots.Lock()
-	defer accountSlots.Unlock()
-	slot, ok := accountSlots.slots[key]
-	if !ok {
-		slot = make(chan struct{}, 1)
-		accountSlots.slots[key] = slot
-	}
-	return slot
-}
-
 // accountKey identifies an account's server and login, so it changes when
-// either does.
+// either does. Accounts with several addresses of one mailbox have the same.
 func accountKey(account *config.Account) string {
-	return strings.Join([]string{account.ID, account.GetIMAPServer(), strconv.Itoa(account.GetIMAPPort()), account.Email}, "\x00")
+	return strings.Join([]string{account.GetIMAPServer(), strconv.Itoa(account.GetIMAPPort()), account.Email}, "\x00")
 }
 
 // actionTimeout limits one action on the server; tests shorten it.
 var actionTimeout = time.Minute
 
-// withIMAP connects and runs fn on the connection. The connection is closed
-// when ctx is done or after actionTimeout, so a server that stops answering
-// cannot block fn; the error then wraps that of the context.
+// withIMAP runs fn on a connection with mailbox selected. The connection is
+// closed when ctx is done or after actionTimeout, so a server that stops
+// answering cannot block fn; the error then wraps that of the context.
 //
 // Actions of one account run one at a time, so they cannot use up the
 // server's per-account connection limit. The time an action waits for its
 // turn is not part of its actionTimeout, or the last of many quick deletes
 // would fail before it started; it only gives up when ctx is done. fn must
-// not call withIMAP for the same account.
-func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclient.Client) error) error {
+// not start another operation of the same account.
+func withIMAP(ctx context.Context, account *config.Account, mailbox string, fn func(c *imapclient.Client) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	slot := accountSlot(account)
+	c := newIMAPConn(account)
 	select {
-	case slot <- struct{}{}:
-		defer func() { <-slot }()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, actionTimeout)
-		defer cancel()
+	case c.pool.actions <- struct{}{}:
+		c.place = c.pool.actions
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	c, err := connectContext(ctx, account, nil)
-	if err != nil {
+	defer c.Close() //nolint:errcheck
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	if _, err := c.open(ctx, mailbox, nil); err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { c.Close() }) //nolint:errcheck,gosec
-	defer c.Close()                                      //nolint:errcheck
+	client := c.Client
+	stop := context.AfterFunc(ctx, func() { client.Close() }) //nolint:errcheck,gosec
 	defer stop()
 
-	if err := fn(c); err != nil {
+	if err := fn(client); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
 			return fmt.Errorf("%w: %w", ctxErr, err)
 		}
 		return err
+	}
+	if stop() {
+		c.keep()
 	}
 	return nil
 }
@@ -1576,10 +1581,7 @@ func moveEmail(ctx context.Context, account *config.Account, uid uint32, sourceM
 		return p.MoveEmail(ctx, uid, sourceMailbox, destMailbox)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(sourceMailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, sourceMailbox, func(c *imapclient.Client) error {
 		return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), destMailbox)
 	})
 }
@@ -1615,10 +1617,7 @@ func setSeen(ctx context.Context, account *config.Account, mailbox string, uids 
 	if seen {
 		op = imap.StoreFlagsAdd
 	}
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return c.Store(uidsToUIDSet(uids), &imap.StoreFlags{
 			Op:     op,
 			Silent: true,
@@ -1771,10 +1770,7 @@ func DeleteEmailFromMailbox(ctx context.Context, account *config.Account, mailbo
 		return p.DeleteEmail(ctx, mailbox, uid)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return deleteUIDSet(c, account, mailbox, imap.UIDSetNum(imap.UID(uid)))
 	})
 }
@@ -1789,10 +1785,7 @@ func ArchiveEmailFromMailbox(ctx context.Context, account *config.Account, mailb
 		return p.ArchiveEmail(ctx, mailbox, uid)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return archiveUIDSet(c, account, imap.UIDSetNum(imap.UID(uid)))
 	})
 }
@@ -1814,10 +1807,7 @@ func DeleteEmailsFromMailbox(ctx context.Context, account *config.Account, mailb
 		return p.DeleteEmails(ctx, mailbox, uids)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return deleteUIDSet(c, account, mailbox, uidsToUIDSet(uids))
 	})
 }
@@ -1837,10 +1827,7 @@ func ArchiveEmailsFromMailbox(ctx context.Context, account *config.Account, mail
 		return p.ArchiveEmails(ctx, mailbox, uids)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return archiveUIDSet(c, account, uidsToUIDSet(uids))
 	})
 }
@@ -1860,10 +1847,7 @@ func MoveEmailsToFolder(ctx context.Context, account *config.Account, uids []uin
 		return p.MoveEmails(ctx, uids, sourceFolder, destFolder)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(sourceFolder, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, sourceFolder, func(c *imapclient.Client) error {
 		return moveUIDSet(c, uidsToUIDSet(uids), destFolder)
 	})
 }
@@ -1875,15 +1859,9 @@ func FetchEmails(account *config.Account, limit, offset uint32) ([]Email, error)
 }
 
 func FetchSentEmails(account *config.Account, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	sentMailbox, err := lookUpMailbox(account, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
 	}
 
 	return FetchMailboxEmails(account, sentMailbox, limit, offset)
@@ -1894,15 +1872,9 @@ func FetchEmailBody(account *config.Account, uid uint32) (string, string, []Atta
 }
 
 func FetchSentEmailBody(account *config.Account, uid uint32) (string, string, []Attachment, error) {
-	c, err := connect(account)
+	sentMailbox, err := lookUpMailbox(account, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		return "", "", nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
 	}
 
 	return FetchEmailBodyFromMailbox(account, sentMailbox, uid)
@@ -1913,15 +1885,9 @@ func FetchAttachment(account *config.Account, uid uint32, partID string, encodin
 }
 
 func FetchSentAttachment(account *config.Account, uid uint32, partID string, encoding string) ([]byte, error) {
-	c, err := connect(account)
+	sentMailbox, err := lookUpMailbox(account, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
 	}
 
 	return FetchAttachmentFromMailbox(account, sentMailbox, uid, partID, encoding)
@@ -1944,13 +1910,13 @@ func AppendToSentMailbox(account *config.Account, rawMsg []byte) error {
 }
 
 func appendToSentMailbox(account *config.Account, rawMsg []byte, find func(*imapclient.Client, *config.Account, imap.MailboxAttr, string) (string, error)) error {
-	c, err := connect(account)
+	c, _, err := openMailbox(account, "", nil)
 	if err != nil {
 		return err
 	}
 	defer c.Close() //nolint:errcheck
 
-	sentMailbox, err := find(c, account, imap.MailboxAttrSent, getSentMailbox(account))
+	sentMailbox, err := find(c.Client, account, imap.MailboxAttrSent, getSentMailbox(account))
 	if sentMailbox == "" {
 		return err
 	}
@@ -1964,8 +1930,11 @@ func appendToSentMailbox(account *config.Account, rawMsg []byte, find func(*imap
 	if err := appendCmd.Close(); err != nil {
 		return err
 	}
-	_, err = appendCmd.Wait()
-	return err
+	if _, err := appendCmd.Wait(); err != nil {
+		return err
+	}
+	c.keep()
+	return nil
 }
 
 // getTrashMailbox returns the trash mailbox name for the account
@@ -1996,17 +1965,9 @@ func getArchiveMailbox(account *config.Account) string {
 
 // FetchTrashEmails fetches emails from the trash folder
 func FetchTrashEmails(account *config.Account, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	trashMailbox, err := lookUpMailbox(account, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	// Try to find trash by attribute first
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash, getTrashMailbox(account))
-	if err != nil {
-		// Fallback to hardcoded path
-		trashMailbox = getTrashMailbox(account)
 	}
 
 	return FetchMailboxEmails(account, trashMailbox, limit, offset)
@@ -2015,23 +1976,16 @@ func FetchTrashEmails(account *config.Account, limit, offset uint32) ([]Email, e
 // FetchArchiveEmails fetches emails from the archive/all mail folder
 // Archive contains all emails, so we match where user is sender OR recipient
 func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	archiveMailbox, err := lookUpMailbox(account, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
 
-	// Try to find archive by attribute first (Gmail uses \All)
-	archiveMailbox, err := getMailboxByAttr(c, archiveAttr(account), getArchiveMailbox(account))
-	if err != nil {
-		// Fallback to hardcoded path
-		archiveMailbox = getArchiveMailbox(account)
-	}
-
-	selectData, err := c.Select(archiveMailbox, nil).Wait()
+	c, selectData, err := openMailbox(account, archiveMailbox, nil)
 	if err != nil {
 		return nil, err
 	}
+	defer c.Close() //nolint:errcheck
 
 	if selectData.NumMessages == 0 {
 		return []Email{}, nil
@@ -2057,7 +2011,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 		Peek:         true,
 	}
 
-	msgs, err := fetchEnvelopes(&c, account, archiveMailbox, seqset, &imap.FetchOptions{
+	msgs, err := fetchEnvelopes(c, archiveMailbox, seqset, &imap.FetchOptions{
 		Envelope:    true,
 		UID:         true,
 		Flags:       true,
@@ -2066,6 +2020,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 	if err != nil {
 		return nil, err
 	}
+	c.keep()
 
 	// Determine which email to filter on: prefer Account.FetchEmail, fallback to Account.Email
 	fetchEmail := strings.ToLower(strings.TrimSpace(account.FetchEmail))
@@ -2146,15 +2101,9 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 
 // FetchTrashEmailBody fetches the body of an email from trash
 func FetchTrashEmailBody(account *config.Account, uid uint32) (string, string, []Attachment, error) {
-	c, err := connect(account)
+	trashMailbox, err := lookUpMailbox(account, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		return "", "", nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash, getTrashMailbox(account))
-	if err != nil {
-		trashMailbox = getTrashMailbox(account)
 	}
 
 	return FetchEmailBodyFromMailbox(account, trashMailbox, uid)
@@ -2162,15 +2111,9 @@ func FetchTrashEmailBody(account *config.Account, uid uint32) (string, string, [
 
 // FetchArchiveEmailBody fetches the body of an email from archive
 func FetchArchiveEmailBody(account *config.Account, uid uint32) (string, string, []Attachment, error) {
-	c, err := connect(account)
+	archiveMailbox, err := lookUpMailbox(account, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		return "", "", nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	archiveMailbox, err := getMailboxByAttr(c, archiveAttr(account), getArchiveMailbox(account))
-	if err != nil {
-		archiveMailbox = getArchiveMailbox(account)
 	}
 
 	return FetchEmailBodyFromMailbox(account, archiveMailbox, uid)
@@ -2178,15 +2121,9 @@ func FetchArchiveEmailBody(account *config.Account, uid uint32) (string, string,
 
 // FetchTrashAttachment fetches an attachment from trash
 func FetchTrashAttachment(account *config.Account, uid uint32, partID string, encoding string) ([]byte, error) {
-	c, err := connect(account)
+	trashMailbox, err := lookUpMailbox(account, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash, getTrashMailbox(account))
-	if err != nil {
-		trashMailbox = getTrashMailbox(account)
 	}
 
 	return FetchAttachmentFromMailbox(account, trashMailbox, uid, partID, encoding)
@@ -2194,15 +2131,9 @@ func FetchTrashAttachment(account *config.Account, uid uint32, partID string, en
 
 // FetchArchiveAttachment fetches an attachment from archive
 func FetchArchiveAttachment(account *config.Account, uid uint32, partID string, encoding string) ([]byte, error) {
-	c, err := connect(account)
+	archiveMailbox, err := lookUpMailbox(account, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	archiveMailbox, err := getMailboxByAttr(c, archiveAttr(account), getArchiveMailbox(account))
-	if err != nil {
-		archiveMailbox = getArchiveMailbox(account)
 	}
 
 	return FetchAttachmentFromMailbox(account, archiveMailbox, uid, partID, encoding)
@@ -2223,7 +2154,7 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		return backendFoldersToFetcher(folders), nil
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2300,7 +2231,7 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 	// folder. Do it for every folder with unread mail if it matters there.
 	inbox := slices.IndexFunc(folders, func(f Folder) bool { return f.Name == "INBOX" })
 	if inbox >= 0 && folders[inbox].Unread > 0 {
-		if unread, err := countUnread(c, "INBOX"); err != nil {
+		if unread, err := countUnread(c.Client, "INBOX"); err != nil {
 			loglevel.Debugf("counting unread mail in INBOX failed: %v", err)
 		} else {
 			folders[inbox].Unread = unread
@@ -2308,8 +2239,9 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 	}
 
 	for i := range folders {
-		folders[i].Unread = listedUnread(c, account, folders[i].Name, folders[i].Unread)
+		folders[i].Unread = listedUnread(c.Client, account, folders[i].Name, folders[i].Unread)
 	}
+	c.keep()
 	return folders, nil
 }
 
@@ -2359,15 +2291,11 @@ func FetchRawMessageFromMailbox(account *config.Account, mailbox string, uid uin
 		return p.FetchRawMessage(context.Background(), mailbox, uid)
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return nil, err
-	}
 
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 	wholeSection := &imap.FetchItemBodySection{Peek: true}
@@ -2378,6 +2306,7 @@ func FetchRawMessageFromMailbox(account *config.Account, mailbox string, uid uin
 	if err != nil {
 		return nil, err
 	}
+	c.keep()
 	if len(msgs) > 0 {
 		if data := msgs[0].FindBodySection(wholeSection); data != nil {
 			return data, nil

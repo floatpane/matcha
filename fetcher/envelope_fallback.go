@@ -3,6 +3,7 @@ package fetcher
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -10,7 +11,6 @@ import (
 	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-message/textproto"
-	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/charset"
 )
 
@@ -25,27 +25,21 @@ var envelopeHeaderSection = &imap.FetchItemBodySection{
 // connection (#1797). In that case *c is replaced by a new connection with
 // mailbox selected, and the fetch is retried with the envelopes built from
 // the message headers.
-func fetchEnvelopes(c **imapclient.Client, account *config.Account, mailbox string, set imap.NumSet, opts *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, error) {
+func fetchEnvelopes(c *imapConn, mailbox string, set imap.NumSet, opts *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, error) {
 	opts.InternalDate = true
-	msgs, err := (*c).Fetch(set, opts).Collect()
-	if err == nil || (*c).State() != imap.ConnStateLogout {
+	msgs, err := c.Fetch(set, opts).Collect()
+	if err == nil || c.State() != imap.ConnStateLogout {
 		return withDates(msgs), err
 	}
 
-	nc, connErr := connect(account)
-	if connErr != nil {
-		return nil, err
-	}
-	_ = (*c).Close()
-	*c = nc
-	if _, err := nc.Select(mailbox, nil).Wait(); err != nil {
+	if _, openErr := c.open(context.Background(), mailbox, nil); openErr != nil {
 		return nil, err
 	}
 
 	fallback := *opts
 	fallback.Envelope = false
 	fallback.BodySection = append([]*imap.FetchItemBodySection{envelopeHeaderSection}, opts.BodySection...)
-	msgs, err = nc.Fetch(set, &fallback).Collect()
+	msgs, err = c.Fetch(set, &fallback).Collect()
 	if err != nil {
 		return nil, err
 	}

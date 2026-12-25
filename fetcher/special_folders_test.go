@@ -93,7 +93,7 @@ func TestSpecialFolderIsFoundByItsUsualName(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			account := startMoveIMAPServer(t, &moveServer{list: tc.list})
-			c, err := connect(account)
+			c, err := connectWithOptions(account, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

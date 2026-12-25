@@ -1006,12 +1006,13 @@ func waitForOAuthMsg(ch <-chan tea.Msg) tea.Cmd {
 }
 
 // reloadService makes the mail service (daemon or direct) reload the config
-// from disk, off the UI goroutine, and drops providers built from the old
-// account settings.
+// from disk, off the UI goroutine, and drops providers and connections that
+// have the old account settings.
 func (m *Model) reloadService() {
 	m.providersMu.Lock()
 	m.providers = make(map[string]backend.Provider)
 	m.providersMu.Unlock()
+	fetcher.CloseConnections()
 	if svc := m.service; svc != nil {
 		go func() {
 			if err := svc.ReloadConfig(); err != nil {

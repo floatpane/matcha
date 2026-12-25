@@ -267,6 +267,7 @@ func (d *Daemon) ReloadConfig() error {
 			log.Printf("daemon: error closing provider %s: %v", id, err)
 		}
 	}
+	fetcher.CloseConnections()
 
 	// Watch new and changed accounts, and stop watching removed ones.
 	d.watchInboxes()

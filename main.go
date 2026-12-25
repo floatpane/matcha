@@ -120,6 +120,7 @@ func main() {
 
 	plugins.CallHook(plugin.HookShutdown)
 	plugins.Close()
+	fetcher.CloseConnections()
 	fetcher.CloseDebugFiles()
 }
 
