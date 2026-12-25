@@ -80,7 +80,7 @@ func TestDeletedEmailLeavesTheCursorOnTheNext(t *testing.T) {
 	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
 	fi := newLayoutFolderInbox(t, []string{"INBOX"}, accounts, layoutTestEmails(4, "a1"), 120, 30)
 	actedOn(t, fi, "j")
-	fi.GetInbox().RemoveEmail(2, "a1")
+	fi.GetInbox().RemoveEmails([]uint32{2}, "a1")
 	if got := actedOn(t, fi, config.Keybinds.Inbox.Delete); !slices.Equal(got, []uint32{3}) {
 		t.Fatalf("delete after the selected email went acts on %v, want 3", got)
 	}
@@ -92,7 +92,7 @@ func TestPicksEndWhenTheirAnchorIsGone(t *testing.T) {
 	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
 	fi := newLayoutFolderInbox(t, []string{"INBOX"}, accounts, layoutTestEmails(4, "a1"), 120, 30)
 	actedOn(t, fi, config.Keybinds.Inbox.VisualMode, "j")
-	fi.GetInbox().RemoveEmail(1, "a1")
+	fi.GetInbox().RemoveEmails([]uint32{1}, "a1")
 	if fi.inbox.visualMode || len(fi.inbox.selectedUIDs) != 0 {
 		t.Fatalf("still picking %v", fi.inbox.selectionOrder)
 	}
@@ -127,7 +127,7 @@ func TestFilterSurvivesRefresh(t *testing.T) {
 	if got := actedOn(t, fi, kb.Inbox.Delete); !slices.Equal(got, []uint32{2}) {
 		t.Fatalf("delete in the filtered list acts on %v, want 2", got)
 	}
-	fi.inbox.RemoveEmail(2, "a1")
+	fi.inbox.RemoveEmails([]uint32{2}, "a1")
 	if got := actedOn(t, fi, kb.Inbox.Delete); !slices.Equal(got, []uint32{4}) {
 		t.Fatalf("the next delete acts on %v, want 4, the other email the filter shows", got)
 	}

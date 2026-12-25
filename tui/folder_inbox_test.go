@@ -1083,3 +1083,48 @@ func TestFolderInboxPreviewActionsCarryTheirFolder(t *testing.T) {
 		}
 	}
 }
+
+// TestFolderInboxRemoveEmailsKeepsOtherFoldersMail: the preview can be of
+// another folder than the list, where the same UID is another email.
+func TestFolderInboxRemoveEmailsKeepsOtherFoldersMail(t *testing.T) {
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}, {ID: "a2", Email: "you@example.com"}}
+	emails := layoutTestEmails(3, "a1")
+	for name, tc := range map[string]struct {
+		folder, account       string
+		uids                  []uint32
+		listLoses, previewing int
+	}{
+		"the previewed email":            {"INBOX", "a1", []uint32{1, 2}, 0, 0},
+		"its UID in the listed folder":   {"Trash", "a1", []uint32{2}, 1, 1},
+		"its UID in another account":     {"INBOX", "a2", []uint32{2}, 0, 1},
+		"another email of its folder":    {"INBOX", "a1", []uint32{1}, 0, 1},
+		"several of the listed folder's": {"Trash", "a1", []uint32{1, 2, 3}, 3, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fi := newLayoutFolderInbox(t, []string{"INBOX", "Trash"}, accounts, emails, 160, 30)
+			fi.OpenSplitPreview(2, "a1", nil)
+			fi.Update(PreviewBodyFetchedMsg{UID: 2, AccountID: "a1", Body: "body", BodyMIMEType: "text/plain", Folder: "INBOX"})
+			switchToFolder(t, fi, "Trash")
+			fi.SetEmails(emails, accounts)
+
+			fi.RemoveEmails(tc.folder, tc.uids, tc.account)
+			if lost := len(emails) - len(fi.inbox.list.Items()); lost != tc.listLoses {
+				t.Errorf("the list lost %d emails, want %d", lost, tc.listLoses)
+			}
+			if fi.HasSplitPreview() != (tc.previewing == 1) {
+				t.Errorf("preview open: %v", fi.HasSplitPreview())
+			}
+		})
+	}
+}
+
+func TestFolderInboxRemoveEmailsClosesALoadingPreview(t *testing.T) {
+	accounts := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	fi := newLayoutFolderInbox(t, []string{"INBOX"}, accounts, layoutTestEmails(3, "a1"), 160, 30)
+	fi.OpenSplitPreview(2, "a1", nil)
+	fi.RemoveEmails("INBOX", []uint32{2}, "a1")
+	fi.Update(PreviewBodyFetchedMsg{UID: 2, AccountID: "a1", Body: "body", BodyMIMEType: "text/plain", Folder: "INBOX"})
+	if fi.hasSplit() {
+		t.Fatalf("still previewing UID %d", fi.previewedUID)
+	}
+}

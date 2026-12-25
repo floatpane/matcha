@@ -1119,7 +1119,6 @@ func (m *Model) folderFetched(folderName string) tea.Cmd {
 }
 
 func (m *Model) refreshFolderEmails(folderName string) tea.Cmd {
-	delete(m.store.FolderEmails, folderName)
 	m.folderInbox.SetRefreshing(true)
 	return m.fetchFolder(folderName)
 }
@@ -1549,7 +1548,7 @@ func viewChanged(a, b tea.Model) bool {
 // twice) and bypass the handler's checks (a body from another folder shown).
 func selfRouted(msg tea.Msg) bool {
 	switch msg.(type) {
-	case tui.PreviewBodyFetchedMsg, tui.FolderEmailsFetchedMsg, tui.FolderEmailsAppendedMsg:
+	case tui.PreviewBodyFetchedMsg, tui.FolderEmailsFetchedMsg, tui.FolderEmailsAppendedMsg, tui.SearchResultsMsg:
 		return true
 	}
 	return false
@@ -1986,6 +1985,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, nil
 
 	case tui.FolderEmailsFetchedMsg:
+		started := m.fetchStarted[msg.FolderName]
 		followUp := m.folderFetched(msg.FolderName)
 		if m.folderInbox == nil {
 			return m, followUp
@@ -1996,10 +1996,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		// Accounts whose fetch failed keep their known mail instead of vanishing.
 		// Mail an action removed stays out while the server may still list it.
-		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, msg.Errors)
+		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, started, msg.Errors)
 		// Failed accounts keep their previous mail, which may come from the
 		// disk cache and still hold mail an action removed.
-		emails := m.actionManager.FilterPage(msg.FolderName, emailstore.MergeFolderFetch(previous, fetched, msg.Errors))
+		emails := emailstore.MergeFolderFetch(m.actionManager.FilterPage(msg.FolderName, previous), fetched, msg.Errors)
 		if m.plugins != nil {
 			// Only mail that actually arrived, not the whole folder on every refresh.
 			for _, email := range emailstore.NewEmails(previous, fetched) {
@@ -2058,9 +2058,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		folderName := cmp.Or(msg.SourceFolder, m.folderName())
-		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
-			m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
-		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleMoveEmailMsg(msg, folderName)
 		return m, tea.Batch(flushCmd, m.actionManager.StartActionGracePeriod(pa, notice))
@@ -2130,13 +2127,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.cacheEmailBody(previewFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
 		m.current, cmd = m.current.Update(msg)
 		return m, cmd
-
-	case tui.EmailMovedMsg:
-		if msg.Err != nil {
-			log.Printf("Move failed: %v", msg.Err)
-			return m, m.showErrorCmd(msg.Err.Error())
-		}
-		return m, nil
 
 	case tui.CachedEmailsLoadedMsg:
 		if m.folderInbox == nil {
@@ -2224,6 +2214,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			folderName = emailstore.FolderInbox
 		}
 		return m, fetchcmd.SearchEmailsCmd(m.config, m.resolveProvider, msg.Query, folderName, msg.AccountID)
+
+	case tui.SearchResultsMsg:
+		msg.Emails = m.actionManager.FilterPage(m.folderName(), msg.Emails)
+		m.current, cmd = m.current.Update(msg)
+		return m, cmd
 
 	case tui.EmailsAppendedMsg:
 		if m.store.EmailsByAcct == nil {
@@ -3293,9 +3288,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		folderName := cmp.Or(msg.Folder, m.folderName())
 		if m.folderInbox != nil {
 			m.current = m.folderInbox
-			if m.folderInbox.GetCurrentFolder() == folderName {
-				m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
-			}
 		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleDeleteEmailMsg(msg, folderName)
@@ -3312,9 +3304,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		folderName := cmp.Or(msg.Folder, m.folderName())
 		if m.folderInbox != nil {
 			m.current = m.folderInbox
-			if m.folderInbox.GetCurrentFolder() == folderName {
-				m.folderInbox.GetInbox().RemoveEmail(msg.UID, msg.AccountID)
-			}
 		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleArchiveEmailMsg(msg, folderName)
@@ -3352,9 +3341,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		folderName := cmp.Or(msg.Folder, m.folderName())
-		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
-			m.folderInbox.GetInbox().RemoveEmails(msg.UIDs, msg.AccountID)
-		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleBatchDeleteEmailsMsg(msg, folderName)
 		return m, tea.Batch(flushCmd, m.actionManager.StartActionGracePeriod(pa, notice))
@@ -3368,9 +3354,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		folderName := cmp.Or(msg.Folder, m.folderName())
-		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
-			m.folderInbox.GetInbox().RemoveEmails(msg.UIDs, msg.AccountID)
-		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleBatchArchiveEmailsMsg(msg, folderName)
 		return m, tea.Batch(flushCmd, m.actionManager.StartActionGracePeriod(pa, notice))
@@ -3384,9 +3367,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		folderName := cmp.Or(msg.SourceFolder, m.folderName())
-		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == folderName {
-			m.folderInbox.GetInbox().RemoveEmails(msg.UIDs, msg.AccountID)
-		}
 		flushCmd := m.batchActionCmd()
 		pa, notice := m.actionManager.HandleBatchMoveEmailsMsg(msg, folderName)
 		return m, tea.Batch(flushCmd, m.actionManager.StartActionGracePeriod(pa, notice))

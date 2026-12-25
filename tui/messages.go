@@ -718,15 +718,6 @@ type MoveEmailToFolderMsg struct {
 	DestFolder   string
 }
 
-// EmailMovedMsg signals that an email was moved to a folder.
-type EmailMovedMsg struct {
-	UID          uint32
-	AccountID    string
-	SourceFolder string
-	DestFolder   string
-	Err          error
-}
-
 // MarkEmailAsReadMsg signals that an email should be marked as read on the server.
 type MarkEmailAsReadMsg struct {
 	UID        uint32
