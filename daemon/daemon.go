@@ -48,8 +48,9 @@ type Daemon struct {
 	// Background sync cancellation.
 	syncCancel context.CancelFunc
 
-	shutdown chan struct{}
-	done     chan struct{}
+	shutdown     chan struct{}
+	shutdownOnce sync.Once
+	done         chan struct{}
 
 	outbox   map[string]*OutboxEntry
 	outboxMu sync.Mutex
@@ -113,9 +114,9 @@ func (d *Daemon) registerHandlers() {
 	d.server.Handle(daemonrpc.MethodReloadConfig, d.handleReloadConfig)
 	d.server.Handle(daemonrpc.MethodFetchEmails, d.handleFetchEmails)
 	d.server.Handle(daemonrpc.MethodFetchEmailBody, d.handleFetchEmailBody)
-	d.server.Handle(daemonrpc.MethodDeleteEmails, d.handleDeleteEmails)
-	d.server.Handle(daemonrpc.MethodArchiveEmails, d.handleArchiveEmails)
-	d.server.Handle(daemonrpc.MethodMoveEmails, d.handleMoveEmails)
+	d.server.Handle(daemonrpc.MethodDeleteEmails, codeUnreachable(d.handleDeleteEmails))
+	d.server.Handle(daemonrpc.MethodArchiveEmails, codeUnreachable(d.handleArchiveEmails))
+	d.server.Handle(daemonrpc.MethodMoveEmails, codeUnreachable(d.handleMoveEmails))
 	d.server.Handle(daemonrpc.MethodMarkRead, d.handleMarkRead)
 	d.server.Handle(daemonrpc.MethodFetchFolders, d.handleFetchFolders)
 	d.server.Handle(daemonrpc.MethodRefreshFolder, d.handleRefreshFolder)
@@ -124,6 +125,7 @@ func (d *Daemon) registerHandlers() {
 	d.server.Handle(daemonrpc.MethodQueueEmail, d.handleQueueEmail)
 	d.server.Handle(daemonrpc.MethodCancelEmail, d.handleCancelEmail)
 	d.server.Handle(daemonrpc.MethodSearch, d.handleSearch)
+	d.server.Handle(daemonrpc.MethodShutdown, d.handleShutdown)
 }
 
 // Run starts the daemon: creates providers, starts the socket listener,
@@ -197,7 +199,7 @@ func (d *Daemon) Run() error {
 	// closes the listener and unblocks Serve.
 	serveCtx, serveCancel := context.WithCancel(context.Background())
 	go func() {
-		if err := d.server.Serve(serveCtx, listener); err != nil {
+		if err := d.server.Serve(serveCtx, clientListener{listener}); err != nil {
 			log.Printf("daemon: serve error: %v", err)
 		}
 	}()
@@ -225,12 +227,7 @@ func (d *Daemon) Run() error {
 
 // Shutdown triggers a graceful shutdown.
 func (d *Daemon) Shutdown() {
-	select {
-	case <-d.shutdown:
-		// Already shutting down.
-	default:
-		close(d.shutdown)
-	}
+	d.shutdownOnce.Do(func() { close(d.shutdown) })
 }
 
 // ReloadConfig reloads the configuration from disk.
@@ -492,13 +489,10 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	copy(accounts, d.config.Accounts)
 	d.mu.RUnlock()
 
-	for _, acct := range accounts {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
+	if ctx.Err() != nil {
+		return
+	}
+	syncInbox := func(acct config.Account) {
 		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
 			AccountID: acct.ID,
 			Folder:    inboxFolder,
@@ -513,7 +507,7 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 				Folder:    inboxFolder,
 				Error:     err.Error(),
 			})
-			continue
+			return
 		}
 
 		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
@@ -521,10 +515,16 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 			Folder:     inboxFolder,
 			EmailCount: total,
 		})
-		if arrived > 0 {
-			d.announceNewMail(&acct, inboxFolder)
+		if len(arrived) > 0 {
+			d.announceNewMail(&acct, inboxFolder, arrived)
 		}
 	}
+	// Side by side: a server that hangs must not hold up the other accounts.
+	var syncs sync.WaitGroup
+	for _, acct := range accounts {
+		syncs.Go(func() { syncInbox(acct) })
+	}
+	syncs.Wait()
 }
 
 // watchInboxes makes the IMAP IDLE watchers cover the INBOX of every account
@@ -608,7 +608,7 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 	total, arrived, err := d.syncFolder(acct, folder)
 	if err != nil {
 		log.Printf("daemon: cache fetch for %s/%s failed: %v", accountID, folder, err)
-		d.announceNewMail(acct, folder) // it is there, even if it could not be fetched
+		d.announceNewMail(acct, folder, nil) // it is there, even if it could not be fetched
 		return
 	}
 
@@ -620,8 +620,8 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 		Folder:     folder,
 		EmailCount: total,
 	})
-	if arrived > 0 {
-		d.announceNewMail(acct, folder)
+	if len(arrived) > 0 {
+		d.announceNewMail(acct, folder, arrived)
 	}
 }
 
@@ -647,7 +647,8 @@ func (d *Daemon) processOutbox(ctx context.Context) {
 }
 
 // reportSendFailure logs a failed outbox delivery and tells connected
-// clients, which otherwise keep showing the email as sent.
+// clients, which otherwise keep showing the email as sent, or the desktop
+// when there are none.
 func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 	log.Printf("daemon: outbox send failed for %s: %v", entry.ID, err)
 	d.broadcastEvent(daemonrpc.EventSendFailed, daemonrpc.SendFailedEvent{
@@ -656,11 +657,18 @@ func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 		Subject:   entry.Params.Subject,
 		Error:     err.Error(),
 	})
+
+	d.mu.RLock()
+	cfg := d.config
+	d.mu.RUnlock()
+	if len(d.server.Clients()) == 0 && !cfg.DisableNotifications {
+		_ = notifyDesktop("Matcha", fmt.Sprintf("Email %q was not sent and was kept in Drafts: %v", entry.Params.Subject, err), !cfg.SilentNotifications)
+	}
 }
 
 // sendOutboxEntry delivers entry. Success or failure, the email is done with
-// the outbox afterwards: a failure is reported to the clients and the draft
-// stays, so the user can send it again.
+// the outbox afterwards: a failure is reported to the user and the draft
+// stays, so the email can be sent again.
 func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	defer removeOutboxEntry(entry.ID)
 	defer func() {
@@ -683,6 +691,13 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 		d.reportSendFailure(entry, err)
 		return
 	}
+	// Before the copy to Sent, so that a stop during it does not leave the sent
+	// email in Drafts.
+	if entry.Params.DraftID != "" {
+		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
+		}
+	}
 
 	if acct.ServiceProvider != "gmail" {
 		if err := appendToSent(acct, rawMsg); err != nil {
@@ -691,12 +706,6 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	}
 
 	log.Printf("daemon: outbox sent email %s", entry.ID)
-
-	if entry.Params.DraftID != "" {
-		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
-		}
-	}
 }
 
 // appendToSent copies a sent email to the account's Sent folder; tests

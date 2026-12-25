@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +19,8 @@ import (
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
+	"github.com/floatpane/matcha/internal/httpclient"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func TestPIDFile(t *testing.T) {
@@ -91,7 +96,7 @@ func serveDaemon(t *testing.T, d *Daemon) *daemonrpc.Conn {
 		t.Fatalf("listen: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = d.server.Serve(ctx, l) }()
+	go func() { _ = d.server.Serve(ctx, clientListener{l}) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = l.Close()
@@ -145,6 +150,39 @@ func TestDaemon_StatusHandler(t *testing.T) {
 	}
 	if result.Uptime < 120 {
 		t.Errorf("uptime = %d, want >= 120", result.Uptime)
+	}
+}
+
+func TestDaemon_ShutdownRequest(t *testing.T) {
+	d := New(&config.Config{})
+	conn := serveDaemon(t, d)
+
+	msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: daemonrpc.MethodShutdown})
+	if msg.Response == nil || msg.Response.Error != nil {
+		t.Fatalf("Shutdown = %+v, want success", msg)
+	}
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("the daemon keeps running")
+	}
+}
+
+// A request and a signal may come at once: closing the channel twice would
+// crash the daemon.
+func TestDaemon_ConcurrentShutdown(t *testing.T) {
+	for range 10000 {
+		d := &Daemon{shutdown: make(chan struct{})}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				<-start
+				d.Shutdown()
+			})
+		}
+		close(start)
+		wg.Wait()
 	}
 }
 
@@ -426,7 +464,7 @@ func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	}
 }
 
-// markProvider records every mark-read call it receives.
+// markProvider records every action it is asked for.
 type markProvider struct {
 	backend.Provider
 	calls  []string
@@ -448,6 +486,38 @@ func (p *markProvider) MarkAsRead(ctx context.Context, _ string, uids []uint32) 
 
 func (p *markProvider) MarkAsUnread(ctx context.Context, _ string, uids []uint32) error {
 	return p.record(ctx, "unread", uids)
+}
+
+func (p *markProvider) DeleteEmails(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "delete", uids)
+}
+
+func (p *markProvider) ArchiveEmails(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "archive", uids)
+}
+
+func (p *markProvider) MoveEmails(ctx context.Context, uids []uint32, _, _ string) error {
+	return p.record(ctx, "move", uids)
+}
+
+// TestActionsHaveTimeToWaitForTheirTurn: actions of an account run one after
+// the other, so with 30 seconds in total the last of many quick deletes
+// failed before it was sent, and its email came back.
+func TestActionsHaveTimeToWaitForTheirTurn(t *testing.T) {
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
+	p := &markProvider{}
+	d.providers["a"] = p
+	params := json.RawMessage(`{"account_id":"a","folder":"INBOX","source_folder":"INBOX","dest_folder":"Work","uids":[1]}`)
+	for _, handle := range []func(context.Context, *daemonrpc.Conn, json.RawMessage) (any, error){d.handleDeleteEmails, d.handleArchiveEmails, d.handleMoveEmails, d.handleMarkRead} {
+		if _, err := handle(context.Background(), nil, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, budget := range p.budget {
+		if budget < 4*time.Minute || budget > 5*time.Minute {
+			t.Errorf("%s has %s, want over 4 minutes, but under the 5 the app waits for the reply", p.calls[i], budget.Round(time.Second))
+		}
+	}
 }
 
 // TestMarkReadMakesOneProviderCall: a list of emails is one call (one
@@ -472,9 +542,89 @@ func TestMarkReadMakesOneProviderCall(t *testing.T) {
 			if !slices.Equal(p.uids[0], []uint32{1, 2, 3}) {
 				t.Errorf("uids = %v, want [1 2 3]", p.uids[0])
 			}
-			if p.budget[0] < mutateTimeout-time.Second {
+			if p.budget[0] < httpclient.MailActionTimeout-time.Second {
 				t.Errorf("call started with %s of its time limit left", p.budget[0])
 			}
 		})
+	}
+}
+
+// removalProvider fails every removal with err.
+type removalProvider struct {
+	backend.Provider
+	err error
+}
+
+func (p removalProvider) DeleteEmails(context.Context, string, []uint32) error  { return p.err }
+func (p removalProvider) ArchiveEmails(context.Context, string, []uint32) error { return p.err }
+func (p removalProvider) MoveEmails(context.Context, []uint32, string, string) error {
+	return p.err
+}
+
+// TestDaemon_RemovalsTellAnUnreachableServerFromARefusal: the client only gets
+// the code and the text of an error, and tries again only without a refusal.
+func TestDaemon_RemovalsTellAnUnreachableServerFromARefusal(t *testing.T) {
+	d := New(&config.Config{})
+	d.providers["offline"] = removalProvider{err: fmt.Errorf("authentication error: %w", io.ErrUnexpectedEOF)}
+	d.providers["refused"] = removalProvider{err: errors.New("imap: NO read-only")}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = d.server.Serve(ctx, l) }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := daemonrpc.NewConn(c)
+	defer conn.Close()
+
+	for account, want := range map[string]int{"offline": daemonrpc.ErrCodeUnreachable, "refused": daemonrpc.ErrCodeInternal} {
+		for _, method := range []string{daemonrpc.MethodDeleteEmails, daemonrpc.MethodArchiveEmails, daemonrpc.MethodMoveEmails} {
+			msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: json.RawMessage(`{"account_id":"` + account + `"}`)})
+			if e := msg.Response.Error; e == nil || e.Code != want {
+				t.Errorf("%s %s: error %+v, want code %d", account, method, e, want)
+			}
+		}
+	}
+}
+
+// TestDaemon_RemovedEmailsLeaveTheCache: the app may be gone by the time the
+// daemon removes an email, and opens with the cached list next time.
+func TestDaemon_RemovedEmailsLeaveTheCache(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	d := New(&config.Config{})
+	d.providers["a"] = removalProvider{}
+	d.providers["refused"] = removalProvider{err: errors.New("imap: NO read-only")}
+	for _, account := range []string{"a", "refused"} {
+		uids := []uint32{1}
+		for method, call := range map[string]func() (any, error){
+			"delete": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.DeleteEmailsParams{AccountID: account, Folder: "INBOX", UIDs: uids})
+				return d.handleDeleteEmails(context.Background(), nil, params)
+			},
+			"archive": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.ArchiveEmailsParams{AccountID: account, Folder: "INBOX", UIDs: uids})
+				return d.handleArchiveEmails(context.Background(), nil, params)
+			},
+			"move": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.MoveEmailsParams{AccountID: account, SourceFolder: "INBOX", DestFolder: "Work", UIDs: uids})
+				return d.handleMoveEmails(context.Background(), nil, params)
+			},
+		} {
+			if err := config.SaveFolderEmailCache("INBOX", []config.CachedEmail{{UID: 1, AccountID: account}, {UID: 2, AccountID: account}}); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if _, err := call(); err != nil {
+				want = 2 // still there
+			}
+			cached, err := config.LoadFolderEmailCache("INBOX")
+			if err != nil || len(cached) != want {
+				t.Errorf("%s %s: the cache holds %+v (%v), want %d emails", account, method, cached, err, want)
+			}
+		}
 	}
 }

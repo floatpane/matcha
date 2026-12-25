@@ -94,6 +94,9 @@ func (m *FilePicker) Init() tea.Cmd {
 	return nil
 }
 
+// TakesText implements TextTaker.
+func (m *FilePicker) TakesText() bool { return m.editingPath }
+
 // resize fits the path input to the input row.
 func (m *FilePicker) resize() {
 	w, h := lsScreenSize(m.width, m.height)
@@ -138,6 +141,13 @@ func (m *FilePicker) update(msg tea.Msg) tea.Cmd {
 			return m.updatePathInput(msg)
 		}
 		return m.handleKey(msg)
+
+	default: // pasted text
+		if m.editingPath {
+			var cmd tea.Cmd
+			m.pathInput, cmd = m.pathInput.Update(msg)
+			return cmd
+		}
 	}
 	return nil
 }

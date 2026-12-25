@@ -308,6 +308,7 @@
       "hide_tips": "Ocultar Dicas Contextuais",
       "disable_notifications": "Desativar Notificações",
       "silent_notifications": "Notificações Silenciosas",
+      "auto_fetch": "Buscar E-mails em Inatividade",
       "disable_daemon": "Serviço em segundo plano",
       "enable_split_pane": "Vista dividida",
       "split_pane_orientation": "Orientação da vista dividida",
@@ -396,6 +397,7 @@
       "archive": "Arquivar",
       "help": "r: responder • f: encaminhar • d: excluir • a: arquivar • esc: voltar",
       "no_subject": "(sem assunto)",
+      "no_text": "(sem texto)",
       "encrypted": "criptografado",
       "verified": "verificado",
       "untrusted": "não confiável",
@@ -461,40 +463,40 @@
     "time": {
       "just_now": "agora mesmo",
       "minute_ago": {
-        "one": "há 1 minuto",
+        "one": "há {count} minuto",
         "other": "há {count} minutos"
       },
       "hour_ago": {
-        "one": "há 1 hora",
+        "one": "há {count} hora",
         "other": "há {count} horas"
       },
       "day_ago": {
-        "one": "há 1 dia",
+        "one": "há {count} dia",
         "other": "há {count} dias"
       },
       "week_ago": {
-        "one": "há 1 semana",
+        "one": "há {count} semana",
         "other": "há {count} semanas"
       },
       "month_ago": {
-        "one": "há 1 mês",
+        "one": "há {count} mês",
         "other": "há {count} meses"
       },
       "year_ago": {
-        "one": "há 1 ano",
+        "one": "há {count} ano",
         "other": "há {count} anos"
       },
       "in_moment": "em um momento",
       "in_minute": {
-        "one": "em 1 minuto",
+        "one": "em {count} minuto",
         "other": "em {count} minutos"
       },
       "in_hour": {
-        "one": "em 1 hora",
+        "one": "em {count} hora",
         "other": "em {count} horas"
       },
       "in_day": {
-        "one": "em 1 dia",
+        "one": "em {count} dia",
         "other": "em {count} dias"
       },
       "short_now": "agora",

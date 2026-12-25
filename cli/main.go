@@ -10,7 +10,7 @@ import (
 
 // Package-level hookable variables for unit testing
 var (
-	configLoadConfig           = config.LoadConfig
+	configLoadConfig           = config.LoadConfigWithoutPasswords
 	NewServiceFunc             = daemonclient.NewCLIClient
 	Out              io.Writer = os.Stdout
 	ErrOut           io.Writer = os.Stderr

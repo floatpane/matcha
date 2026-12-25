@@ -6,6 +6,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func TestMergeSync(t *testing.T) {
@@ -77,5 +78,35 @@ func TestCachedEmailRoundTripKeepsReplyTo(t *testing.T) {
 	out := FromCachedEmails(ToCachedEmails(in))
 	if len(out) != 1 || len(out[0].ReplyTo) != 1 || out[0].ReplyTo[0] != "list@example.com" {
 		t.Fatalf("round trip = %+v", out)
+	}
+}
+
+// TestSyncDoesNotCacheMailRemovedMeanwhile: the daemon syncs a folder while it
+// removes an email from it.
+func TestSyncDoesNotCacheMailRemovedMeanwhile(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	account, _ := startICloudIMAPServer(t)
+	orig := syncNow
+	t.Cleanup(func() { syncNow = orig })
+	syncNow = func() time.Time { // called between opening the folder and listing it
+		config.ForgetFolderEmails("INBOX", account.ID, []uint32{7617})
+		return time.Now()
+	}
+
+	listed, err := SyncFolderEmails(account, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached, err := config.LoadFolderEmailCache("INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 3 || len(cached) != 2 {
+		t.Fatalf("listed %d and cached %d emails, want 3 and 2", len(listed), len(cached))
+	}
+	for _, e := range cached {
+		if e.UID == 7617 {
+			t.Fatal("the sync cached the email that was removed while it ran")
+		}
 	}
 }

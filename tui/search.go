@@ -100,16 +100,18 @@ func (o *SearchOverlay) Update(msg tea.Msg, mailbox MailboxKind, accountID strin
 		if !o.loading || msg.Query.Raw != o.pending {
 			return nil // stale: the query changed after this search started
 		}
-		o.loading, o.done, o.pending = false, msg.Err == nil, ""
+		// When some accounts could not be searched, finding nothing in the
+		// others is no result.
+		o.loading, o.done, o.pending = false, msg.Err == nil || len(msg.Emails) > 0, ""
 		o.query = msg.Query
-		if msg.Err != nil {
-			return func() tea.Msg { return NotifyMsg{Message: msg.Err.Error()} }
-		}
 		o.results, o.rows, o.offset = msg.Emails, searchRows(msg.Emails), 0
 		o.dateWidth, o.compactDateWidth = 0, 0
 		for _, it := range o.rows {
 			o.dateWidth = max(o.dateWidth, ansi.StringWidth(o.rowDate(it, false)))
 			o.compactDateWidth = max(o.compactDateWidth, ansi.StringWidth(o.rowDate(it, true)))
+		}
+		if msg.Err != nil {
+			return func() tea.Msg { return NotifyMsg{Message: msg.Err.Error()} }
 		}
 		return nil
 	case tea.KeyPressMsg:
