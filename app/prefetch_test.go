@@ -137,7 +137,7 @@ func TestDownloadingAheadStops(t *testing.T) {
 		{"in the menu", noFailure, func(m *Model) { m.shutdownService() }},
 		{"when quitting", noFailure, func(m *Model) { m.requestQuit() }},
 		{"when quitting waits for an email to be sent", noFailure, func(m *Model) {
-			m.sendsInFlight = map[uint64]*tui.Composer{1: nil}
+			m.trackSend(nil, func() tea.Msg { return nil })
 			m.requestQuit()
 		}},
 		{"after an error", refused, func(*Model) {}},

@@ -47,7 +47,7 @@ func (m *Model) prefetchNext() tea.Cmd {
 	if p.folder == "" || p.running {
 		return nil
 	}
-	if !m.inboxOpen || m.quitAfterSend || m.folderInbox.GetCurrentFolder() != p.folder {
+	if m.quitting || m.quitAfterSend || !m.inboxOpen || m.folderInbox.GetCurrentFolder() != p.folder {
 		p.folder = ""
 		return nil
 	}
