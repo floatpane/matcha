@@ -361,30 +361,27 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 	}
 
 	var matches []Contact
-	allAccounts := false
 
 	// Add mailing lists to matches if they match the query
-	cfg, err := LoadConfig()
-	if err == nil {
-		allAccounts = cfg.SuggestContactsFromAllAccounts
-		for _, list := range cfg.MailingLists {
-			if strings.Contains(strings.ToLower(list.Name), query) {
-				// Convert mailing list to a virtual contact. Addresses are
-				// stored in a dedicated slice so the Email field keeps its
-				// single-address invariant -- avoids corruption by
-				// normalizeContactEmail and exact-match lookups in callers.
-				addresses := append([]string(nil), list.Addresses...)
-				matches = append(matches, Contact{
-					Name:      list.Name,
-					Addresses: addresses,
-					Usage: map[string]ContactUsage{
-						accountID: {
-							UseCount: 9999, // Ensure lists appear at the top
-							LastUsed: time.Now(),
-						},
+	settings := loadContactSettings()
+	allAccounts := settings.SuggestContactsFromAllAccounts
+	for _, list := range settings.MailingLists {
+		if strings.Contains(strings.ToLower(list.Name), query) {
+			// Convert mailing list to a virtual contact. Addresses are
+			// stored in a dedicated slice so the Email field keeps its
+			// single-address invariant -- avoids corruption by
+			// normalizeContactEmail and exact-match lookups in callers.
+			addresses := append([]string(nil), list.Addresses...)
+			matches = append(matches, Contact{
+				Name:      list.Name,
+				Addresses: addresses,
+				Usage: map[string]ContactUsage{
+					accountID: {
+						UseCount: 9999, // Ensure lists appear at the top
+						LastUsed: time.Now(),
 					},
-				})
-			}
+				},
+			})
 		}
 	}
 
@@ -436,6 +433,31 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 	}
 
 	return matches
+}
+
+// contactSettings are the settings a contact search depends on.
+type contactSettings struct {
+	MailingLists                   []MailingList `json:"mailing_lists"`
+	SuggestContactsFromAllAccounts bool          `json:"suggest_contacts_from_all_accounts"`
+}
+
+// loadContactSettings reads only these settings. A search runs for every
+// letter typed into To, and LoadConfig would ask the keyring or pass_cmd for
+// the password of every account each time.
+func loadContactSettings() contactSettings {
+	var settings contactSettings
+	path, err := configFile()
+	if err != nil {
+		return settings
+	}
+	data, err := SecureReadFile(path)
+	if err != nil {
+		return settings
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return contactSettings{}
+	}
+	return settings
 }
 
 // MigrateContactsCacheUsage expands legacy global contact usage to all accounts.
@@ -868,6 +890,10 @@ type CachedAttachment struct {
 	Data             []byte `json:"data,omitempty"`          // Decoded payload for inline attachments (e.g. CID images)
 }
 
+// bodyVersion goes up when emails are read in a better way. Those cached before
+// that are fetched again.
+const bodyVersion = 1
+
 // CachedEmailBody stores the body and attachment metadata for a single email.
 type CachedEmailBody struct {
 	UID            uint32             `json:"uid"`
@@ -875,6 +901,7 @@ type CachedEmailBody struct {
 	Body           string             `json:"body"`
 	BodyMIMEType   string             `json:"body_mime_type,omitempty"` // empty for cache rows written before MIME-type tracking; renderer falls back to legacy markdown→HTML pre-pass
 	Attachments    []CachedAttachment `json:"attachments,omitempty"`
+	Version        int                `json:"version,omitempty"` // the bodyVersion it was read with
 	CachedAt       time.Time          `json:"cached_at"`
 	LastAccessedAt time.Time          `json:"last_accessed_at"`
 	SizeBytes      int                `json:"size_bytes"`
@@ -973,7 +1000,11 @@ func updateBodyCacheFile(folderName string, fn func(cache *EmailBodyCache) bool)
 // persisted lazily (see FlushEmailBodyCache).
 func GetCachedEmailBody(folderName string, uid uint32, accountID string, threshold int) *CachedEmailBody {
 	lru := GetLRUInstance(threshold)
-	return lru.Get(folderName, uid, accountID)
+	body := lru.Get(folderName, uid, accountID)
+	if body != nil && body.Version != bodyVersion {
+		return nil
+	}
+	return body
 }
 
 func calculateEmailBodySize(body *CachedEmailBody) int {
@@ -992,6 +1023,7 @@ func calculateEmailBodySize(body *CachedEmailBody) int {
 
 // SaveEmailBody saves or updates a cached email body for a folder.
 func SaveEmailBody(folderName string, body CachedEmailBody, threshold int) error {
+	body.Version = bodyVersion
 	body.CachedAt = time.Now()
 	body.SizeBytes = calculateEmailBodySize(&body)
 

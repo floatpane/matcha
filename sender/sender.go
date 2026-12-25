@@ -215,19 +215,20 @@ func normalizeMessageIDs(ids ...string) []string {
 	return out
 }
 
-// foldedHeader renders "name: <id1> <id2> ..." folding before any ID that would push
-// the line past 78 characters (RFC 5322 2.2.3).
-func foldedHeader(name string, ids []string) string {
+// FoldedHeader renders "name: value", folding at a space of value before any
+// word that would push the line past 78 characters (RFC 5322 2.2.3). It does not
+// fold between spaces in a row: RFC 5322 forbids lines of only spaces.
+func FoldedHeader(name, value string) string {
 	var b strings.Builder
 	b.WriteString(name + ":")
 	lineLen := len(name) + 1
-	for i, id := range ids {
-		if i > 0 && lineLen+1+len(id) > 78 {
+	for i, word := range strings.Split(value, " ") {
+		if i > 0 && word != "" && lineLen+1+len(word) > 78 {
 			b.WriteString("\r\n")
 			lineLen = 0
 		}
-		b.WriteString(" " + id)
-		lineLen += 1 + len(id)
+		b.WriteString(" " + word)
+		lineLen += 1 + len(word)
 	}
 	return b.String()
 }
@@ -236,13 +237,12 @@ func foldedHeader(name string, ids []string) string {
 // MIME-Version and threading headers shared by every message the sender builds.
 // Values are sanitised and RFC 2047 encoded where needed.
 func writeMessageHeaders(msg *bytes.Buffer, account *config.Account, to, cc []string, subject, inReplyTo string, references []string) {
-	fmt.Fprintf(msg, "From: %s\r\n", formatAddressList([]string{account.FormatFromHeader()}))
-	fmt.Fprintf(msg, "To: %s\r\n", formatAddressList(to))
+	fmt.Fprintf(msg, "%s\r\n", FoldedHeader("From", formatAddressList([]string{account.FormatFromHeader()})))
+	fmt.Fprintf(msg, "%s\r\n", FoldedHeader("To", formatAddressList(to)))
 	if cc := formatAddressList(cc); cc != "" {
-		fmt.Fprintf(msg, "Cc: %s\r\n", cc)
+		fmt.Fprintf(msg, "%s\r\n", FoldedHeader("Cc", cc))
 	}
-	encodedSubject := mime.QEncoding.Encode("utf-8", headerNewlineReplacer.Replace(subject))
-	fmt.Fprintf(msg, "Subject: %s\r\n", strings.ReplaceAll(encodedSubject, "?= =?", "?=\r\n =?"))
+	fmt.Fprintf(msg, "%s\r\n", FoldedHeader("Subject", mime.QEncoding.Encode("utf-8", headerNewlineReplacer.Replace(subject))))
 	fmt.Fprintf(msg, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
 	fmt.Fprintf(msg, "Message-ID: %s\r\n", generateMessageID(account.GetSendAsEmail()))
 	msg.WriteString("MIME-Version: 1.0\r\n")
@@ -250,7 +250,7 @@ func writeMessageHeaders(msg *bytes.Buffer, account *config.Account, to, cc []st
 	if parent := normalizeMessageIDs(inReplyTo); len(parent) > 0 {
 		fmt.Fprintf(msg, "In-Reply-To: %s\r\n", parent[0])
 		refs := slices.DeleteFunc(normalizeMessageIDs(references...), func(id string) bool { return id == parent[0] })
-		fmt.Fprintf(msg, "%s\r\n", foldedHeader("References", append(refs, parent[0])))
+		fmt.Fprintf(msg, "%s\r\n", FoldedHeader("References", strings.Join(append(refs, parent[0]), " ")))
 	}
 }
 
@@ -339,6 +339,31 @@ func writeQuotedPrintable(w io.Writer, body string) error {
 	return nil
 }
 
+// fileHeader returns the header of a base64 encoded part that holds the named
+// file. Like Thunderbird and Apple Mail it writes a name that is not ASCII
+// twice: as RFC 2231 has it and, for programs that cannot read that (go-imap
+// is one), as an encoded word in the Content-Type.
+func fileHeader(mimeType, disposition, name string) textproto.MIMEHeader {
+	mediaType, params, err := mime.ParseMediaType(mimeType)
+	// RFC 2045 section 6.4 forbids base64 for messages and multiparts.
+	if err != nil || strings.HasPrefix(mediaType, "message/") || strings.HasPrefix(mediaType, "multipart/") {
+		mediaType, params = "application/octet-stream", map[string]string{}
+	}
+	params["name"] = mime.BEncoding.Encode("utf-8", name)
+
+	filename := mime.FormatMediaType(disposition, map[string]string{"filename": name})
+	if len(filename) > 900 {
+		// Servers refuse lines of over 998 characters. Encoded words can be
+		// folded, so such a name is only written as those.
+		filename = disposition
+	}
+	return textproto.MIMEHeader{
+		"Content-Type":              {strings.ReplaceAll(mime.FormatMediaType(mediaType, params), "?= =?", "?=\r\n =?")},
+		"Content-Transfer-Encoding": {"base64"},
+		"Content-Disposition":       {filename},
+	}
+}
+
 // SendEmail constructs a multipart message with plain text, HTML, embedded images, and attachments.
 // BuildEmail builds a complete MIME email message (including any PGP/S/MIME
 // signing and encryption) without connecting to SMTP. The returned bytes can
@@ -347,22 +372,38 @@ func BuildEmail(account *config.Account, to, cc, bcc []string, subject, plainBod
 	return buildEmailMsg(account, to, cc, bcc, subject, plainBody, htmlBody, images, attachments, inReplyTo, references, signSMIME, encryptSMIME, signPGP, encryptPGP)
 }
 
-// DeliverRaw sends a pre-built raw MIME message via SMTP without rebuilding it.
+// SubmitJMAP sends a message through the JMAP server of an account. The JMAP
+// backend sets it, since it uses this package itself.
+var SubmitJMAP func(account *config.Account, from string, recipients []string, rawMsg []byte) error
+
+// canSend returns an error if the account has no server to send through.
+func canSend(account *config.Account) error {
+	if account.GetSMTPServer() == "" && (account.Protocol != "jmap" || SubmitJMAP == nil) {
+		return fmt.Errorf("no SMTP server configured for %s", account.Email)
+	}
+	return nil
+}
+
+// DeliverRaw sends a pre-built raw MIME message without rebuilding it: via
+// SMTP or, for a JMAP account without an SMTP server, via JMAP.
 // allRecipients must be the full envelope recipient list (to + cc + bcc).
 func DeliverRaw(account *config.Account, allRecipients []string, rawMsg []byte) error {
-	smtpServer := account.GetSMTPServer()
-	if smtpServer == "" {
-		return fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
+	if err := canSend(account); err != nil {
+		return err
 	}
-	return deliverSMTP(account, smtpServer, account.GetSMTPPort(), allRecipients, rawMsg)
+	if smtpServer := account.GetSMTPServer(); smtpServer != "" {
+		return deliverSMTP(account, smtpServer, account.GetSMTPPort(), allRecipients, rawMsg)
+	}
+	recipients := make([]string, len(allRecipients))
+	for i, r := range allRecipients {
+		recipients[i] = extractBareEmail(r)
+	}
+	return SubmitJMAP(account, extractBareEmail(account.GetSendAsEmail()), recipients, rawMsg)
 }
 
 func SendEmail(account *config.Account, to, cc, bcc []string, subject, plainBody, htmlBody string, images map[string][]byte, attachments map[string][]byte, inReplyTo string, references []string, signSMIME bool, encryptSMIME bool, signPGP bool, encryptPGP bool) ([]byte, error) {
-	smtpServer := account.GetSMTPServer()
-	smtpPort := account.GetSMTPPort()
-
-	if smtpServer == "" {
-		return nil, fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
+	if err := canSend(account); err != nil {
+		return nil, err
 	}
 
 	rawMsg, err := buildEmailMsg(account, to, cc, bcc, subject, plainBody, htmlBody, images, attachments, inReplyTo, references, signSMIME, encryptSMIME, signPGP, encryptPGP)
@@ -371,7 +412,7 @@ func SendEmail(account *config.Account, to, cc, bcc []string, subject, plainBody
 	}
 
 	allRecipients := append(append([]string{}, to...), append(cc, bcc...)...)
-	if err := deliverSMTP(account, smtpServer, smtpPort, allRecipients, rawMsg); err != nil {
+	if err := DeliverRaw(account, allRecipients, rawMsg); err != nil {
 		return nil, err
 	}
 	return rawMsg, nil
@@ -403,7 +444,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 		// Build the canonical MIME part (headers + body) used for signing/encryption
 		var partBuf bytes.Buffer
-		fmt.Fprintf(&partBuf, "Content-Type: text/plain; charset=UTF-8; format=flowed\r\n")
+		fmt.Fprintf(&partBuf, "Content-Type: text/plain; charset=UTF-8\r\n")
 		fmt.Fprintf(&partBuf, "Content-Transfer-Encoding: quoted-printable\r\n\r\n")
 		partBuf.Write(encodedBody)
 		canonicalPart := partBuf.Bytes()
@@ -489,7 +530,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 				payloadToEncrypt = canonicalBody
 			} else {
 				// Write Content-Type and body as top-level single part
-				fmt.Fprintf(&msg, "Content-Type: text/plain; charset=UTF-8; format=flowed\r\n")
+				fmt.Fprintf(&msg, "Content-Type: text/plain; charset=UTF-8\r\n")
 				fmt.Fprintf(&msg, "Content-Transfer-Encoding: quoted-printable\r\n\r\n")
 				msg.Write(encodedBody)
 			}
@@ -560,11 +601,8 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 				mimeType = http.DetectContentType(data)
 			}
 
-			imgHeader := textproto.MIMEHeader{}
-			imgHeader.Set("Content-Type", mimeType)
-			imgHeader.Set("Content-Transfer-Encoding", "base64")
-			imgHeader.Set("Content-ID", "<"+cid+">")
-			imgHeader.Set("Content-Disposition", "inline; filename=\""+cid+"\"")
+			imgHeader := fileHeader(mimeType, "inline", cid)
+			imgHeader.Set("Content-ID", "<"+headerNewlineReplacer.Replace(cid)+">")
 
 			imgPart, err := relatedWriter.CreatePart(imgHeader)
 			if err != nil {
@@ -579,16 +617,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 		// --- Attachments ---
 		for filename, data := range attachments {
-			mimeType := mime.TypeByExtension(filepath.Ext(filename))
-			if mimeType == "" {
-				mimeType = "application/octet-stream"
-			}
-
-			partHeader := textproto.MIMEHeader{}
-			partHeader.Set("Content-Type", mimeType)
-			partHeader.Set("Content-Transfer-Encoding", "base64")
-			partHeader.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
-
+			partHeader := fileHeader(mime.TypeByExtension(filepath.Ext(filename)), "attachment", filename)
 			attachmentPart, err := innerWriter.CreatePart(partHeader)
 			if err != nil {
 				return nil, err
@@ -909,7 +938,12 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 	if err = w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server has the email now. Waiting for its answer to QUIT could only
+	// make a sent email look unsent, and it would be sent again.
+	if err = c.Text.PrintfLine("QUIT"); err != nil {
+		loglevel.Debugf("SMTP QUIT: %v", err)
+	}
+	return nil
 }
 
 // SendCalendarReply sends an iMIP (RFC 6047) calendar reply.
@@ -917,13 +951,6 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 // - multipart/alternative with text/plain + text/calendar; method=REPLY
 // - text/calendar part must NOT be Content-Disposition: attachment
 func SendCalendarReply(account *config.Account, to []string, subject, plainBody string, icsData []byte, inReplyTo string, references []string) ([]byte, error) {
-	smtpServer := account.GetSMTPServer()
-	smtpPort := account.GetSMTPPort()
-
-	if smtpServer == "" {
-		return nil, fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
-	}
-
 	var msg bytes.Buffer
 	writeMessageHeaders(&msg, account, to, nil, subject, inReplyTo, references)
 
@@ -1005,7 +1032,7 @@ func SendCalendarReply(account *config.Account, to []string, subject, plainBody 
 	rawMsg := make([]byte, msg.Len())
 	copy(rawMsg, msg.Bytes())
 
-	if err := deliverSMTP(account, smtpServer, smtpPort, to, rawMsg); err != nil {
+	if err := DeliverRaw(account, to, rawMsg); err != nil {
 		return nil, err
 	}
 	return rawMsg, nil

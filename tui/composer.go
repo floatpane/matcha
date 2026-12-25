@@ -218,6 +218,8 @@ type Composer struct {
 	// PGP keys discovered for recipients (local or WKD). Used to decide when to
 	// show the PGP encryption toggle.
 	pgpKeysAvailable map[string]bool
+	// pgpLookedUp holds the recipients refreshPGPKeyAvailability last saw.
+	pgpLookedUp []string
 
 	// smimeCerts caches whether a recipient has an S/MIME certificate.
 	smimeCerts smimeCertLookup
@@ -308,7 +310,6 @@ func newComposerInput(placeholder string) textinput.Model {
 	in := textinput.New()
 	in.Placeholder = placeholder
 	in.Prompt = ""
-	in.CharLimit = 256
 	return in
 }
 
@@ -505,13 +506,18 @@ type smimeCertLookup struct {
 	found, known bool
 }
 
+// refreshPGPKeyAvailability looks up the keys of the recipients added since
+// the last call. It runs on every key typed in a recipient field, and a lookup
+// is a web request: for all of a long list that would be hundreds per key.
 func (m *Composer) refreshPGPKeyAvailability() tea.Cmd {
+	recipients := m.pgpRecipients()
 	var cmds []tea.Cmd
-	for _, email := range m.pgpRecipients() {
-		if !m.pgpKeysAvailable[email] {
+	for _, email := range recipients {
+		if !m.pgpKeysAvailable[email] && !slices.Contains(m.pgpLookedUp, email) {
 			cmds = append(cmds, m.lookupPGPKeyCmd(email))
 		}
 	}
+	m.pgpLookedUp = recipients
 	if len(cmds) == 0 {
 		return nil
 	}
@@ -1142,6 +1148,11 @@ func (m *Composer) setFocusTo(focus int) tea.Cmd {
 func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
+
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = lineBreaks(paste.Content)
+		msg = paste
+	}
 
 	switch msg := msg.(type) {
 	case ToggleCcBccMsg:
@@ -1837,7 +1848,7 @@ func (m *Composer) GetBody() string {
 
 // SetBody updates the Body field with new content.
 func (m *Composer) SetBody(body string) {
-	m.bodyInput.SetValue(body)
+	m.bodyInput.SetValue(lineBreaks(body))
 	m.invalidateBodyView()
 	// Open spelling/emoji popups hold offsets into the previous text.
 	m.closeBodyPopups()
@@ -1914,7 +1925,6 @@ func (m *Composer) ShowPluginPrompt(placeholder string) {
 	m.pluginPromptInput = textinput.New()
 	m.pluginPromptInput.SetStyles(composerInputStyles())
 	m.pluginPromptInput.Prompt = "> "
-	m.pluginPromptInput.CharLimit = 256
 	m.pluginPromptInput.SetWidth(40) // refitted to the window when rendered
 	m.pluginPromptInput.Focus()
 	m.showPluginPrompt = true

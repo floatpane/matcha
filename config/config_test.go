@@ -2,9 +2,11 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +70,32 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	// reflect.DeepEqual is used for a deep comparison of the structs.
 	if !reflect.DeepEqual(loadedConfig, expectedConfig) {
 		t.Errorf("Loaded config does not match expected config.\nGot:  %+v\nWant: %+v", loadedConfig, expectedConfig)
+	}
+}
+
+// Matcha does not start with a config it cannot load, so the error has to
+// lead to the mistake.
+func TestLoadConfigErrorsSayWhere(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for data, want := range map[string]string{
+		"{\n  \"accounts\": [\n    {\"id\": \"1\"},\n  ]\n}": "line 4: ",
+		"{":            "line 1: ",
+		`{"theme": 5}`: "theme",
+		`{"accounts": [{"name": "Work", "pgp_key_source": "usb"}]}`: `account "Work": invalid pgp_key_source "usb"`,
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadConfig of %s: err = %v; want it to name %s and to contain %q", data, err, path, want)
+		}
 	}
 }
 
@@ -181,6 +209,7 @@ func TestAccountGetSMTPServer(t *testing.T) {
 		{"Gmail", Account{ServiceProvider: "gmail"}, "smtp.gmail.com"},
 		{"iCloud", Account{ServiceProvider: "icloud"}, "smtp.mail.me.com"},
 		{"Custom", Account{ServiceProvider: "custom", SMTPServer: "smtp.custom.com"}, "smtp.custom.com"},
+		{"POP3", Account{Protocol: "pop3", SMTPServer: "smtp.custom.com"}, "smtp.custom.com"},
 		{"Unsupported", Account{ServiceProvider: "yahoo"}, ""},
 		{"Empty", Account{ServiceProvider: ""}, ""},
 	}
@@ -234,6 +263,106 @@ func TestConfigAddRemoveAccount(t *testing.T) {
 	removed = cfg.RemoveAccount("non-existent")
 	if removed {
 		t.Error("RemoveAccount should return false for non-existent account")
+	}
+}
+
+// A keyring that does not work used to lose passwords without a word.
+func TestSaveConfigReportsPasswordsTheKeyringRefused(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	keyring.MockInitWithError(errors.New("no Secret Service"))
+	t.Cleanup(keyring.MockInit)
+	cfg := &Config{Accounts: []Account{
+		{ID: "1", Email: "me@example.com", Password: "secret", SMTPPassword: "secret"},
+		{ID: "2", Email: "cmd@example.com", Password: "secret", PassCmd: "echo secret"},
+	}}
+	err := SaveConfig(cfg)
+	if !errors.Is(err, ErrKeyring) {
+		t.Fatalf("SaveConfig: err = %v, want ErrKeyring", err)
+	}
+	if want := "of me@example.com: no Secret Service"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("err = %q, want it to end with %q", err, want)
+	}
+	loaded, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Accounts) != 2 {
+		t.Errorf("%d accounts saved, want both", len(loaded.Accounts))
+	}
+}
+
+// The passwords an old version, or the user, left in config.json used to be
+// deleted there although the keyring had not taken them.
+func TestPlainPasswordsStayUntilTheKeyringTakesThem(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plain := `{"accounts":[{"id":"1","email":"me@example.com","password":"imap-secret","smtp_password":"smtp-secret"}]}`
+	if err := os.WriteFile(path, []byte(plain), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *Config {
+		t.Helper()
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acc := cfg.Accounts[0]; acc.Password != "imap-secret" || acc.SMTPPassword != "smtp-secret" {
+			t.Fatalf("passwords = %q, %q", acc.Password, acc.SMTPPassword)
+		}
+		return cfg
+	}
+
+	keyring.MockInitWithError(errors.New("keyring is locked"))
+	t.Cleanup(keyring.MockInit)
+	load()
+	cfg := load() // the next start
+
+	// Saving something else keeps them, but writes no other password.
+	cfg.Theme = "Rose"
+	cfg.AddAccount(Account{ID: "2", Email: "new@example.com", Password: "new-secret"})
+	if err := SaveConfig(cfg); !errors.Is(err, ErrKeyring) {
+		t.Errorf("SaveConfig: err = %v, want ErrKeyring", err)
+	}
+	if saved := load(); saved.Theme != "Rose" || len(saved.Accounts) != 2 {
+		t.Errorf("saved config = %+v, want the theme and both accounts", saved)
+	}
+	if got, err := os.ReadFile(path); err != nil || strings.Contains(string(got), "new-secret") {
+		t.Errorf("config.json = %s, %v; want no new password in plain text", got, err)
+	}
+
+	keyring.MockInit()
+	load()
+	if got, err := os.ReadFile(path); err != nil || strings.Contains(string(got), "secret") {
+		t.Fatalf("config.json = %s, %v; want the passwords moved to the keyring", got, err)
+	}
+	load()
+}
+
+// The SMTP password of a removed account used to stay, and was used again
+// when the address was added later.
+func TestRemoveAccountDeletesItsPasswords(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	keyring.MockInit()
+	cfg := &Config{Accounts: []Account{
+		{ID: "1", Email: "me@example.com", Password: "secret", SMTPPassword: "secret", PGPKeySource: "yubikey", PGPPIN: "123456"},
+		{ID: "2", Email: "other@example.com", Password: "secret"},
+	}}
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.RemoveAccount("1")
+	left, err := keyring.ListUsers(keyringServiceName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(left, []string{"other@example.com"}) {
+		t.Errorf("the keyring still has %v", left)
 	}
 }
 
@@ -409,6 +538,29 @@ func TestSearchContactsForAccountFiltersAndSortsByUsage(t *testing.T) {
 		if matches[i].Email != email {
 			t.Fatalf("matches[%d] = %s, want %s", i, matches[i].Email, email)
 		}
+	}
+}
+
+// A search runs for every letter typed into To, so it must not run the
+// accounts' pass_cmd, which can take long or ask the user for something.
+func TestSearchContactsAsksForNoPassword(t *testing.T) {
+	isolateHome(t)
+	t.Chdir(t.TempDir())
+	err := SaveConfig(&Config{
+		Accounts:     []Account{{ID: "a1", Email: "me@example.com", PassCmd: "echo secret | tee asked"}},
+		MailingLists: []MailingList{{Name: "Team", Addresses: []string{"ann@example.com"}}},
+	})
+	if err == nil {
+		err = AddContactForAccount("Tea Shop", "tea@example.com", "a1")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches := SearchContactsForAccount("tea", "a1"); len(matches) != 2 || matches[0].Name != "Team" {
+		t.Fatalf("matches = %+v, want the mailing list and the contact", matches)
+	}
+	if _, err := os.Stat("asked"); err == nil {
+		t.Error("the search ran pass_cmd")
 	}
 }
 
@@ -604,6 +756,11 @@ func TestAccountGetPorts(t *testing.T) {
 	}
 	if customAccount.GetSMTPPort() != 1587 {
 		t.Errorf("Expected custom SMTP port 1587, got %d", customAccount.GetSMTPPort())
+	}
+
+	pop3Account := Account{Protocol: "pop3", SMTPPort: 465}
+	if pop3Account.GetSMTPPort() != 465 {
+		t.Errorf("Expected POP3 account SMTP port 465, got %d", pop3Account.GetSMTPPort())
 	}
 
 	// Custom account with default ports (0 means use default)

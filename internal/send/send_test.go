@@ -1,9 +1,13 @@
 package send
 
 import (
+	"bytes"
+	"fmt"
+	"net/mail"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -340,6 +344,29 @@ func TestRewriteCcHeader(t *testing.T) {
 	got := string(rewriteCcHeader([]byte(raw), "cc1@example.com, cc2@example.com"))
 	if !strings.Contains(got, "Cc: cc1@example.com, cc2@example.com") {
 		t.Errorf("rewriteCcHeader did not insert Cc header:\n%s", got)
+	}
+}
+
+// A long list is folded, also when it was typed without spaces, and stays
+// complete.
+func TestRewriteCcHeaderFoldsLongLists(t *testing.T) {
+	const raw = "From: sender@example.com\nSubject: [PATCH] fix\n\nbody"
+	cc := make([]string, 200)
+	for i := range cc {
+		cc[i] = fmt.Sprintf("reviewer%d@example.com", i)
+	}
+	got := rewriteCcHeader([]byte(raw), strings.Join(cc, ","))
+	for line := range strings.SplitSeq(string(got), "\n") {
+		if len(line) > 78 || strings.HasSuffix(line, "\r") {
+			t.Fatalf("line is %d characters long or ends in CR: %.60q...", len(line), line)
+		}
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named := SplitEmails(msg.Header.Get("Cc")); !slices.Equal(named, cc) {
+		t.Errorf("Cc holds %d of %d recipients: %q", len(named), len(cc), named)
 	}
 }
 

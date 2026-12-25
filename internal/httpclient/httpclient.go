@@ -32,8 +32,11 @@ const (
 	// so large attachments still upload on slow links; a server that stalls
 	// cannot hang a send forever.
 	SMTPSessionTimeout = 5 * time.Minute
-	// IMAPBatchActionTimeout bounds bulk IMAP operations (delete/archive/move) from main (main.go).
-	IMAPBatchActionTimeout = 60 * time.Second
+	// MailActionTimeout bounds a mail action (delete, archive, move, mark
+	// read), including the wait for the actions of the account before it. It
+	// ends before the app gives up on the daemon's reply (5 minutes), so that
+	// an action reported as failed is not carried out later.
+	MailActionTimeout = 4*time.Minute + 30*time.Second
 	// IMAPSearchTimeout bounds server-side IMAP search queries from main (main.go).
 	IMAPSearchTimeout = 60 * time.Second
 	// WKDLookupTimeout bounds Web Key Directory lookups for PGP public keys (pgp/wkd.go).
