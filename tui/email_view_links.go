@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/cells"
 )
 
 var (
@@ -27,7 +27,7 @@ type OpenLinkMsg struct {
 func bodyLinks(text string) []string {
 	// Spell each hyperlink's target out where it starts, so both kinds are
 	// found in one pass, in order.
-	text = ansi.Strip(osc8Open.ReplaceAllString(text, " $1 "))
+	text = cells.Strip(osc8Open.ReplaceAllString(text, " $1 "))
 	var links []string
 	seen := make(map[string]bool)
 	for _, u := range webURL.FindAllString(text, -1) {

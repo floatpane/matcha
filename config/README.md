@@ -37,16 +37,19 @@ Cache (`~/.cache/matcha/`):
 | `drafts.json` | Saved email drafts |
 | `folder_cache.json` | Folder listings per account |
 | `folder_emails/` | Per-folder email list cache |
-| `email_bodies/` | Cached email body content and attachment metadata |
+| `folder_sync/` | Per-folder state of the last sync |
+| `email_bodies/` | Cached email body content and attachment metadata, a file per email in a directory per account and folder |
 
-On startup, `MigrateCacheFiles()` moves any cache files from the old location (`~/.config/matcha/`) to `~/.cache/matcha/`.
+Folder names can contain characters that file names cannot, and can differ only in case, so files and directories that belong to a folder are named by the SHA-256 hash of its name (`cacheFileName()`).
+
+On startup, `MigrateCacheFiles()` moves any cache files from the old location (`~/.config/matcha/`) to `~/.cache/matcha/`, and `RemoveOldCacheFiles()` removes the files that earlier versions named after folders.
 
 ## Files
 
 | File | Description |
 |------|-------------|
 | `config.go` | Core configuration types (`Account`, `Config`, `MailingList`) and functions for loading, saving, and managing accounts. Handles IMAP/SMTP server resolution per provider, OS keyring integration, legacy config migration, and cache directory management (`cacheDir()`, `MigrateCacheFiles()`). |
-| `cache.go` | Email, contacts, drafts, and email body caching. Provides CRUD operations for `EmailCache`, `ContactsCache` (with search and frequency-based ranking), `DraftsCache` (with save/delete/get operations), and `EmailBodyCache` (per-folder body + attachment metadata caching with pruning). |
+| `cache.go` | Email, contacts, drafts, and email body caching. Provides CRUD operations for `EmailCache`, `ContactsCache` (with search and frequency-based ranking), `DraftsCache` (with save/delete/get operations), and `CachedEmailBody` (body + attachment metadata, limited in size and pruned per folder). |
 | `folder_cache.go` | Caches IMAP folder listings per account and per-folder email metadata. Stores folder names to avoid repeated IMAP `LIST` commands, and caches email headers per folder for fast navigation. |
 | `encryption.go` | Optional at-rest encryption using AES-256-GCM with Argon2id key derivation. Provides `SecureReadFile`/`SecureWriteFile` (transparent encryption wrappers used by all other files), `EnableSecureMode`/`DisableSecureMode`, password verification via an encrypted sentinel phrase, and session key management. |
 | `signature.go` | Loads and saves the user's email signature from `~/.config/matcha/signature.txt`. |
@@ -64,6 +67,8 @@ When enabled via Settings, all data files are encrypted at rest using a user-cho
 2. **Sentinel verification**: A known phrase (`"matcha-verified"`) is encrypted with the derived key and stored in `secure.meta`. On login, if decrypting the sentinel succeeds, the password is correct.
 3. **Transparent I/O**: All file read/write operations go through `SecureReadFile`/`SecureWriteFile`. When a session key is set, these encrypt/decrypt automatically. When no key is set (encryption disabled), they pass through to plain `os.ReadFile`/`os.WriteFile`.
 4. **Password storage**: When encryption is active, account passwords are stored inside the encrypted `config.json` (via `secureDiskAccount`) instead of the OS keyring. When encryption is disabled, passwords are restored to the keyring.
+5. **Interruptions**: `secure.meta` is written before the first file is encrypted and removed after the last one is decrypted. If matcha dies in between, `VerifyPassword` encrypts the files that are plain text.
+6. **Cached email bodies**: `EnableSecureMode` and `DisableSecureMode` remove them instead of converting them.
 
 ### `secure.meta` format
 
@@ -81,12 +86,12 @@ This file is never encrypted itself — its existence signals that encryption is
 
 ## Email Body Cache
 
-Email bodies and attachment metadata are cached per-folder in `~/.cache/matcha/email_bodies/`. When a user views an email:
+Email bodies and attachment metadata are cached in `~/.cache/matcha/email_bodies/`, one file per email. When a user views an email:
 
 1. The cache is checked first (`GetCachedEmailBody`).
-2. If found, the cached body is returned instantly without a network call.
-3. If not found, the body is fetched from the server and saved to cache (`SaveEmailBody`).
-4. When folder emails are refreshed, stale body cache entries (for emails no longer on the server) are pruned (`PruneEmailBodyCache`).
+2. If found, the cached body is returned without a network call, and the file's modification time is set to now.
+3. If not found, the body is fetched from the server and saved to cache (`SaveEmailBody`). When the files take more than `body_cache_threshold_mb`, those with the oldest modification time are removed.
+4. When folder emails are refreshed, stale body cache entries (for emails no longer on the server) are pruned (`PruneEmailBodyCacheByAccount`). When the server has renumbered the folder (a new `UIDVALIDITY`), all its entries are removed (`RemoveFolderBodies`).
 
 Attachment binary data is not cached — only metadata (filename, MIME type, part ID, etc.) is stored. Attachment downloads always go to the server.
 

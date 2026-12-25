@@ -3,9 +3,7 @@ package fetcher
 import (
 	"bufio"
 	"bytes"
-	"io"
-	"mime"
-	netmail "net/mail"
+	"context"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -13,8 +11,7 @@ import (
 	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-message/textproto"
-	"github.com/floatpane/matcha/config"
-	"golang.org/x/text/transform"
+	"github.com/floatpane/matcha/internal/charset"
 )
 
 var envelopeHeaderSection = &imap.FetchItemBodySection{
@@ -28,33 +25,39 @@ var envelopeHeaderSection = &imap.FetchItemBodySection{
 // connection (#1797). In that case *c is replaced by a new connection with
 // mailbox selected, and the fetch is retried with the envelopes built from
 // the message headers.
-func fetchEnvelopes(c **imapclient.Client, account *config.Account, mailbox string, set imap.NumSet, opts *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, error) {
-	msgs, err := (*c).Fetch(set, opts).Collect()
-	if err == nil || (*c).State() != imap.ConnStateLogout {
-		return msgs, err
+func fetchEnvelopes(c *imapConn, mailbox string, set imap.NumSet, opts *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, error) {
+	opts.InternalDate = true
+	msgs, err := c.Fetch(set, opts).Collect()
+	if err == nil || c.State() != imap.ConnStateLogout {
+		return withDates(msgs), err
 	}
 
-	nc, connErr := connect(account)
-	if connErr != nil {
-		return nil, err
-	}
-	_ = (*c).Close()
-	*c = nc
-	if _, err := nc.Select(mailbox, nil).Wait(); err != nil {
+	if _, openErr := c.open(context.Background(), mailbox, nil); openErr != nil {
 		return nil, err
 	}
 
 	fallback := *opts
 	fallback.Envelope = false
 	fallback.BodySection = append([]*imap.FetchItemBodySection{envelopeHeaderSection}, opts.BodySection...)
-	msgs, err = nc.Fetch(set, &fallback).Collect()
+	msgs, err = c.Fetch(set, &fallback).Collect()
 	if err != nil {
 		return nil, err
 	}
 	for _, msg := range msgs {
 		msg.Envelope = envelopeFromHeader(msg.FindBodySection(envelopeHeaderSection))
 	}
-	return msgs, nil
+	return withDates(msgs), nil
+}
+
+// withDates gives the messages whose date is missing or cannot be read the
+// one they arrived on.
+func withDates(msgs []*imapclient.FetchMessageBuffer) []*imapclient.FetchMessageBuffer {
+	for _, msg := range msgs {
+		if msg.Envelope != nil && msg.Envelope.Date.IsZero() {
+			msg.Envelope.Date = msg.InternalDate
+		}
+	}
+	return msgs
 }
 
 // envelopeFromHeader builds an envelope from raw header fields, leaving out
@@ -65,7 +68,7 @@ func envelopeFromHeader(raw []byte) *imap.Envelope {
 
 	env := &imap.Envelope{}
 	env.Date, _ = h.Date()
-	env.Subject, _ = h.Subject()
+	env.Subject = charset.DecodeHeader(h.Get("Subject"))
 	env.From = headerAddresses(h, "From")
 	env.Sender = headerAddresses(h, "Sender")
 	env.ReplyTo = headerAddresses(h, "Reply-To")
@@ -93,17 +96,8 @@ func looseMessageID(v string) string {
 	return id
 }
 
-// addressParser decodes display names in every charset message bodies are
-// decoded in. go-message only knows UTF-8 and Latin-1, and fails the whole
-// list (the address included) on any other charset.
-var addressParser = netmail.AddressParser{WordDecoder: &mime.WordDecoder{
-	CharsetReader: func(charset string, input io.Reader) (io.Reader, error) {
-		return transform.NewReader(input, lookupCharsetEncoding(strings.ToLower(charset)).NewDecoder()), nil
-	},
-}}
-
 func headerAddresses(h mail.Header, key string) []imap.Address {
-	list, _ := addressParser.ParseList(h.Get(key))
+	list, _ := charset.ParseAddressList(h.Get(key))
 	addrs := make([]imap.Address, 0, len(list))
 	for _, a := range list {
 		addr := imap.Address{Name: a.Name, Mailbox: a.Address}

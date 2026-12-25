@@ -25,15 +25,11 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		return backendEmailsToFetcher(emails), nil
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, folder, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
-
-	if _, err := c.Select(folder, nil).Wait(); err != nil {
-		return nil, err
-	}
+	defer c.Close() //nolint:errcheck
 
 	criteria := buildSearchCriteria(query)
 	options := (*imap.SearchOptions)(nil)
@@ -51,6 +47,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 
 	uids := searchData.AllUIDs()
 	if len(uids) == 0 {
+		c.keep()
 		return []Email{}, nil
 	}
 
@@ -66,7 +63,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		uidSet.AddNum(uid)
 	}
 
-	msgs, err := fetchEnvelopes(&c, account, folder, uidSet, &imap.FetchOptions{
+	msgs, err := fetchEnvelopes(c, folder, uidSet, &imap.FetchOptions{
 		Envelope: true,
 		UID:      true,
 		Flags:    true,
@@ -74,6 +71,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 	if err != nil {
 		return nil, fmt.Errorf("imap search fetch: %w", err)
 	}
+	c.keep()
 
 	emails := make([]Email, 0, len(msgs))
 	for _, msg := range msgs {
@@ -82,7 +80,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		}
 		email := Email{
 			UID:       uint32(msg.UID),
-			Subject:   decodeHeader(msg.Envelope.Subject),
+			Subject:   envelopeText(msg.Envelope.Subject),
 			Date:      msg.Envelope.Date,
 			IsRead:    hasSeenFlag(msg.Flags),
 			MessageID: msg.Envelope.MessageID,
@@ -110,7 +108,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 }
 
 func buildSearchCriteria(query backend.SearchQuery) *imap.SearchCriteria {
-	criteria := &imap.SearchCriteria{}
+	criteria := &imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}}
 	if query.From != "" {
 		criteria.Header = append(criteria.Header, imap.SearchCriteriaHeaderField{Key: "From", Value: query.From})
 	}
@@ -123,6 +121,9 @@ func buildSearchCriteria(query backend.SearchQuery) *imap.SearchCriteria {
 	if query.Body != "" {
 		criteria.Body = []string{query.Body}
 	}
+	for _, term := range query.Text {
+		criteria.Or = append(criteria.Or, containsTerm(term))
+	}
 	if !query.Since.IsZero() {
 		criteria.Since = query.Since
 	}
@@ -133,6 +134,20 @@ func buildSearchCriteria(query backend.SearchQuery) *imap.SearchCriteria {
 		criteria.Larger = int64(query.LargerThan)
 	}
 	return criteria
+}
+
+// containsTerm matches mail with term in the subject, the sender, the recipients
+// or the body. The TEXT key of IMAP also looks at headers nobody sees, which name
+// "google" or "amazon" in every email these companies delivered.
+func containsTerm(term string) [2]imap.SearchCriteria {
+	header := func(key string) imap.SearchCriteria {
+		return imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: key, Value: term}}}
+	}
+	either := [2]imap.SearchCriteria{header("Subject"), {Body: []string{term}}}
+	for _, key := range []string{"From", "To", "Cc", "Bcc"} {
+		either = [2]imap.SearchCriteria{header(key), {Or: [][2]imap.SearchCriteria{either}}}
+	}
+	return either
 }
 
 func searchLimit(query backend.SearchQuery) uint32 {

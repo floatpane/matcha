@@ -12,7 +12,7 @@ import (
 
 // RunDict dispatches `matcha dict <subcommand>`.
 func RunDict(args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || len(args) > 2 {
 		return dictUsage()
 	}
 	switch args[0] {
