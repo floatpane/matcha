@@ -41,8 +41,7 @@ type FolderInbox struct {
 	// Move-to-folder overlay state
 	movingEmail      bool
 	moveTargetIdx    int
-	moveUID          uint32   // Legacy: single UID
-	moveUIDs         []uint32 // Batch: multiple UIDs
+	moveUIDs         []uint32
 	moveAccountID    string
 	moveSourceFolder string
 
@@ -378,7 +377,6 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 				m.movingEmail = true
 				m.clearHover()
 				m.moveTargetIdx = 0
-				m.moveUID = selectedItem.uid
 				m.moveUIDs = []uint32{selectedItem.uid}
 				m.moveAccountID = selectedItem.accountID
 				m.moveSourceFolder = m.currentFolder
@@ -603,17 +601,11 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 			choices := m.moveFolderChoices(m.moveAccountID)
 			if len(choices) > 0 && m.moveTargetIdx < len(choices) {
 				destFolder := choices[m.moveTargetIdx]
+				uids, accountID, sourceFolder := m.moveUIDs, m.moveAccountID, m.moveSourceFolder
 				m.closeMoveOverlay()
+				m.inbox.exitVisualMode()
 
-				if len(m.moveUIDs) > 1 {
-					// Batch move
-					uids := m.moveUIDs
-					m.moveUIDs = nil
-					accountID, sourceFolder := m.moveAccountID, m.moveSourceFolder
-
-					// Exit visual mode in inbox
-					m.inbox.exitVisualMode()
-
+				if len(uids) > 1 {
 					return m, func() tea.Msg {
 						return BatchMoveEmailsMsg{
 							UIDs:         uids,
@@ -623,11 +615,9 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 						}
 					}
 				}
-				// Single move
-				uid, accountID, sourceFolder := m.moveUID, m.moveAccountID, m.moveSourceFolder
 				return m, func() tea.Msg {
 					return MoveEmailToFolderMsg{
-						UID:          uid,
+						UID:          uids[0],
 						AccountID:    accountID,
 						SourceFolder: sourceFolder,
 						DestFolder:   destFolder,
@@ -797,6 +787,12 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 		m.clearHover()
 		prevFolder := m.currentFolder
 		m.currentFolder = m.folders[m.activeFolderIdx]
+		m.inbox.leaveFolder()
+		if m.previewPane == nil && m.hasSplit() {
+			// Still loading, and the body of another folder's email is
+			// not shown once it arrives.
+			m.closeSplitPreview()
+		}
 		m.inbox.loading = true
 		m.inbox.SetFolderName(m.currentFolder)
 		// Clear current emails while loading
