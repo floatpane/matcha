@@ -706,14 +706,26 @@ func rsvpResponseFromKey(key string, kb config.KeybindsConfig) string {
 	return ""
 }
 
-// imageBounds limits inline images to the visible body area so they can
-// always be seen in full and never spill into neighbouring panes.
+// imageBounds limits inline images to the visible body width, so they never
+// spill into neighbouring panes. Sixel images are only drawn while wholly
+// visible, so they are also kept within the body's height; Kitty images are
+// clipped to the visible band as they scroll, so a tall image (a newsletter
+// sent as one long picture) keeps its width and scrolls like text instead
+// of being shrunk to a thin strip.
 func (m *EmailView) imageBounds() view.ImageBounds {
+	rows := max(1, m.viewport.Height())
+	if view.ActiveImageProtocol() == view.ImageProtocolKitty {
+		rows = max(rows, maxScrollingImageRows)
+	}
 	return view.ImageBounds{
 		MaxCols: max(1, m.viewport.Width()-1),
-		MaxRows: max(1, m.viewport.Height()),
+		MaxRows: rows,
 	}
 }
+
+// maxScrollingImageRows caps the height of an image that scrolls with the
+// body, so a pathological image cannot fill thousands of rows.
+const maxScrollingImageRows = 400
 
 // renderedBody returns the processed body, using the downloaded remote images
 // when the user opted in. Ordinary updates never touch the network.
