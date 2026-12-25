@@ -1031,12 +1031,12 @@ func TestFolderInboxMoveOverlayCapturesItsSource(t *testing.T) {
 		fi.movingEmail = true
 		fi.moveAccountID = "a1"
 		fi.moveSourceFolder = "INBOX"
-		fi.moveUID = 2
+		fi.moveUIDs = []uint32{2}
 		if batch {
 			fi.moveUIDs = []uint32{1, 2}
 		}
 		_, cmd := fi.updateMoveOverlay(tea.KeyPressMsg{Code: tea.KeyEnter})
-		fi.moveAccountID, fi.moveSourceFolder, fi.moveUID = "", "", 0
+		fi.moveAccountID, fi.moveSourceFolder, fi.moveUIDs = "", "", nil
 		switch msg := cmd().(type) {
 		case MoveEmailToFolderMsg:
 			if batch || msg.UID != 2 || msg.AccountID != "a1" || msg.SourceFolder != "INBOX" {

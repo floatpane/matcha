@@ -21,7 +21,7 @@ matcha send --to <recipients> --subject <subject> [flags]
 |------|-------------|
 | `--to` | Recipient(s), comma-separated **(required)** |
 | `--subject` | Email subject **(required)** |
-| `--body` | Email body (Markdown supported). Use `"-"` to read from stdin |
+| `--body` | Email body (Markdown supported). Use `"-"` to read from stdin. An email with an image that cannot be read is not sent |
 | `--from` | Sender account email. Defaults to first configured account |
 | `--cc` | CC recipient(s), comma-separated |
 | `--bcc` | BCC recipient(s), comma-separated |
@@ -51,6 +51,13 @@ matcha send --from work@company.com --to client@example.com --subject "Invoice" 
 ```bash
 matcha send --to alice@example.com,bob@example.com --cc manager@example.com \
   --subject "Project update" --body "The project is on track."
+```
+
+**Recipients with names (separated by commas or semicolons):**
+
+```bash
+matcha send --to "Jane Doe <jane@example.com>; Smith, Bob <bob@example.com>" \
+  --subject "Hello" --body "Hi both!"
 ```
 
 **Read body from stdin (useful for piping):**
@@ -420,7 +427,7 @@ Check for and install the latest version of Matcha.
 matcha update
 ```
 
-Automatically detects your installation method (Homebrew, Snap, Flatpak, WinGet, or binary) and updates accordingly.
+Automatically detects your installation method (Homebrew, Snap, Flatpak, AUR, Nix, WinGet, Scoop, or binary) and updates accordingly. Only Matcha is updated, and a Snap stays on the channel it follows. A downloaded binary replaces the old one only if its checksum matches the release.
 
 ## matcha oauth
 

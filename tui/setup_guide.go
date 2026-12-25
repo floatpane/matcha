@@ -125,6 +125,9 @@ func (m *SetupGuide) Init() tea.Cmd {
 	return nil
 }
 
+// TakesText implements TextTaker.
+func (m *SetupGuide) TakesText() bool { return false }
+
 func (m *SetupGuide) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:

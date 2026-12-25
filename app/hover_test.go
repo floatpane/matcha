@@ -35,7 +35,8 @@ type hoverView struct {
 
 func newHoverView() *hoverView { return &hoverView{row: -1} }
 
-func (v *hoverView) Init() tea.Cmd { return nil }
+func (v *hoverView) Init() tea.Cmd   { return nil }
+func (v *hoverView) TakesText() bool { return false }
 
 func (v *hoverView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {

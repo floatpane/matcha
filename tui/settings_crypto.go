@@ -102,8 +102,9 @@ func (m *Settings) cryptoHandleEnter() tea.Cmd {
 		acct.PGPPrivateKey = m.pgpPrivateKeyInput.Value()
 		acct.PGPKeySource = m.pgpKeySource
 		acct.PGPPIN = m.pgpPINInput.Value()
+		acct.SMIMESignByDefault, acct.PGPSignByDefault = m.smimeSign, m.pgpSign
 		m.isCryptoConfig = false
-		return m.saveConfig()
+		return tea.Batch(m.saveConfig(), func() tea.Msg { return ConfigSavedMsg{} })
 	case cryptoFieldCancel:
 		m.isCryptoConfig = false
 		return nil
@@ -146,10 +147,9 @@ func cryptoToggleField(field int) bool {
 // cryptoToggle flips the boolean/choice rows (Sign By Default, Key Source).
 // It reports whether the current row was a toggle.
 func (m *Settings) cryptoToggle() bool {
-	acct := &m.cfg.Accounts[m.editingAccountIdx]
 	switch m.cryptoFocusIndex {
 	case cryptoFieldSMIMESign:
-		acct.SMIMESignByDefault = !acct.SMIMESignByDefault
+		m.smimeSign = !m.smimeSign
 	case cryptoFieldKeySource:
 		if m.pgpKeySource == pgpKeySourceFile {
 			m.pgpKeySource = keyYubikey
@@ -157,7 +157,7 @@ func (m *Settings) cryptoToggle() bool {
 			m.pgpKeySource = pgpKeySourceFile
 		}
 	case cryptoFieldPGPSign:
-		acct.PGPSignByDefault = !acct.PGPSignByDefault
+		m.pgpSign = !m.pgpSign
 	default:
 		return false
 	}
@@ -266,7 +266,7 @@ func (m *Settings) cryptoPage() settingsPage {
 	form.section("S/MIME")
 	form.field(cryptoFieldSMIMECert, "Certificate (PEM) Path:", m.smimeCertInput.View())
 	form.field(cryptoFieldSMIMEKey, "Private Key (PEM) Path:", m.smimeKeyInput.View())
-	form.switchField(cryptoFieldSMIMESign, "Sign By Default:", account.SMIMESignByDefault)
+	form.switchField(cryptoFieldSMIMESign, "Sign By Default:", m.smimeSign)
 
 	form.section("PGP")
 	form.field(cryptoFieldPGPPublic, "Public Key Path:", m.pgpPublicKeyInput.View())
@@ -276,7 +276,7 @@ func (m *Settings) cryptoPage() settingsPage {
 	if m.pgpKeySource == keyYubikey {
 		form.field(cryptoFieldPIN, "YubiKey PIN:", m.pgpPINInput.View())
 	}
-	form.switchField(cryptoFieldPGPSign, "Sign By Default:", account.PGPSignByDefault)
+	form.switchField(cryptoFieldPGPSign, "Sign By Default:", m.pgpSign)
 
 	row := len(form.lines)
 	if m.cryptoFocusIndex == cryptoFieldSave || m.cryptoFocusIndex == cryptoFieldCancel {

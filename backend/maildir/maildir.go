@@ -29,6 +29,7 @@ import (
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/charset"
 )
 
 const inboxFolder = "INBOX"
@@ -405,8 +406,11 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 
 	results := make([]backend.Email, 0)
 	for _, m := range msgs {
-		if query.Limit > 0 && uint32(len(results)) >= query.Limit {
-			break
+		if query.LargerThan > 0 {
+			info, err := os.Stat(m.Filename())
+			if err != nil || info.Size() <= int64(query.LargerThan) {
+				continue
+			}
 		}
 		email, body, err := p.matchOpen(m)
 		if err != nil {
@@ -417,10 +421,14 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 		}
 		results = append(results, email)
 	}
+	slices.SortStableFunc(results, func(a, b backend.Email) int { return b.Date.Compare(a.Date) })
+	if query.Limit > 0 && len(results) > int(query.Limit) {
+		results = results[:query.Limit]
+	}
 	return results, nil
 }
 
-// matchOpen returns the email metadata and a plain-text body slice for search.
+// matchOpen returns the email metadata and the text of all parts for search.
 func (p *Provider) matchOpen(msg *emaildir.Message) (backend.Email, string, error) {
 	rc, err := msg.Open()
 	if err != nil {
@@ -438,13 +446,23 @@ func (p *Provider) matchOpen(msg *emaildir.Message) (backend.Email, string, erro
 		email.IsRead = true
 	}
 
-	// Lightweight body read: only needed if query asks for it.
-	var body string
-	if b, err := io.ReadAll(entity.Body); err == nil {
-		body = string(b)
+	var body strings.Builder
+	mr := gomail.NewReader(entity)
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		contentType, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if kind, _, _ := strings.Cut(contentType, "/"); kind != "" && kind != "text" && kind != "message" {
+			continue
+		}
+		if data, err := io.ReadAll(part.Body); err == nil {
+			body.WriteString(charset.Decode(data, params["charset"]))
+		}
 	}
 
-	return email, body, nil
+	return email, body.String(), nil
 }
 
 // matchesQuery applies the parsed search filters to an email + body.
@@ -475,6 +493,12 @@ func matchesQuery(email backend.Email, body string, query backend.SearchQuery) b
 	}
 	if !containsCI(body, query.Body) {
 		return false
+	}
+	for _, term := range query.Text {
+		inTerm := func(s string) bool { return containsCI(s, term) }
+		if !inTerm(email.Subject) && !inTerm(email.From) && !inTerm(body) && !slices.ContainsFunc(email.To, inTerm) {
+			return false
+		}
 	}
 	if !query.Since.IsZero() && email.Date.Before(query.Since) {
 		return false
@@ -537,8 +561,8 @@ func hashUID(key string) uint32 {
 
 // headerToEmail converts a parsed message Header into a backend.Email.
 func headerToEmail(header *message.Header, key, accountID string) backend.Email {
-	from := header.Get("From")
-	subject := header.Get("Subject")
+	from := charset.DecodeHeader(header.Get("From"))
+	subject := charset.DecodeHeader(header.Get("Subject"))
 	dateStr := header.Get("Date")
 	messageID := header.Get("Message-ID")
 	inReplyTo := firstMessageID(header.Get("In-Reply-To"))
@@ -546,7 +570,7 @@ func headerToEmail(header *message.Header, key, accountID string) backend.Email 
 
 	var to []string
 	if toHeader := header.Get("To"); toHeader != "" {
-		if addrs, err := mail.ParseAddressList(toHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(toHeader); err == nil {
 			for _, addr := range addrs {
 				to = append(to, addr.Address)
 			}
@@ -555,7 +579,7 @@ func headerToEmail(header *message.Header, key, accountID string) backend.Email 
 
 	var replyTo []string
 	if replyToHeader := header.Get("Reply-To"); replyToHeader != "" {
-		if addrs, err := mail.ParseAddressList(replyToHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(replyToHeader); err == nil {
 			for _, addr := range addrs {
 				replyTo = append(replyTo, addr.Address)
 			}
@@ -567,14 +591,6 @@ func headerToEmail(header *message.Header, key, accountID string) backend.Email 
 		if parsed, err := mail.ParseDate(dateStr); err == nil {
 			date = parsed
 		}
-	}
-
-	dec := new(mime.WordDecoder)
-	if decoded, err := dec.DecodeHeader(subject); err == nil {
-		subject = decoded
-	}
-	if decoded, err := dec.DecodeHeader(from); err == nil {
-		from = decoded
 	}
 
 	return backend.Email{
@@ -635,7 +651,10 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 		}
 		partIdx++
 
-		contentType, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		contentType, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if contentType == "" {
+			contentType = "text/plain" // RFC 2045, section 5.2
+		}
 		disposition, dParams, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 
 		data, readErr := io.ReadAll(part.Body)
@@ -651,7 +670,7 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 				filename = cp["name"]
 			}
 			att := backend.Attachment{
-				Filename: filename,
+				Filename: charset.DecodeHeader(filename),
 				PartID:   fmt.Sprintf("%d", partIdx),
 				Data:     data,
 				MIMEType: contentType,
@@ -662,9 +681,9 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 			}
 			attachments = append(attachments, att)
 		case contentType == "text/html":
-			htmlBody = string(data)
+			htmlBody = charset.Decode(data, params["charset"])
 		case contentType == "text/plain" && bodyText == "":
-			bodyText = string(data)
+			bodyText = charset.Decode(data, params["charset"])
 		}
 	}
 
