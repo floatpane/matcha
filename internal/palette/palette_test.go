@@ -384,3 +384,21 @@ func TestOpenLinkOfferedOnlyForEmailsThatHaveLinks(t *testing.T) {
 		t.Fatalf("the palette's open link command = %+v, want one with hint o", c)
 	}
 }
+
+// The preview of an email stays open when the user goes to another folder,
+// where the same UID is another email.
+func TestExportUsesTheFolderOfTheEmail(t *testing.T) {
+	folders := tui.NewFolderInbox([]string{"Archive", "INBOX"}, nil)
+	for folder, want := range map[string]string{"Work": "Work", "": folders.GetCurrentFolder()} {
+		ev := tui.NewEmailView(fetcher.Email{UID: 7}, 0, 80, 24, tui.MailboxInbox, true)
+		ev.SetFolder(folder)
+		for _, c := range EmailExportCommands(ev, folders) {
+			if c.Title != "Open in browser" {
+				continue
+			}
+			if got := c.Action().(tui.OpenEmailInBrowserMsg).Folder; got != want {
+				t.Errorf("an email of folder %q is fetched from %q, want %q", folder, got, want)
+			}
+		}
+	}
+}
