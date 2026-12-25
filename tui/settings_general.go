@@ -29,7 +29,7 @@ func (m *Settings) buildGeneralOptions() []generalOption {
 		boolOption("settings_general.disable_images", m.cfg.DisableImages, "Start emails with images hidden. Remote images need per-message permission unless the option below is on."),
 		boolOption("settings_general.auto_load_remote_images", m.cfg.AutoLoadRemoteImages, "Load remote images without asking. Senders can see when you read their email."),
 		boolOption("settings_general.hide_tips", m.cfg.HideTips, "Hide helpful hints displayed at the bottom of the screen."),
-		boolOption("settings_general.disable_notifications", m.cfg.DisableNotifications, "Turn off desktop notifications for new mail."),
+		boolOption("settings_general.disable_notifications", m.cfg.DisableNotifications, "Turn off desktop notifications for new mail and emails that could not be sent."),
 		boolOption("settings_general.disable_daemon", !m.cfg.DisableDaemon, "Run a background daemon for push notifications and sync. Takes effect on restart."),
 		boolOption("settings_general.enable_split_pane", m.cfg.EnableSplitPane, "View inbox and email side-by-side."),
 		{labelKey: "settings_general.split_pane_orientation", value: getSplitPaneOrientationLabel(m.cfg.GetSplitPaneOrientation()), tip: "Lay the split pane out side-by-side or stacked."},

@@ -187,11 +187,6 @@ type Model struct {
 	quitting  bool
 	finalQuit tea.Cmd
 
-	// pendingDraftID is the draft to delete once an email sent without the
-	// daemon is confirmed; a failed send keeps it. The daemon deletes the
-	// draft of the emails it queues itself.
-	pendingDraftID string
-
 	badgeGen   int
 	badgeDirty bool
 
@@ -747,7 +742,11 @@ func (m *Model) handleDaemonEvent(event *daemonrpc.Event) []tea.Cmd {
 	case daemonrpc.EventSendFailed:
 		var ev daemonrpc.SendFailedEvent
 		if err := json.Unmarshal(event.Data, &ev); err == nil {
-			cmds = append(cmds, m.showErrorCmd(fmt.Sprintf("Email %q was not sent: %s", ev.Subject, ev.Error)))
+			cmds = append(cmds, m.showErrorCmd(fmt.Sprintf("Email %q was not sent and was kept in Drafts: %s", ev.Subject, ev.Error)))
+			if _, ok := m.current.(tui.Choice); ok {
+				// Built before the draft was saved, it may not list Drafts.
+				cmds = append(cmds, m.setChoiceMenu())
+			}
 		}
 	case daemonrpc.EventSyncComplete:
 		var ev daemonrpc.SyncCompleteEvent
@@ -890,23 +889,29 @@ func (m *Model) saveDraftOnQuit(composer *tui.Composer) {
 	}
 }
 
-func (m *Model) deleteDraftAfterSend(draftID string) {
-	if draftID != "" {
-		if err := config.DeleteDraft(draftID); err != nil {
-			log.Printf("Error deleting draft after send: %v", err)
+// sendWithDraft wraps sendCmd, which sends the email in draft: the draft is
+// saved first and stays until the email is sent, so that a failed send never
+// loses it. For the same reason an email that cannot be saved is not sent.
+func sendWithDraft(draft config.Draft, sendCmd tea.Cmd) tea.Cmd {
+	return func() tea.Msg {
+		if err := config.SaveDraft(draft); err != nil {
+			return tui.EmailResultMsg{Err: fmt.Errorf("could not save draft: %w", err)}
 		}
-	}
-}
-
-// finishDraftAfterSend deletes the draft of a message once it is sent.
-func (m *Model) finishDraftAfterSend() {
-	if id := m.pendingDraftID; id != "" {
-		m.pendingDraftID = ""
-		if m.quitAfterSend {
-			m.deleteDraftAfterSend(id) // the program is about to exit
-			return
+		result := sendCmd()
+		switch msg := result.(type) {
+		case tui.EmailResultMsg:
+			msg.InDrafts = true
+			return msg
+		case tui.EmailQueuedMsg:
+			// Without a job the email is already sent. The daemon deletes the
+			// drafts of the emails it queues.
+			if msg.JobID == "" {
+				if err := config.DeleteDraft(draft.ID); err != nil {
+					log.Printf("Error deleting draft after send: %v", err)
+				}
+			}
 		}
-		backgroundWrites.Go(func() { m.deleteDraftAfterSend(id) })
+		return result
 	}
 }
 
@@ -3062,20 +3067,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.plugins.CallSendHook(plugin.HookEmailSendBefore, msg.To, msg.Cc, msg.Subject, msg.AccountID)
 		}
 		m.previousModel = m.current
-		var draftID string
 		composer := getCurrentComposer(m.current)
 		if composer != nil {
-			draftID = composer.GetDraftID()
+			msg.DraftID = composer.GetDraftID()
 		}
 		// The send command waits for the service; starting it never blocks.
 		serviceCmd := m.ensureService()
+		sendCmd := send.SendEmailCmd(m.sendEmailDependencies(), msg)
+		if composer != nil {
+			sendCmd = sendWithDraft(composer.ToDraft(), sendCmd)
+		}
 		m.sendNotice = m.sendEmailNotice(msg)
-		m.pendingDraftID = draftID
-		msg.DraftID = draftID
 		m.current = m.newHomeMenu()
 		m.updateCurrentWindowSize()
 		backgroundWrites.Go(func() { m.saveContactsAfterSend(msg) })
-		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(composer, send.SendEmailCmd(m.sendEmailDependencies(), msg)))
+		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(composer, sendCmd))
 
 	case sendFinishedMsg:
 		delete(m.sendsInFlight, msg.id)
@@ -3109,15 +3115,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.pendingJobID = ""
 			m.sendNotice = ""
 			m.previousModel = nil
-			if msg.JobID == "" {
-				// Without the daemon the email was sent before it was
-				// reported, so its draft can go.
-				m.finishDraftAfterSend()
-			} else {
-				// The daemon deletes the draft once the email is sent; if it
-				// fails, the draft is what is left.
-				m.pendingDraftID = ""
-			}
 			if m.plugins != nil {
 				m.plugins.CallHook(plugin.HookEmailSendAfter)
 			}
@@ -3129,12 +3126,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	case undoFailedMsg:
 		m.sendNotice = ""
 		m.previousModel = nil
-		m.pendingDraftID = ""
 		return m, m.showErrorCmd("Could not undo: the email may have already been sent")
 
 	case tui.UndoSendMsg:
 		m.sendNotice = ""
-		m.pendingDraftID = ""
 		if m.previousModel != nil {
 			m.current = m.previousModel
 			m.previousModel = nil
@@ -3190,22 +3185,24 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.sendNotice = ""
 		if msg.Err != nil {
 			log.Printf("Failed to send email: %v", msg.Err)
+			failure := fmt.Sprintf("Failed to send: %v", msg.Err)
+			if msg.InDrafts {
+				failure = fmt.Sprintf("Failed to send, the email was kept in Drafts: %v", msg.Err)
+			}
 			// Bring the message back so nothing typed is lost.
 			_, wasPatchForm := m.previousModel.(*tui.PatchSend)
 			if getCurrentComposer(m.previousModel) != nil || wasPatchForm {
 				m.current = m.previousModel
 				m.previousModel = nil
-				m.pendingDraftID = ""
 				m.updateCurrentWindowSize()
-				return m, m.showErrorCmd(fmt.Sprintf("Failed to send: %v", msg.Err))
+				return m, m.showErrorCmd(failure)
 			}
 			m.previousModel = nil
-			return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(msg.Err.Error()))
+			return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(failure))
 		}
 		if m.pendingJobID == "" {
-			// Sent directly (no undo window): the draft is no longer needed.
+			// Sent directly (no undo window).
 			m.previousModel = nil
-			m.finishDraftAfterSend()
 		}
 		if msg.Warning != "" {
 			log.Printf("Email send warning: %s", msg.Warning)
