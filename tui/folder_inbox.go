@@ -670,17 +670,19 @@ func (m *FolderInbox) updateJumpOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Esc cancels the entire jump overlay
 				m.closeJumpOverlay()
 				return m, nil
-			default:
-				// All other keys go to the filter input
-				var cmd tea.Cmd
-				m.jumpFilterInput, cmd = m.jumpFilterInput.Update(msg)
-				// Apply filter after each keystroke
-				m.applyJumpFilter()
-				m.jumpTargetIdx = 0
-				return m, cmd
+			case "ctrl+v":
+				return m, PasteClipboard
 			}
 		}
-		return m, nil
+		// All other keys and pasted text go to the filter input
+		before := m.jumpFilterInput.Value()
+		var cmd tea.Cmd
+		m.jumpFilterInput, cmd = m.jumpFilterInput.Update(msg)
+		if m.jumpFilterInput.Value() != before {
+			m.applyJumpFilter()
+			m.jumpTargetIdx = 0
+		}
+		return m, cmd
 	}
 
 	// Filter input not focused - handle navigation
@@ -912,6 +914,9 @@ func (m *FolderInbox) GetCurrentFolder() string {
 func (m *FolderInbox) IsJumpFilterActive() bool {
 	return m.jumpingToFolder && m.jumpFilterInput.Focused()
 }
+
+// TakesText implements TextTaker.
+func (m *FolderInbox) TakesText() bool { return m.inbox.TakesText() || m.IsJumpFilterActive() }
 
 // HasSplitPreview reports whether the split preview pane is currently open.
 func (m *FolderInbox) HasSplitPreview() bool {

@@ -384,3 +384,14 @@ func TestOpenLinkOfferedOnlyForEmailsThatHaveLinks(t *testing.T) {
 		t.Fatalf("the palette's open link command = %+v, want one with hint o", c)
 	}
 }
+
+// TestPasteKeyIsAnsweredWithAPaste: the app would hand the input's own answer
+// to the view below the palette.
+func TestPasteKeyIsAnsweredWithAPaste(t *testing.T) {
+	p := New()
+	p.Open(nil, 80, 24)
+	answer := p.HandleKey(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})()
+	if _, ok := answer.(tea.PasteMsg); !ok {
+		t.Errorf("ctrl+v is answered with a %T", answer)
+	}
+}

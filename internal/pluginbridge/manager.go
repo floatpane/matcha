@@ -15,6 +15,7 @@ import (
 // Store is the interface required by the plugin bridge for marking read/unread
 // state and updating local email stores.
 type Store interface {
+	GetEmailByUIDAndAccount(uid uint32, accountID string) *fetcher.Email
 	MarkEmailAsReadInStores(uid uint32, accountID, folder string)
 	MarkEmailAsUnreadInStores(uid uint32, accountID, folder string)
 }
@@ -100,11 +101,19 @@ func (m *Manager) FlagCmds() []tea.Cmd {
 		if account == nil {
 			continue
 		}
+		// The mail screen lists its own copy of the emails.
+		listed := m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == op.Folder
 		if op.Read {
 			m.store.MarkEmailAsReadInStores(op.UID, op.AccountID, op.Folder)
+			if listed {
+				cmds = append(cmds, m.folderInbox.MarkEmailAsRead(op.UID, op.AccountID))
+			}
 			cmds = append(cmds, m.cmdBuilder.MarkEmailAsReadCmd(account, op.UID, op.AccountID, op.Folder))
 		} else {
 			m.store.MarkEmailAsUnreadInStores(op.UID, op.AccountID, op.Folder)
+			if listed {
+				m.folderInbox.GetInbox().MarkEmailAsUnread(op.UID, op.AccountID)
+			}
 			cmds = append(cmds, m.cmdBuilder.MarkEmailAsUnreadCmd(account, op.UID, op.AccountID, op.Folder))
 		}
 	}
@@ -188,7 +197,10 @@ func (m *Manager) HandleKeyBinding(msg tea.KeyPressMsg, current tea.Model, pendi
 			}
 		case *tui.EmailView:
 			email := v.GetEmail()
-			t := m.plugins.EmailToTable(email.UID, email.From, email.To, email.Subject, email.Date, email.IsRead, email.AccountID, "")
+			if stored := m.store.GetEmailByUIDAndAccount(email.UID, email.AccountID); stored != nil {
+				email.IsRead = stored.IsRead // may have changed since the email was opened
+			}
+			t := m.plugins.EmailToTable(email.UID, email.From, email.To, email.Subject, email.Date, email.IsRead, email.AccountID, v.GetFolder())
 			m.plugins.CallKeyBinding(binding, t)
 		case *tui.Composer:
 			L := m.plugins.LuaState()
@@ -212,16 +224,6 @@ func (m *Manager) HandleKeyBinding(msg tea.KeyPressMsg, current tea.Model, pendi
 		return tea.Batch(m.FlagCmds()...)
 	}
 	return nil
-}
-
-func (m *Manager) IsSearchOverlayOpen(current tea.Model) bool {
-	switch v := current.(type) {
-	case *tui.Inbox:
-		return v.IsSearchOverlayOpen()
-	case *tui.FolderInbox:
-		return v.GetInbox().IsSearchOverlayOpen()
-	}
-	return false
 }
 
 func (m *Manager) SyncKeyBindings(current tea.Model) {

@@ -64,6 +64,8 @@ func (p *Palette) HandleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		action := p.SelectedCmd()
 		return action
+	case "ctrl+v":
+		return tui.PasteClipboard
 	default:
 		return p.Update(msg)
 	}
