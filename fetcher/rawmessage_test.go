@@ -10,7 +10,7 @@ func TestParseRawMessageBounce(t *testing.T) {
 		"Content-Type: multipart/report; report-type=delivery-status; boundary=\"B\"\r\n\r\n" +
 		"This is a MIME-encapsulated message.\r\n\r\n--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHost not found\r\n\r\n" +
 		"--B\r\nContent-Type: message/global-delivery-status\r\n\r\nAction: failed\r\n\r\n--B--\r\n"
-	body, mt := parseRawMessage([]byte(raw))
+	body, mt, _ := readRawMessage([]byte(raw))
 	if mt != mimeTextPlain || !strings.Contains(body, "Host not found") {
 		t.Fatalf("got %q %q", mt, body)
 	}

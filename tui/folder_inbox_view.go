@@ -271,7 +271,7 @@ func (m *FolderInbox) renderSidebar(hovered folderTarget) string {
 // otherwise) and the unread count flush right, in the accent on the active
 // folder's row.
 func (m *FolderInbox) renderFolderRow(folder string, width int, active, hovered bool) string {
-	unread := m.unread[folder]
+	unread := m.unreadIn(folder)
 	nameStyle, countStyle := inboxStyles.folderRead, inboxStyles.folderCount
 	switch {
 	case active:
@@ -916,10 +916,9 @@ func (m *FolderInbox) renderWithJumpOverlay(content string) string {
 		m.jumpFilterInput.SetWidth(max(10, min(40, m.width-12)))
 		head = []string{m.jumpFilterInput.View()}
 	}
-	indices := m.getJumpList()
-	names := make([]string, len(indices))
-	for i, folderIdx := range indices {
-		names[i] = m.formatFolderName(m.folders[folderIdx])
+	names := m.jumpNames()
+	for i, folder := range names {
+		names[i] = m.formatFolderName(folder)
 	}
 	return m.renderOverlayList(content, overlayList{
 		title:    overlayTitle(t("folder_inbox.jump_to_folder")),

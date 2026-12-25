@@ -396,6 +396,7 @@
       "archive": "Archivar",
       "help": "r: responder • f: reenviar • d: eliminar • a: archivar • esc: atrás",
       "no_subject": "(sin asunto)",
+      "no_text": "(sin texto)",
       "encrypted": "cifrado",
       "verified": "verificado",
       "untrusted": "no confiable",

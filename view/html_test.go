@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/clib"
 )
 
@@ -51,7 +52,7 @@ func TestRemoteImagesRequireOptInWhileInlineImagesRender(t *testing.T) {
 	t.Cleanup(func() { remoteImageClient = previousClient })
 
 	body := `<img src="cid:logo" alt="embedded"><img src="http://images.example/pixel.png" alt="remote">`
-	inline := []InlineImage{{CID: "logo", Base64: pngBase64}}
+	inline := []InlineImage{{CID: "logo", Data: pngData}}
 	style := lipgloss.NewStyle()
 	_, placements, err := ProcessBodyWithInline(body, BodyMIMETypeHTML, inline, style, style, style, false)
 	if err != nil {
@@ -1305,6 +1306,31 @@ func TestProcessBodyInlineFormatting(t *testing.T) {
 				t.Errorf("processed body missing %q\nGot: %q", tt.want, clean)
 			}
 		})
+	}
+}
+
+// TestSpacesAroundInlineText: a space after a link used to get lost, which ran
+// it into the next word and made the word part of a plain web address.
+func TestSpacesAroundInlineText(t *testing.T) {
+	t.Setenv("TERM", "xterm")
+	t.Setenv("TERM_PROGRAM", "")
+	style := lipgloss.NewStyle()
+	for _, tt := range []struct{ input, mimeType, want string }{
+		{"See https://a.example/b and more", BodyMIMETypePlain, "See <https://a.example/b> and more"},
+		{"<p>See <a href='https://a.example'>this</a> and more</p>", BodyMIMETypeHTML, "See this <https://a.example> and more"},
+		{"<p>See <a href='https://a.example'>this</a>, or not</p>", BodyMIMETypeHTML, "See this <https://a.example>, or not"},
+		{"<p><a href='https://a.example'>this </a>and more</p>", BodyMIMETypeHTML, "this <https://a.example> and more"},
+		{"<p><span><a href='https://a.example'>one</a></span>\n<a href='https://b.example'>two</a></p>", BodyMIMETypeHTML, "one <https://a.example> two <https://b.example>"},
+		{"<p>a <span><b>bold</b></span> word, x<u>y</u>z</p>", BodyMIMETypeHTML, "a bold word, xyz"},
+		{"<p><b>bold</b></p> <p>next</p>", BodyMIMETypeHTML, "bold\n\nnext"},
+	} {
+		body, _, err := ProcessBody(tt.input, tt.mimeType, style, style, style, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(ansi.Strip(body)); got != tt.want {
+			t.Errorf("%q shows %q, want %q", tt.input, got, tt.want)
+		}
 	}
 }
 

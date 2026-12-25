@@ -393,6 +393,7 @@
       "archive": "アーカイブ",
       "help": "r: 返信 • f: 転送 • d: 削除 • a: アーカイブ • esc: 戻る",
       "no_subject": "(件名なし)",
+      "no_text": "(本文なし)",
       "encrypted": "暗号化済み",
       "verified": "検証済み",
       "untrusted": "信頼できない",
