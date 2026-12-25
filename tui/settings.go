@@ -73,6 +73,7 @@ type Settings struct {
 	pgpPublicKeyInput  textinput.Model
 	pgpPrivateKeyInput textinput.Model
 	pgpKeySource       string // "file" or "yubikey"
+	smimeSign, pgpSign bool   // the form's Sign By Default switches
 	pgpPINInput        textinput.Model
 
 	// Encryption fields
