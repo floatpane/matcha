@@ -31,12 +31,9 @@ import (
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-pgpmail"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/charset"
 	"github.com/floatpane/matcha/internal/loglevel"
 	"github.com/floatpane/matcha/pgp"
-	"golang.org/x/text/encoding"
-	"golang.org/x/text/encoding/ianaindex"
-	"golang.org/x/text/encoding/unicode"
-	"golang.org/x/text/transform"
 )
 
 // debugIMAPFile holds a single shared file handle for IMAP debug logging,
@@ -134,9 +131,15 @@ type Folder struct {
 func formatAddress(addr imap.Address) string {
 	email := addr.Addr()
 	if addr.Name != "" {
-		return decodeHeader(addr.Name) + " <" + email + ">"
+		return envelopeText(addr.Name) + " <" + email + ">"
 	}
 	return email
+}
+
+// envelopeText returns a subject or name of an envelope as UTF-8. Its encoded
+// words are decoded already, but raw 8-bit text is still as sent.
+func envelopeText(s string) string {
+	return charset.Decode([]byte(s), "")
 }
 
 func hasSeenFlag(flags []imap.Flag) bool {
@@ -232,87 +235,6 @@ func firstEnvelopeInReplyTo(values []string) string {
 	return values[0]
 }
 
-func decodePart(reader io.Reader, header mail.PartHeader) (string, error) {
-	contentType := header.Get("Content-Type")
-	mediaType, params, parseErr := mime.ParseMediaType(contentType)
-
-	charset := "utf-8"
-	if parseErr != nil {
-		charset = bestEffortCharset(contentType)
-	} else if params["charset"] != "" {
-		charset = strings.ToLower(params["charset"])
-	}
-
-	decodedBody, err := decodeReaderWithCharset(reader, charset)
-	if err != nil {
-		return "", err
-	}
-
-	if parseErr == nil && strings.HasPrefix(mediaType, "multipart/") {
-		return "[This is a multipart message]", nil
-	}
-
-	return string(decodedBody), nil
-}
-
-func decodeReaderWithCharset(reader io.Reader, charset string) ([]byte, error) {
-	enc := lookupCharsetEncoding(charset)
-	transformReader := transform.NewReader(reader, enc.NewDecoder())
-	return io.ReadAll(transformReader)
-}
-
-// DecodeCharset converts text in the named charset to UTF-8 the same way
-// message bodies are decoded. An unknown charset is read as UTF-8.
-func DecodeCharset(data []byte, charset string) ([]byte, error) {
-	return decodeReaderWithCharset(bytes.NewReader(data), strings.ToLower(charset))
-}
-
-// lookupCharsetEncoding resolves a charset name, falling back to UTF-8.
-func lookupCharsetEncoding(charset string) encoding.Encoding {
-	if enc, err := ianaindex.IANA.Encoding(charset); err == nil && enc != nil {
-		return enc
-	}
-	if enc, err := ianaindex.IANA.Encoding("utf-8"); err == nil && enc != nil {
-		return enc
-	}
-	return unicode.UTF8
-}
-
-func bestEffortCharset(contentType string) string {
-	for param := range strings.SplitSeq(contentType, ";") {
-		key, value, found := strings.Cut(param, "=")
-		if !found || !strings.EqualFold(strings.TrimSpace(key), "charset") {
-			continue
-		}
-
-		value = strings.Trim(strings.TrimSpace(value), `"`)
-		if value != "" {
-			return strings.ToLower(value)
-		}
-	}
-
-	return "utf-8"
-}
-
-func decodeHeader(header string) string {
-	dec := new(mime.WordDecoder)
-	dec.CharsetReader = func(charset string, input io.Reader) (io.Reader, error) {
-		enc, err := ianaindex.IANA.Encoding(charset)
-		if err != nil {
-			return nil, err
-		}
-		if enc == nil {
-			return nil, fmt.Errorf("fetcher: no encoding implementation for charset %q", charset)
-		}
-		return transform.NewReader(input, enc.NewDecoder()), nil
-	}
-	decoded, err := dec.DecodeHeader(header)
-	if err != nil {
-		return header
-	}
-	return decoded
-}
-
 func decodeAttachmentData(rawBytes []byte, encoding string) ([]byte, error) {
 	switch strings.ToLower(encoding) {
 	case "base64":
@@ -345,16 +267,16 @@ func parseRawMessage(rawBytes []byte) (body, mimeType string) {
 		if err != nil {
 			break
 		}
-		cType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		cType, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 		b, readErr := io.ReadAll(p.Body)
 		if readErr != nil {
 			continue
 		}
 		if cType == mimeTextHTML {
-			return string(b), mimeTextHTML
+			return charset.Decode(b, params["charset"]), mimeTextHTML
 		}
 		if cType == mimeTextPlain && body == "" {
-			body = string(b)
+			body = charset.Decode(b, params["charset"])
 			mimeType = mimeTextPlain
 		}
 	}
@@ -464,6 +386,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	addr := fmt.Sprintf("%s:%d", imapServer, imapPort)
 
 	options := &imapclient.Options{
+		WordDecoder: charset.WordDecoder,
 		TLSConfig: &tls.Config{
 			ServerName:         imapServer,
 			InsecureSkipVerify: account.Insecure, //nolint:gosec
@@ -750,7 +673,7 @@ func filterAndBuildBatchEmails(batchMsgs []*imapclient.FetchMessageBuffer, fetch
 			From:       fromAddr,
 			To:         toAddrList,
 			ReplyTo:    replyToAddrList,
-			Subject:    decodeHeader(msg.Envelope.Subject),
+			Subject:    envelopeText(msg.Envelope.Subject),
 			Date:       msg.Envelope.Date,
 			IsRead:     hasSeenFlag(msg.Flags),
 			MessageID:  msg.Envelope.MessageID,
@@ -920,8 +843,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		senderEmail = from[0].Addr()
 	}
 
-	var plainPartID, plainPartEncoding string
-	var htmlPartID, htmlPartEncoding string
+	var plainPartID, plainPartEncoding, plainPartCharset string
+	var htmlPartID, htmlPartEncoding, htmlPartCharset string
 	var attachments []Attachment
 	var extractedBody string // Used if we intercept and decrypt a payload
 	// MIME type of extractedBody. Set alongside every assignment to extractedBody
@@ -962,11 +885,13 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				if htmlPartID == "" {
 					htmlPartID = partID
 					htmlPartEncoding = part.Encoding
+					htmlPartCharset = part.Params["charset"]
 				}
 			case "plain":
 				if plainPartID == "" {
 					plainPartID = partID
 					plainPartEncoding = part.Encoding
+					plainPartCharset = part.Params["charset"]
 				}
 			}
 		}
@@ -1098,7 +1023,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 								if err != nil {
 									break
 								}
-								cType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+								cType, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 								disp, dParams, _ := mime.ParseMediaType(p.Header.Get("Content-Disposition"))
 								b, readErr := io.ReadAll(p.Body) // Auto-decodes quoted-printable/base64
 								if readErr != nil {
@@ -1113,15 +1038,15 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 										fn = cp["name"]
 									}
 									attachments = append(attachments, Attachment{
-										Filename: fn, Data: b, MIMEType: cType, Inline: disp == "inline",
+										Filename: charset.DecodeHeader(fn), Data: b, MIMEType: cType, Inline: disp == "inline",
 									})
 								} else {
 									if cType == mimeTextHTML {
-										extractedBody = string(b)
+										extractedBody = charset.Decode(b, params["charset"])
 										extractedBodyMIMEType = mimeTextHTML
 										htmlPartID = partExtracted // Skip IMAP fetch
 									} else if cType == mimeTextPlain && extractedBody == "" {
-										extractedBody = string(b)
+										extractedBody = charset.Decode(b, params["charset"])
 										extractedBodyMIMEType = mimeTextPlain
 										plainPartID = partExtracted
 									}
@@ -1261,15 +1186,15 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 							}
 
 							if h, ok := p.Header.(*mail.InlineHeader); ok {
-								ct, _, _ := h.ContentType()
+								ct, params, _ := h.ContentType()
 								if strings.HasPrefix(ct, mimeTextHTML) {
 									body, _ := io.ReadAll(p.Body)
-									extractedBody = string(body)
+									extractedBody = charset.Decode(body, params["charset"])
 									extractedBodyMIMEType = mimeTextHTML
 									htmlPartID = "decrypted"
 								} else if strings.HasPrefix(ct, mimeTextPlain) && extractedBody == "" {
 									body, _ := io.ReadAll(p.Body)
-									extractedBody = string(body)
+									extractedBody = charset.Decode(body, params["charset"])
 									extractedBodyMIMEType = mimeTextPlain
 									plainPartID = "decrypted"
 								}
@@ -1405,13 +1330,16 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	var bodyMIMEType string
 	textPartID := ""
 	textPartEncoding := ""
+	textPartCharset := ""
 	if htmlPartID != "" {
 		textPartID = htmlPartID
 		textPartEncoding = htmlPartEncoding
+		textPartCharset = htmlPartCharset
 		bodyMIMEType = mimeTextHTML
 	} else if plainPartID != "" {
 		textPartID = plainPartID
 		textPartEncoding = plainPartEncoding
+		textPartCharset = plainPartCharset
 		bodyMIMEType = mimeTextPlain
 	}
 	if os.Getenv("DEBUG_KITTY_IMAGES") != "" {
@@ -1449,10 +1377,9 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			if buf := msgs[0].FindBodySection(section); buf != nil {
 				// Use the encoding from BodyStructure to decode
 				if decoded, err := decodeAttachmentData(buf, textPartEncoding); err == nil {
-					body = string(decoded)
-				} else {
-					body = string(buf)
+					buf = decoded
 				}
+				body = charset.Decode(buf, textPartCharset)
 			}
 		}
 	}
@@ -2082,7 +2009,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 			UID:        uint32(msg.UID),
 			From:       fromAddr,
 			To:         toAddrList,
-			Subject:    decodeHeader(msg.Envelope.Subject),
+			Subject:    envelopeText(msg.Envelope.Subject),
 			Date:       msg.Envelope.Date,
 			IsRead:     hasSeenFlag(msg.Flags),
 			MessageID:  msg.Envelope.MessageID,
@@ -2355,7 +2282,7 @@ func parseDigest(raw []byte) (body string, atts []Attachment, ok bool) {
 		if err != nil {
 			break
 		}
-		cType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		cType, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 
 		// RFC 2046 §5.1.5: parts inside multipart/digest default to message/rfc822
 		// when no Content-Type header is present.
@@ -2371,7 +2298,7 @@ func parseDigest(raw []byte) (body string, atts []Attachment, ok bool) {
 
 		if strings.EqualFold(cType, "text/plain") {
 			if decoded, err := io.ReadAll(p.Body); err == nil {
-				prelude = append(prelude, string(decoded))
+				prelude = append(prelude, charset.Decode(decoded, params["charset"]))
 			}
 		}
 	}
@@ -2398,13 +2325,11 @@ func parseRFC822Part(r io.Reader) (string, []Attachment) {
 	}
 
 	var from, subject, date string
-	if v, err := mr.Header.Subject(); err == nil {
-		subject = v
-	}
+	subject = charset.DecodeHeader(mr.Header.Get("Subject"))
 	if v, err := mr.Header.Date(); err == nil {
 		date = v.Format(time.RFC1123Z)
 	}
-	from = decodeHeader(mr.Header.Get("From"))
+	from = charset.DecodeHeader(mr.Header.Get("From"))
 
 	var body string
 	var htmlBody string
@@ -2420,7 +2345,7 @@ func parseRFC822Part(r io.Reader) (string, []Attachment) {
 		switch {
 		case strings.EqualFold(cType, "text/plain") && body == "":
 			b, _ := io.ReadAll(p.Body)
-			body = string(b)
+			body = charset.Decode(b, cParams["charset"])
 		case strings.EqualFold(cType, "text/html") && htmlBody == "":
 			b, _ := io.ReadAll(p.Body)
 			htmlBody = string(b)
@@ -2434,7 +2359,7 @@ func parseRFC822Part(r io.Reader) (string, []Attachment) {
 			if fn != "" {
 				data, _ := io.ReadAll(p.Body)
 				atts = append(atts, Attachment{
-					Filename: fn,
+					Filename: charset.DecodeHeader(fn),
 					MIMEType: cType,
 					Data:     data,
 				})
