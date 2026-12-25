@@ -1017,9 +1017,11 @@ func LoadConfig() (*Config, error) {
 		config.Accounts = append(config.Accounts, acc)
 	}
 
-	if config.onDisk, err = encodeConfig(&config, config.Accounts, secureMode || needsMigration); err != nil {
+	onDisk, err := encodeConfig(&config, config.Accounts, secureMode || needsMigration)
+	if err != nil {
 		return nil, err
 	}
+	config.onDisk = onDisk
 	if needsMigration {
 		migrateConfig(&config)
 	}
