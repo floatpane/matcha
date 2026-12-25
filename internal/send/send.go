@@ -328,7 +328,7 @@ func RunSendCLI(args []string, exitFn func(int)) {
 		emailBody = string(data)
 	}
 
-	cfg, err := config.LoadConfig()
+	cfg, err := config.LoadConfigWithoutPasswords()
 	if err != nil {
 		log.Printf("Error loading config: %v", err)
 		exitFn(1)
@@ -346,6 +346,7 @@ func RunSendCLI(args []string, exitFn func(int)) {
 		exitFn(1)
 		return
 	}
+	account.LoadPasswords()
 
 	if !IsFlagSet(fs, "sign-smime") {
 		*signSMIME = account.SMIMESignByDefault

@@ -36,6 +36,8 @@ func fillAll(t *testing.T, v reflect.Value) {
 			continue
 		case "PassCmd":
 			continue // would be executed by LoadConfig
+		case "PasswordsPending":
+			continue // never set in what LoadConfig returns
 		}
 		switch f.Kind() {
 		case reflect.String:

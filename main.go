@@ -200,7 +200,7 @@ func runSubcommand(args []string) {
 		cliutil.Exit(0)
 	case "marketplace":
 		_, _ = setupLogging(false)
-		if cfg, err := config.LoadConfig(); err == nil {
+		if cfg, err := config.LoadConfigWithoutPasswords(); err == nil {
 			config.MouseEnabled = cfg.MouseEnabled
 			if cfg.Theme != "" {
 				theme.SetTheme(cfg.Theme)

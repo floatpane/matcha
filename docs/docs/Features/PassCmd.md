@@ -26,6 +26,8 @@ Add `pass_cmd` to an account in `~/.config/matcha/config.json`:
 
 Matcha runs the command via `sh -c` at startup and uses its stdout (trailing newlines stripped) as the password. The password is never written to `config.json` or the OS keyring.
 
+On the command line, `matcha list`, `matcha send` and the like run it only for the account they use, or not at all when the daemon does the work.
+
 ## Examples
 
 ### pass / gopass

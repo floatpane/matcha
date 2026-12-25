@@ -62,7 +62,7 @@ func RunSendPatch(args []string) error {
 	}
 
 	// Load config to get the sending account
-	cfg, err := config.LoadConfig()
+	cfg, err := config.LoadConfigWithoutPasswords()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
@@ -126,6 +126,7 @@ func RunSendPatch(args []string) error {
 	}
 
 	// Send via SMTP
+	account.LoadPasswords()
 	if err := sender.DeliverRaw(account, recipients, rawPatch); err != nil {
 		return fmt.Errorf("failed to send patch: %w", err)
 	}

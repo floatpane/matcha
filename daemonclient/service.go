@@ -685,6 +685,7 @@ func (s *directService) getProvider(accountID string) (backend.Provider, error) 
 
 	// Build outside the lock (may hit the network), bound to a private copy
 	// of the account.
+	acct.LoadPasswords()
 	created, err := backend.New(&acct)
 	if err != nil {
 		return nil, &daemonrpc.Error{Code: daemonrpc.ErrCodeInternal, Message: "create provider for " + acct.Email + ": " + err.Error()}
@@ -848,6 +849,7 @@ func (s *directService) QueueEmail(accountID string, to, cc, bcc []string, subje
 		return "", fmt.Errorf("no account for %s", accountID)
 	}
 	acct := &acctCopy
+	acct.LoadPasswords()
 
 	var rawMsg []byte
 	if len(prebuiltRaw) > 0 {
