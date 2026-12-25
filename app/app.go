@@ -1192,62 +1192,54 @@ func (m *Model) updateConfigFromCredentials(msg tui.Credentials) {
 	}
 
 	if login, ok := m.current.(*tui.Login); ok && login.IsEditMode() {
-		existingID := login.GetAccountID()
-		account := buildAccount(existingID, msg, fetchEmails[0])
-		for i, acc := range m.config.Accounts {
-			if acc.ID == existingID {
-				account.SMIMECert = acc.SMIMECert
-				account.SMIMEKey = acc.SMIMEKey
-				account.SMIMESignByDefault = acc.SMIMESignByDefault
-				if account.Password == "" {
-					account.Password = acc.Password
-				}
-				if account.SMTPPassword == "" {
-					account.SMTPPassword = acc.SMTPPassword
-				}
-				m.config.Accounts[i] = account
-				break
-			}
+		if account := m.config.GetAccountByID(login.GetAccountID()); account != nil {
+			applyCredentials(account, msg, fetchEmails[0])
 		}
 	} else {
 		for _, fe := range fetchEmails {
-			account := buildAccount(uuid.New().String(), msg, fe)
+			account := config.Account{ID: uuid.New().String(), SC: &config.SessionCache{}}
+			applyCredentials(&account, msg, fe)
 			m.config.AddAccount(account)
 		}
 	}
 }
 
-func buildAccount(id string, msg tui.Credentials, fetchEmail string) config.Account {
-	account := config.Account{
-		ID:              id,
-		Name:            msg.Name,
-		Email:           msg.Host,
-		Password:        msg.Password,
-		SMTPUsername:    msg.SMTPUsername,
-		SMTPPassword:    msg.SMTPPassword,
-		ServiceProvider: msg.Provider,
-		FetchEmail:      fetchEmail,
-		SendAsEmail:     msg.SendAsEmail,
-		CatchAll:        msg.CatchAll,
-		AuthMethod:      msg.AuthMethod,
-		Protocol:        msg.Protocol,
-		Insecure:        msg.Insecure,
-		JMAPEndpoint:    msg.JMAPEndpoint,
-		POP3Server:      msg.POP3Server,
-		POP3Port:        msg.POP3Port,
-		MaildirPath:     msg.MaildirPath,
-		SC:              &config.SessionCache{},
+// applyCredentials sets what the sign-in form asked for and nothing else, so
+// that editing an account keeps the settings the form does not show.
+func applyCredentials(account *config.Account, msg tui.Credentials, fetchEmail string) {
+	account.Name = msg.Name
+	account.Email = msg.Host
+	account.SMTPUsername = msg.SMTPUsername
+	account.ServiceProvider = msg.Provider
+	account.FetchEmail = cmp.Or(fetchEmail, msg.Host)
+	account.SendAsEmail = msg.SendAsEmail
+	account.CatchAll = msg.CatchAll
+	account.AuthMethod = msg.AuthMethod
+	account.Protocol = msg.Protocol
+	account.JMAPEndpoint = msg.JMAPEndpoint
+	account.MaildirPath = msg.MaildirPath
+	if msg.Protocol == "pop3" {
+		account.POP3Server = msg.POP3Server
+		account.POP3Port = msg.POP3Port
 	}
-	if msg.Provider == "custom" || msg.Protocol == "pop3" {
+	if msg.Provider == "custom" {
 		account.IMAPServer = msg.IMAPServer
 		account.IMAPPort = msg.IMAPPort
+	}
+	if msg.Provider == "custom" || msg.Protocol == "pop3" {
 		account.SMTPServer = msg.SMTPServer
 		account.SMTPPort = msg.SMTPPort
+		account.Insecure = msg.Insecure
 	}
-	if account.FetchEmail == "" && account.Email != "" {
-		account.FetchEmail = account.Email
+	// The form never shows the passwords: blank keeps them. A typed one takes
+	// the place of pass_cmd, whose password is used for SMTP as well.
+	if msg.Password != "" {
+		account.Password = msg.Password
+		account.PassCmd = ""
 	}
-	return account
+	if msg.SMTPPassword != "" && account.PassCmd == "" {
+		account.SMTPPassword = msg.SMTPPassword
+	}
 }
 
 func (m *Model) SetPasswordPrompt() {
@@ -1778,8 +1770,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		} else {
 			m.current = m.newHomeMenu()
 		}
+		if msg.SMTPPassword != "" && lastAccount.PassCmd != "" {
+			cmd = m.showErrorCmd("The SMTP password was not saved: this account uses pass_cmd")
+		}
 		m.updateCurrentWindowSize()
-		return m, m.current.Init()
+		return m, tea.Batch(m.current.Init(), cmd)
 
 	case tui.GoToInboxMsg:
 		if m.config == nil || !m.config.HasAccounts() {
