@@ -119,6 +119,17 @@ func TestEntityToEmail_To(t *testing.T) {
 	}
 }
 
+func TestEntityToEmail_ToIncludesCc(t *testing.T) {
+	var header message.Header
+	header.Set("To", "me@example.com")
+	header.Set("Cc", "Bob <bob@example.com>, carol@example.com")
+
+	email := entityToEmail(&header, pop3client.MessageID{ID: 1, UID: "test-uid"}, "test-account")
+	if want := []string{"me@example.com", "bob@example.com", "carol@example.com"}; !slices.Equal(email.To, want) {
+		t.Errorf("To = %q, want %q", email.To, want)
+	}
+}
+
 func TestSearchNotSupported(t *testing.T) {
 	p := &Provider{}
 	_, err := p.Search(context.Background(), "INBOX", backend.SearchQuery{Raw: "subject:test"})

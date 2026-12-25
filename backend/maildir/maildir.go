@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/mail"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/charset"
+	"github.com/floatpane/matcha/internal/loglevel"
 )
 
 const inboxFolder = "INBOX"
@@ -47,8 +49,8 @@ func init() {
 //   - Maildir++ (dovecot style): the root itself is INBOX (has cur/new/tmp),
 //     and subfolders are sibling directories prefixed with "." (e.g. ".Sent").
 //   - Nested (mbsync/isync/fastmail style): the root contains one directory
-//     per folder, each holding its own cur/new/tmp. INBOX is the child
-//     directory named "INBOX".
+//     per folder, each holding its own cur/new/tmp and any subfolders. INBOX
+//     is the child directory named "INBOX", in upper or lower case.
 //
 // The layout is auto-detected at New() time by probing for `<root>/cur`.
 type Provider struct {
@@ -91,20 +93,33 @@ func New(account *config.Account) (*Provider, error) {
 
 // dirForFolder resolves a logical folder name to the on-disk Maildir directory.
 // Maildir++ layout: "" and "INBOX" map to the root; other names become
-// ".Sub.Folder" siblings. Nested layout: every folder is a child directory
-// named verbatim, with "/" preserved as a path separator.
+// ".Sub.Folder" siblings. Nested layout: every folder but INBOX is a child
+// directory named verbatim, with "/" preserved as a path separator.
 func (p *Provider) dirForFolder(folder string) emaildir.Dir {
 	if p.nested {
-		if folder == "" {
-			folder = inboxFolder
+		first, rest, _ := strings.Cut(folder, "/")
+		if first == "" || first == inboxFolder {
+			first = p.inboxDir()
 		}
-		return emaildir.Dir(filepath.Join(p.root, filepath.FromSlash(folder)))
+		return emaildir.Dir(filepath.Join(p.root, first, filepath.FromSlash(rest)))
 	}
 	if folder == "" || strings.EqualFold(folder, inboxFolder) {
 		return emaildir.Dir(p.root)
 	}
 	subdir := "." + strings.ReplaceAll(folder, "/", ".")
 	return emaildir.Dir(filepath.Join(p.root, subdir))
+}
+
+// inboxDir returns the name of the INBOX directory in the nested layout.
+// mbsync setups often call it "Inbox".
+func (p *Provider) inboxDir() string {
+	entries, _ := os.ReadDir(p.root)
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), inboxFolder) {
+			return entry.Name()
+		}
+	}
+	return inboxFolder
 }
 
 // archiveDir returns the on-disk path of the Archive folder for the active
@@ -116,39 +131,16 @@ func (p *Provider) archiveDir() string {
 	return filepath.Join(p.root, ".Archive")
 }
 
-// FetchFolders returns INBOX plus any subfolders found at the root, using
-// whichever on-disk layout the provider detected.
+// FetchFolders returns INBOX plus any other folders, using whichever on-disk
+// layout the provider detected.
 func (p *Provider) FetchFolders(_ context.Context) ([]backend.Folder, error) {
+	if p.nested {
+		return p.nestedFolders()
+	}
+
 	entries, err := os.ReadDir(p.root)
 	if err != nil {
 		return nil, fmt.Errorf("maildir read root: %w", err)
-	}
-
-	if p.nested {
-		var folders []backend.Folder
-		seenInbox := false
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			if name == "." || name == ".." {
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(p.root, name, "cur")); err != nil {
-				continue
-			}
-			if strings.EqualFold(name, inboxFolder) {
-				seenInbox = true
-				folders = append([]backend.Folder{{Name: inboxFolder, Delimiter: "/"}}, folders...)
-				continue
-			}
-			folders = append(folders, backend.Folder{Name: name, Delimiter: "/"})
-		}
-		if !seenInbox {
-			folders = append([]backend.Folder{{Name: inboxFolder, Delimiter: "/"}}, folders...)
-		}
-		return folders, nil
 	}
 
 	folders := []backend.Folder{{Name: inboxFolder, Delimiter: "/"}}
@@ -169,6 +161,61 @@ func (p *Provider) FetchFolders(_ context.Context) ([]backend.Folder, error) {
 	return folders, nil
 }
 
+// nestedFolders returns INBOX plus every directory below the root, at any
+// depth, that has a cur/.
+func (p *Provider) nestedFolders() ([]backend.Folder, error) {
+	folders := []backend.Folder{{Name: inboxFolder, Delimiter: "/"}}
+	inbox := p.inboxDir()
+	root := os.DirFS(p.root)
+	err := fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case name == ".":
+			return err
+		case err != nil:
+			return fs.SkipDir // unreadable, which must not hide the other folders
+		case !entry.IsDir():
+			return nil
+		}
+		if _, err := fs.Stat(root, name+"/cur"); err != nil {
+			// Do not read all the mail, nor hidden directories such as .notmuch.
+			if base := entry.Name(); base == "cur" || base == "new" || base == "tmp" || strings.HasPrefix(base, ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if name == inbox {
+			return nil
+		}
+		if sub, ok := strings.CutPrefix(name, inbox+"/"); ok {
+			name = inboxFolder + "/" + sub
+		}
+		folders = append(folders, backend.Folder{Name: name, Delimiter: "/"})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("maildir read root: %w", err)
+	}
+	return folders, nil
+}
+
+// messages returns the messages in dir, except those marked as trashed. Files
+// with names go-maildir cannot read are skipped, unless there is nothing else.
+func messages(dir emaildir.Dir) ([]*emaildir.Message, error) {
+	msgs, err := dir.Messages()
+	var badName *emaildir.MailfileError
+	var badFlags *emaildir.FlagError
+	if len(msgs) > 0 && (errors.As(err, &badName) || errors.As(err, &badFlags)) {
+		loglevel.Debugf("maildir: skipped files in %s: %v", dir, err)
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(msgs, func(m *emaildir.Message) bool {
+		return slices.Contains(m.Flags(), emaildir.FlagTrashed)
+	}), nil
+}
+
 // FetchEmails returns messages from the folder, newest first. Any messages
 // sitting in new/ are first promoted to cur/ (same semantics as mutt opening
 // a Maildir): they remain unread (no Seen flag) but become trackable.
@@ -177,7 +224,7 @@ func (p *Provider) FetchEmails(_ context.Context, folder string, limit, offset u
 	if _, err := dir.Unseen(); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("maildir promote new/: %w", err)
 	}
-	msgs, err := dir.Messages()
+	msgs, err := messages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("maildir messages: %w", err)
 	}
@@ -399,7 +446,7 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 	if _, err := dir.Unseen(); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("maildir promote new/: %w", err)
 	}
-	msgs, err := dir.Messages()
+	msgs, err := messages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("maildir messages: %w", err)
 	}
@@ -534,7 +581,7 @@ func (p *Provider) Capabilities() backend.Capabilities {
 // findMessageByUID locates a Maildir message by its UID hash.
 func (p *Provider) findMessageByUID(folder string, uid uint32) (*emaildir.Message, error) {
 	dir := p.dirForFolder(folder)
-	msgs, err := dir.Messages()
+	msgs, err := messages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("maildir messages: %w", err)
 	}
@@ -569,7 +616,7 @@ func headerToEmail(header *message.Header, key, accountID string) backend.Email 
 	references := messageIDList(header.Get("References"))
 
 	var to []string
-	if toHeader := header.Get("To"); toHeader != "" {
+	for _, toHeader := range []string{header.Get("To"), header.Get("Cc")} {
 		if addrs, err := charset.ParseAddressList(toHeader); err == nil {
 			for _, addr := range addrs {
 				to = append(to, addr.Address)
