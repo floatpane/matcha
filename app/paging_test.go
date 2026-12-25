@@ -47,7 +47,7 @@ func loading(m *Model) bool {
 	return strings.Contains(ansi.Strip(m.View().Content), "Loading emails")
 }
 
-func press(key rune) tea.Msg { return tea.KeyPressMsg{Code: key, Text: string(key)} }
+func runeKey(key rune) tea.Msg { return tea.KeyPressMsg{Code: key, Text: string(key)} }
 
 // TestSyncedFolderAsksForNoOlderPages: a sync lists all of a folder. The app
 // used to ask for the page after it all the same, and as the server counts more
@@ -58,10 +58,10 @@ func TestSyncedFolderAsksForNoOlderPages(t *testing.T) {
 		name string
 		msgs []tea.Msg
 	}{
-		{"moving to the end", []tea.Msg{press('j'), press('j'), press('j')}},
+		{"moving to the end", []tea.Msg{runeKey('j'), runeKey('j'), runeKey('j')}},
 		{"making room for more", []tea.Msg{tea.WindowSizeMsg{Width: 100, Height: 50}}},
-		{"a removal and its undo", []tea.Msg{tui.DeleteEmailMsg{UID: 2, AccountID: "a", Folder: "INBOX"}, press('j'), press('u'), press('j')}},
-		{"listing only unread", []tea.Msg{press('U')}},
+		{"a removal and its undo", []tea.Msg{tui.DeleteEmailMsg{UID: 2, AccountID: "a", Folder: "INBOX"}, runeKey('j'), runeKey('u'), runeKey('j')}},
+		{"listing only unread", []tea.Msg{runeKey('U')}},
 	} {
 		if n := pagesAsked(m, step.msgs...); n != 0 {
 			t.Errorf("%s asked for %d pages, want none", step.name, n)
@@ -74,7 +74,7 @@ func TestSyncedFolderAsksForNoOlderPages(t *testing.T) {
 // server has done it too, and when some arrive.
 func TestPageDoesNotRepeatEmails(t *testing.T) {
 	m := newSyncedModel(t, "jmap")
-	if n := pagesAsked(m, press('j'), press('j'), press('j')); n != 1 {
+	if n := pagesAsked(m, runeKey('j'), runeKey('j'), runeKey('j')); n != 1 {
 		t.Fatalf("holding the key at the end asked for %d pages, want 1", n)
 	}
 	older := mailOf("a", 1, false)
@@ -90,10 +90,10 @@ func TestPageDoesNotRepeatEmails(t *testing.T) {
 // for a page, and nobody ran the command after most of them.
 func TestUnreadListDoesNotLoadForever(t *testing.T) {
 	m := newSyncedModel(t, "jmap")
-	pagesAsked(m, press('U'))
+	pagesAsked(m, runeKey('U'))
 	m.Update(tui.FolderEmailsAppendedMsg{FolderName: "INBOX", AccountID: "a"}) // there is no older page
 	m.Update(tui.DeleteEmailMsg{UID: 2, AccountID: "a", Folder: "INBOX"})
-	m.Update(press('u'))
+	m.Update(runeKey('u'))
 	if n := pagesAsked(m, tui.EmailMarkedReadMsg{UID: 1, AccountID: "a"}); n == 0 && loading(m) {
 		t.Error("the list says that it is loading, but nothing was asked for")
 	}
