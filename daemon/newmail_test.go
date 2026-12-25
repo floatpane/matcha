@@ -16,7 +16,7 @@ var testAccount = config.Account{ID: "a", Email: "a@example.com"}
 
 // fakeMail replaces the server and the desktop: syncs return what *inbox
 // holds, and notifications go to the returned channel.
-func fakeMail(t *testing.T, inbox *[]fetcher.Email, syncErr *error) <-chan string {
+func fakeMail(t *testing.T, inbox *[]fetcher.Email, syncErr *error) <-chan daemonrpc.NewMailEvent {
 	t.Helper()
 	origSync, origSend := syncFolderEmails, sendNotification
 	t.Cleanup(func() { syncFolderEmails, sendNotification = origSync, origSend })
@@ -26,10 +26,11 @@ func fakeMail(t *testing.T, inbox *[]fetcher.Email, syncErr *error) <-chan strin
 		}
 		return *inbox, nil
 	}
-	sent := make(chan string, 8)
-	sendNotification = func(_, body string, _ bool) error {
-		sent <- body
-		return nil
+	sent := make(chan daemonrpc.NewMailEvent, 8)
+	sendNotification = func(cfg *config.Config, ev daemonrpc.NewMailEvent) {
+		if !cfg.DisableNotifications {
+			sent <- ev
+		}
 	}
 	return sent
 }
@@ -42,19 +43,19 @@ func subscribe(t *testing.T, conn *daemonrpc.Conn, folder string) {
 	}
 }
 
-func expectNotification(t *testing.T, sent <-chan string, want bool) {
+func expectNotification(t *testing.T, sent <-chan daemonrpc.NewMailEvent, want bool) {
 	t.Helper()
 	wait := 50 * time.Millisecond
 	if want {
 		wait = 5 * time.Second
 	}
 	select {
-	case body := <-sent:
+	case ev := <-sent:
 		if !want {
-			t.Fatalf("unexpected notification %q", body)
+			t.Fatalf("unexpected notification %+v", ev)
 		}
-		if body != "New mail in INBOX (a@example.com)" {
-			t.Fatalf("notification %q", body)
+		if ev.AccountID != "a" || ev.Folder != "INBOX" {
+			t.Fatalf("notification %+v", ev)
 		}
 	case <-time.After(wait):
 		if want {
@@ -185,8 +186,8 @@ func TestSyncFolderCountsOnlyMailThatArrived(t *testing.T) {
 			t.Fatal(err)
 		}
 		total, arrived, err := d.syncFolder(&testAccount, "INBOX")
-		if err != nil || total != len(step.inbox) || arrived != step.arrived {
-			t.Errorf("%s: %d of %d emails arrived (%v), want %d of %d", step.name, arrived, total, err, step.arrived, len(step.inbox))
+		if err != nil || total != len(step.inbox) || len(arrived) != step.arrived {
+			t.Errorf("%s: %+v of %d emails arrived (%v), want %d of %d", step.name, arrived, total, err, step.arrived, len(step.inbox))
 		}
 	}
 }

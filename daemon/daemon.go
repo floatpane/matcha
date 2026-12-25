@@ -499,8 +499,8 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 			Folder:     inboxFolder,
 			EmailCount: total,
 		})
-		if arrived > 0 {
-			d.announceNewMail(&acct, inboxFolder)
+		if len(arrived) > 0 {
+			d.announceNewMail(&acct, inboxFolder, arrived)
 		}
 	}
 }
@@ -557,7 +557,7 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 	total, arrived, err := d.syncFolder(acct, folder)
 	if err != nil {
 		log.Printf("daemon: cache fetch for %s/%s failed: %v", accountID, folder, err)
-		d.announceNewMail(acct, folder) // it is there, even if it could not be fetched
+		d.announceNewMail(acct, folder, nil) // it is there, even if it could not be fetched
 		return
 	}
 
@@ -569,8 +569,8 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 		Folder:     folder,
 		EmailCount: total,
 	})
-	if arrived > 0 {
-		d.announceNewMail(acct, folder)
+	if len(arrived) > 0 {
+		d.announceNewMail(acct, folder, arrived)
 	}
 }
 

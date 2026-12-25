@@ -4,19 +4,18 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"log"
 	"sync"
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
-	"github.com/floatpane/matcha/notify"
+	"github.com/floatpane/matcha/internal/notifications"
 )
 
 // Seams for tests, which must not reach a server or the desktop.
 var (
 	syncFolderEmails = fetcher.SyncFolderEmails
-	sendNotification = notify.Send
+	sendNotification = notifications.SendNewMail
 )
 
 // folderMail is the mail the daemon has seen in one account's folder. The
@@ -49,11 +48,12 @@ func mailKey(messageID string, uid uint32) uint64 {
 	return h.Sum64()
 }
 
-// syncFolder syncs a folder and its cache, and reports how many unread emails
-// arrived since the last sync. Before the first one, the cache stands in for
-// it, so mail that came while the daemon was not running counts too; with no
-// cache either, the folder is new to Matcha and none of its mail is news.
-func (d *Daemon) syncFolder(acct *config.Account, folder string) (total, arrived int, err error) {
+// syncFolder syncs a folder and its cache, and returns how many emails it has
+// and the unread ones that arrived since the last sync. Before the first one,
+// the cache stands in for it, so mail that came while the daemon was not
+// running counts too; with no cache either, the folder is new to Matcha and
+// none of its mail is news.
+func (d *Daemon) syncFolder(acct *config.Account, folder string) (total int, arrived []fetcher.Email, err error) {
 	f := d.folderMail(subscriptionKey(acct.ID, folder))
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -70,14 +70,14 @@ func (d *Daemon) syncFolder(acct *config.Account, folder string) (total, arrived
 
 	emails, err := syncFolderEmails(acct, folder)
 	if err != nil {
-		return 0, 0, err
+		return 0, nil, err
 	}
 	if first {
 		f.seen = make(map[uint64]struct{}, len(emails)) // even if there are none
 	}
 	for _, e := range emails {
 		if f.add(e.MessageID, e.UID) && !e.IsRead && !first {
-			arrived++
+			arrived = append(arrived, e)
 		}
 	}
 	return len(emails), arrived, nil
@@ -96,27 +96,18 @@ func (f *folderMail) add(messageID string, uid uint32) bool {
 
 // announceNewMail makes new mail in a folder known. An app that shows the
 // folder sends the notification itself; in any other case, whether no app is
-// open or it shows something else, the daemon does.
-func (d *Daemon) announceNewMail(acct *config.Account, folder string) {
+// open or it shows something else, the daemon does. arrived is empty when the
+// mail could not be fetched.
+func (d *Daemon) announceNewMail(acct *config.Account, folder string, arrived []fetcher.Email) {
+	ev := notifications.NewMailEvent(acct.ID, folder, arrived)
 	if d.hasSubscriber(acct.ID, folder) {
-		d.broadcastToSubscribers(acct.ID, folder, daemonrpc.EventNewMail, daemonrpc.NewMailEvent{
-			AccountID: acct.ID,
-			Folder:    folder,
-		})
+		d.broadcastToSubscribers(acct.ID, folder, daemonrpc.EventNewMail, ev)
 		return
 	}
-
 	d.mu.RLock()
 	cfg := d.config
 	d.mu.RUnlock()
-	if cfg.DisableNotifications {
-		return
-	}
-	go func() {
-		if err := sendNotification("Matcha", fmt.Sprintf("New mail in %s (%s)", folder, acct.Email), !cfg.SilentNotifications); err != nil {
-			log.Printf("daemon: could not show a notification: %v", err)
-		}
-	}()
+	go sendNotification(cfg, ev)
 }
 
 func subscriptionKey(accountID, folder string) string {
