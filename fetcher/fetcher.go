@@ -534,33 +534,84 @@ func getSentMailbox(account *config.Account) string {
 	}
 }
 
-// getMailboxByAttr finds a mailbox with the given IMAP attribute (e.g., \All, \Sent, \Trash).
 var errNoMailboxWithAttr = errors.New("no mailbox found with attribute")
 
-func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr) (string, error) {
-	listCmd := c.List("", "*", nil)
+// usualFolderNames are what servers and mail programs call a special folder,
+// in lower case.
+var usualFolderNames = map[imap.MailboxAttr][]string{
+	imap.MailboxAttrSent:    {"sent", "sent items", "sent messages", "sent mail"},
+	imap.MailboxAttrTrash:   {"trash", "deleted items", "deleted messages", "bin"},
+	imap.MailboxAttrArchive: {"archive", "archives"},
+}
+
+// getMailboxByAttr finds the mailbox the server marks with the given IMAP
+// attribute (e.g., \All, \Sent, \Trash) or, when it marks none, the one called
+// fallback or by another usual name. An error comes with a guess, which for
+// errNoMailboxWithAttr is the name to create the mailbox with.
+func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr, fallback string) (string, error) {
+	var opts *imap.ListOptions
+	if caps := c.Caps(); caps.Has(imap.CapSpecialUse) && caps.Has(imap.CapListExtended) {
+		// A server may leave the marks out when they are not asked for.
+		opts = &imap.ListOptions{ReturnSpecialUse: true}
+	}
+	listCmd := c.List("", "*", opts)
 	defer listCmd.Close() //nolint:errcheck
 
 	var foundMailbox string
+	named := make(map[string]string) // by lower case name
 	for {
 		data := listCmd.Next()
 		if data == nil {
 			break
 		}
-		if slices.Contains(data.Attrs, attr) {
+		if !canOpen(data) {
+			continue
+		}
+		if slices.Contains(data.Attrs, attr) || (foundMailbox == "" && data.Mailbox == fallback) {
 			foundMailbox = data.Mailbox
+		}
+		// A folder deeper down may be another user's, or the "Archive" of one
+		// project. INBOX and "[Google Mail]" hold the user's own.
+		parent, name, nested := strings.CutLast(data.Mailbox, string(data.Delim))
+		if !nested {
+			named[strings.ToLower(data.Mailbox)] = data.Mailbox
+		} else if name = strings.ToLower(name); named[name] == "" && (strings.EqualFold(parent, "INBOX") || strings.HasPrefix(parent, "[")) {
+			named[name] = data.Mailbox
 		}
 	}
 
 	if err := listCmd.Close(); err != nil {
-		return "", err
+		return fallback, err
 	}
 
-	if foundMailbox == "" {
-		return "", fmt.Errorf("%w %s", errNoMailboxWithAttr, attr)
+	if foundMailbox != "" {
+		return foundMailbox, nil
 	}
+	for _, name := range usualFolderNames[attr] {
+		if mailbox, ok := named[name]; ok {
+			return mailbox, nil
+		}
+	}
+	return personalPrefix(c) + fallback, fmt.Errorf("%w %s", errNoMailboxWithAttr, attr)
+}
 
-	return foundMailbox, nil
+// canOpen reports whether a listed folder can be opened. Some, such as
+// "[Gmail]", only hold other folders.
+func canOpen(data *imap.ListData) bool {
+	return !slices.Contains(data.Attrs, imap.MailboxAttrNoSelect) && !slices.Contains(data.Attrs, imap.MailboxAttrNonExistent)
+}
+
+// personalPrefix returns what the names of the user's own folders start with
+// on this server, such as "INBOX."; mostly nothing.
+func personalPrefix(c *imapclient.Client) string {
+	if !c.Caps().Has(imap.CapNamespace) {
+		return ""
+	}
+	ns, err := c.Namespace().Wait()
+	if err != nil || len(ns.Personal) == 0 {
+		return ""
+	}
+	return ns.Personal[0].Prefix
 }
 
 func buildDeliveryHeaderSection() *imap.FetchItemBodySection {
@@ -619,7 +670,7 @@ type headerFilter struct {
 }
 
 func newHeaderFilter(c *imapclient.Client, account *config.Account, mailbox string) *headerFilter {
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
+	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		sentMailbox = getSentMailbox(account)
 	}
@@ -640,8 +691,13 @@ func (f *headerFilter) fetchOptions() *imap.FetchOptions {
 	}
 }
 
-// build returns the emails kept for the account and the UIDs left out.
+// build returns the emails kept for the account and the UIDs left out. Mail
+// another program flagged \Deleted is in neither: once the flag is gone, the
+// next sync must take it for new.
 func (f *headerFilter) build(msgs []*imapclient.FetchMessageBuffer) (kept []Email, skipped []uint32) {
+	msgs = slices.DeleteFunc(msgs, func(msg *imapclient.FetchMessageBuffer) bool {
+		return slices.Contains(msg.Flags, imap.FlagDeleted)
+	})
 	kept = filterAndBuildBatchEmails(msgs, f.fetchEmail, f.account, f.isSentMailbox, f.section)
 	keptUIDs := make(map[uint32]struct{}, len(kept))
 	for _, e := range kept {
@@ -1658,54 +1714,46 @@ func setSeen(ctx context.Context, account *config.Account, mailbox string, uids 
 	})
 }
 
-// trashMailboxName returns the account's trash folder: the \Trash special-use
-// mailbox when the server advertises one, otherwise the provider's default name.
-func trashMailboxName(c *imapclient.Client, account *config.Account) string {
-	return specialMailboxName(c, account, imap.MailboxAttrTrash, getTrashMailbox(account))
-}
-
-// archiveMailboxName returns the account's archive folder: \All for Gmail,
-// otherwise the \Archive special-use mailbox, falling back to the default name
-// when the server advertises none.
-func archiveMailboxName(c *imapclient.Client, account *config.Account) string {
+// archiveAttr returns the attribute of the account's archive folder: \All for
+// Gmail, otherwise \Archive.
+func archiveAttr(account *config.Account) imap.MailboxAttr {
 	if account.ServiceProvider == config.ProviderGmail {
-		return specialMailboxName(c, account, imap.MailboxAttrAll, getArchiveMailbox(account))
+		return imap.MailboxAttrAll
 	}
-	return specialMailboxName(c, account, imap.MailboxAttrArchive, defaultArchiveMailbox)
+	return imap.MailboxAttrArchive
 }
 
-// ponytail: resolved folder names are kept until the process exits, so a
-// folder renamed while Matcha runs is picked up only after a restart.
+// ponytail: folder names are kept until the server says that the folder is
+// gone, so if another folder becomes the trash while the old one still exists,
+// it is used only after a restart.
 var specialMailboxes = struct {
 	sync.Mutex
 	names map[string]string
 }{names: map[string]string{}}
 
-// specialMailboxName resolves the folder carrying attr, asking the server
-// once per account and remembering the answer, fallback included, so each
-// delete or archive does not repeat a full LIST. A failed LIST is not
-// remembered.
-func specialMailboxName(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) string {
+// specialMailboxName is getMailboxByAttr that remembers the folder it found, so
+// each delete or archive does not repeat a full LIST. A guess is not
+// remembered, as the folder may appear later under another name.
+func specialMailboxName(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) (string, error) {
 	key := accountKey(account) + "\x00" + string(attr)
 	specialMailboxes.Lock()
 	name, ok := specialMailboxes.names[key]
 	specialMailboxes.Unlock()
 	if ok {
-		return name
+		return name, nil
 	}
 
-	name, err := getMailboxByAttr(c, attr)
-	switch {
-	case err == nil:
-	case errors.Is(err, errNoMailboxWithAttr):
-		name = fallback
-	default:
-		return fallback
+	name, err := getMailboxByAttr(c, attr, fallback)
+	if err == nil {
+		rememberSpecialMailbox(account, attr, name)
 	}
+	return name, err
+}
+
+func rememberSpecialMailbox(account *config.Account, attr imap.MailboxAttr, name string) {
 	specialMailboxes.Lock()
-	specialMailboxes.names[key] = name
+	specialMailboxes.names[accountKey(account)+"\x00"+string(attr)] = name
 	specialMailboxes.Unlock()
-	return name
 }
 
 // moveUIDSet moves messages to dest. go-imap's own fallback for servers
@@ -1722,6 +1770,46 @@ func moveUIDSet(c *imapclient.Client, uidSet imap.UIDSet, dest string) error {
 		return err
 	}
 	return flagAndExpunge(c, uidSet)
+}
+
+// moveToSpecialMailbox runs move with the account's folder for attr. When the
+// server answers that this folder does not exist, it is created and move runs
+// again.
+func moveToSpecialMailbox(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string, move func(dest string) error) error {
+	dest, lookupErr := specialMailboxName(c, account, attr, fallback)
+	err := move(dest)
+	if isTryCreate(err) {
+		if dest, err = createSpecialMailbox(c, account, attr, fallback); err != nil {
+			return err
+		}
+		return move(dest)
+	}
+	if err == nil && errors.Is(lookupErr, errNoMailboxWithAttr) {
+		rememberSpecialMailbox(account, attr, dest) // it exists, though not listed
+	}
+	return err
+}
+
+func isTryCreate(err error) bool {
+	imapErr, ok := errors.AsType[*imap.Error](err)
+	return ok && imapErr.Code == imap.ResponseCodeTryCreate
+}
+
+// createSpecialMailbox creates the account's folder for attr after the server
+// said that it does not exist, and returns its name. The folder may just have
+// another name than the remembered one by now, so it is looked up again first.
+func createSpecialMailbox(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) (string, error) {
+	name, err := getMailboxByAttr(c, attr, fallback)
+	if errors.Is(err, errNoMailboxWithAttr) {
+		if err := c.Create(name, nil).Wait(); err != nil {
+			return "", fmt.Errorf("could not create the folder %q: %w", name, err)
+		}
+		_ = c.Subscribe(name).Wait() // some programs only show these folders
+	} else if err != nil {
+		return "", err
+	}
+	rememberSpecialMailbox(account, attr, name)
+	return name, nil
 }
 
 // flagAndExpunge permanently removes the messages from the selected mailbox.
@@ -1744,11 +1832,20 @@ func flagAndExpunge(c *imapclient.Client, uidSet imap.UIDSet) error {
 // is not a valid delete and this is how permanent deletion happens there.
 // The caller must have selected the source mailbox.
 func deleteUIDSet(c *imapclient.Client, account *config.Account, mailbox string, uidSet imap.UIDSet) error {
-	trash := trashMailboxName(c, account)
-	if !strings.EqualFold(mailbox, trash) {
-		return moveUIDSet(c, uidSet, trash)
-	}
-	return flagAndExpunge(c, uidSet)
+	return moveToSpecialMailbox(c, account, imap.MailboxAttrTrash, getTrashMailbox(account), func(trash string) error {
+		if !strings.EqualFold(mailbox, trash) {
+			return moveUIDSet(c, uidSet, trash)
+		}
+		return flagAndExpunge(c, uidSet)
+	})
+}
+
+// archiveUIDSet moves messages to the archive folder.
+// The caller must have selected the source mailbox.
+func archiveUIDSet(c *imapclient.Client, account *config.Account, uidSet imap.UIDSet) error {
+	return moveToSpecialMailbox(c, account, archiveAttr(account), getArchiveMailbox(account), func(archive string) error {
+		return moveUIDSet(c, uidSet, archive)
+	})
 }
 
 func DeleteEmailFromMailbox(ctx context.Context, account *config.Account, mailbox string, uid uint32) error {
@@ -1780,11 +1877,10 @@ func ArchiveEmailFromMailbox(ctx context.Context, account *config.Account, mailb
 	}
 
 	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		archiveMailbox := archiveMailboxName(c, account)
 		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
 			return err
 		}
-		return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), archiveMailbox)
+		return archiveUIDSet(c, account, imap.UIDSetNum(imap.UID(uid)))
 	})
 }
 
@@ -1829,11 +1925,10 @@ func ArchiveEmailsFromMailbox(ctx context.Context, account *config.Account, mail
 	}
 
 	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		archiveMailbox := archiveMailboxName(c, account)
 		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
 			return err
 		}
-		return moveUIDSet(c, uidsToUIDSet(uids), archiveMailbox)
+		return archiveUIDSet(c, account, uidsToUIDSet(uids))
 	})
 }
 
@@ -1873,7 +1968,7 @@ func FetchSentEmails(account *config.Account, limit, offset uint32) ([]Email, er
 	}
 	defer c.Close() //nolint:errcheck
 
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
+	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		sentMailbox = getSentMailbox(account)
 	}
@@ -1892,7 +1987,7 @@ func FetchSentEmailBody(account *config.Account, uid uint32) (string, string, []
 	}
 	defer c.Close() //nolint:errcheck
 
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
+	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		sentMailbox = getSentMailbox(account)
 	}
@@ -1911,7 +2006,7 @@ func FetchSentAttachment(account *config.Account, uid uint32, partID string, enc
 	}
 	defer c.Close() //nolint:errcheck
 
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
+	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		sentMailbox = getSentMailbox(account)
 	}
@@ -1926,15 +2021,25 @@ func AppendToSentMailbox(account *config.Account, rawMsg []byte) error {
 	if hasBackendProvider(account) {
 		return nil
 	}
+	err := appendToSentMailbox(account, rawMsg, specialMailboxName)
+	if isTryCreate(err) {
+		// Over a new connection: go-imap cannot go on with one on which the
+		// server refused a message.
+		err = appendToSentMailbox(account, rawMsg, createSpecialMailbox)
+	}
+	return err
+}
+
+func appendToSentMailbox(account *config.Account, rawMsg []byte, find func(*imapclient.Client, *config.Account, imap.MailboxAttr, string) (string, error)) error {
 	c, err := connect(account)
 	if err != nil {
 		return err
 	}
 	defer c.Close() //nolint:errcheck
 
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
+	sentMailbox, err := find(c, account, imap.MailboxAttrSent, getSentMailbox(account))
+	if sentMailbox == "" {
+		return err
 	}
 	appendCmd := c.Append(sentMailbox, int64(len(rawMsg)), &imap.AppendOptions{
 		Flags: []imap.Flag{imap.FlagSeen},
@@ -1985,7 +2090,7 @@ func FetchTrashEmails(account *config.Account, limit, offset uint32) ([]Email, e
 	defer c.Close() //nolint:errcheck
 
 	// Try to find trash by attribute first
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
+	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		// Fallback to hardcoded path
 		trashMailbox = getTrashMailbox(account)
@@ -2004,7 +2109,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 	defer func() { _ = c.Close() }()
 
 	// Try to find archive by attribute first (Gmail uses \All)
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
+	archiveMailbox, err := getMailboxByAttr(c, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		// Fallback to hardcoded path
 		archiveMailbox = getArchiveMailbox(account)
@@ -2057,7 +2162,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 
 	var emails []Email
 	for _, msg := range msgs {
-		if msg.Envelope == nil {
+		if msg.Envelope == nil || slices.Contains(msg.Flags, imap.FlagDeleted) {
 			continue
 		}
 
@@ -2134,7 +2239,7 @@ func FetchTrashEmailBody(account *config.Account, uid uint32) (string, string, [
 	}
 	defer c.Close() //nolint:errcheck
 
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
+	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		trashMailbox = getTrashMailbox(account)
 	}
@@ -2150,7 +2255,7 @@ func FetchArchiveEmailBody(account *config.Account, uid uint32) (string, string,
 	}
 	defer c.Close() //nolint:errcheck
 
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
+	archiveMailbox, err := getMailboxByAttr(c, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		archiveMailbox = getArchiveMailbox(account)
 	}
@@ -2166,7 +2271,7 @@ func FetchTrashAttachment(account *config.Account, uid uint32, partID string, en
 	}
 	defer c.Close() //nolint:errcheck
 
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
+	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		trashMailbox = getTrashMailbox(account)
 	}
@@ -2182,7 +2287,7 @@ func FetchArchiveAttachment(account *config.Account, uid uint32, partID string, 
 	}
 	defer c.Close() //nolint:errcheck
 
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
+	archiveMailbox, err := getMailboxByAttr(c, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		archiveMailbox = getArchiveMailbox(account)
 	}
@@ -2231,6 +2336,9 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		if data == nil {
 			break
 		}
+		if !canOpen(data) {
+			continue
+		}
 		delim := ""
 		if data.Delim != 0 {
 			delim = string(data.Delim)
@@ -2258,13 +2366,9 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 	}
 
 	// Without LIST-STATUS the LIST reply carries no unseen counts, so issue a
-	// STATUS per mailbox to populate them. Skip \Noselect folders, which can't
-	// be queried with STATUS.
+	// STATUS per mailbox to populate them.
 	if !hasListStatus {
 		for i := range folders {
-			if slices.Contains(folders[i].Attributes, string(imap.MailboxAttrNoSelect)) {
-				continue
-			}
 			status, err := c.Status(folders[i].Name, &imap.StatusOptions{NumUnseen: true}).Wait()
 			if err != nil {
 				// A single failing mailbox shouldn't abort the whole listing;
@@ -2278,7 +2382,31 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		}
 	}
 
+	// These counts include unread mail flagged \Deleted, which is not listed.
+	// ponytail: only INBOX is counted without it, as that takes opening the
+	// folder. Do it for every folder with unread mail if it matters there.
+	inbox := slices.IndexFunc(folders, func(f Folder) bool { return f.Name == "INBOX" })
+	if inbox >= 0 && folders[inbox].Unread > 0 {
+		if unread, err := countUnread(c, "INBOX"); err != nil {
+			loglevel.Debugf("counting unread mail in INBOX failed: %v", err)
+		} else {
+			folders[inbox].Unread = unread
+		}
+	}
+
 	return folders, nil
+}
+
+// countUnread counts the unread mail of a folder that is not flagged \Deleted.
+func countUnread(c *imapclient.Client, mailbox string) (uint32, error) {
+	if _, err := c.Select(mailbox, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+		return 0, err
+	}
+	unread, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen, imap.FlagDeleted}}, nil).Wait()
+	if err != nil {
+		return 0, err
+	}
+	return uint32(len(unread.AllUIDs())), nil
 }
 
 // MoveEmailToFolder moves an email from one folder to another via IMAP.

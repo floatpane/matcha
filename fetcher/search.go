@@ -110,7 +110,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 }
 
 func buildSearchCriteria(query backend.SearchQuery) *imap.SearchCriteria {
-	criteria := &imap.SearchCriteria{}
+	criteria := &imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}}
 	if query.From != "" {
 		criteria.Header = append(criteria.Header, imap.SearchCriteriaHeaderField{Key: "From", Value: query.From})
 	}
