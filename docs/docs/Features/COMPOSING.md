@@ -7,8 +7,8 @@ Matcha provides a clean, intuitive interface for writing emails.
 ## Features
 
 - **✍️ Compose New Emails**: Start writing with a simple command.
-- **📝 Markdown Support**: Write emails in Markdown that automatically converts to HTML.
-- **🖼️ Inline Images**: Embed images in your emails using Markdown syntax `![alt](path/to/image.png)`.
+- **📝 Markdown Support**: Write emails in Markdown that automatically converts to HTML. Line breaks stay where you put them. HTML tags work too; anything else in angle brackets, such as `<your-name>`, is sent as text.
+- **🖼️ Inline Images**: Embed images in your emails using Markdown syntax `![alt](path/to/image.png)`. An email with an image that cannot be read is not sent.
 - **📎 File Attachments**: Attach files with an integrated file picker.
 - **👥 Contact Autocomplete**: Smart suggestions from your contact history.
 - **💾 Auto-save Drafts**: Never lose your work - drafts are automatically saved.

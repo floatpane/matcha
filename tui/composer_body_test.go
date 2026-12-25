@@ -242,3 +242,21 @@ func TestComposerPlaceholderIsNotSpellchecked(t *testing.T) {
 		t.Fatal("a misspelled word typed in the body is not underlined")
 	}
 }
+
+// The editor takes "\r\n", which links, files and pasted text can have, for
+// two line breaks.
+func TestBodyKeepsWindowsLineBreaks(t *testing.T) {
+	c := NewComposer("", "", "", "one\r\ntwo", true)
+	if got := c.GetBody(); got != "one\ntwo" {
+		t.Errorf("a new email has the body %q", got)
+	}
+	c.SetBody("a\r\nb")
+	if got := c.GetBody(); got != "a\nb" {
+		t.Errorf("SetBody made it %q", got)
+	}
+	c.setFocusTo(focusBody)
+	c.Update(tea.PasteMsg{Content: "\r\nc"})
+	if got := c.GetBody(); got != "a\nb\nc" {
+		t.Errorf("pasting made it %q", got)
+	}
+}

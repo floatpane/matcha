@@ -456,3 +456,18 @@ func TestDetectPlaintextOnlyRequiresHTMLToAddNothing(t *testing.T) {
 		})
 	}
 }
+
+// A reader joins the lines of flowed text that end in a space and drops a
+// space at the start of the others.
+func TestPlainTextIsNotFlowed(t *testing.T) {
+	account, _, _ := newSMIMETestAccount(t)
+	for _, sign := range []bool{false, true} {
+		raw, err := BuildEmail(account, []string{"you@example.com"}, nil, nil, "s", "Thanks, \n John", "", nil, nil, "", nil, sign, false, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "Content-Type: text/plain") || strings.Contains(string(raw), "flowed") {
+			t.Errorf("signed %v: the text is not sent as plain, fixed lines:\n%s", sign, raw)
+		}
+	}
+}

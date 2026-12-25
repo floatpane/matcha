@@ -19,7 +19,6 @@ import (
 	calendar "github.com/floatpane/go-icalendar"
 	mailpatch "github.com/floatpane/go-mailpatch"
 	patchapply "github.com/floatpane/go-patchapply"
-	"github.com/floatpane/matcha/clib"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/fetcher"
@@ -74,11 +73,6 @@ func SplitEmails(s string) []string {
 		}
 	}
 	return res
-}
-
-// MarkdownToHTML converts Markdown to HTML using the existing clib helper.
-func MarkdownToHTML(md []byte) []byte {
-	return clib.MarkdownToHTML(md)
 }
 
 // IsFlagSet returns true if the named flag was explicitly provided on the command line.
@@ -163,7 +157,10 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 
 		body := BuildSendBody(msg.Body, msg.Signature, msg.QuotedText)
 		body, images := ExtractInlineImages(body)
-		htmlBody := string(MarkdownToHTML([]byte(body)))
+		htmlBody, err := BodyToHTML(body, msg.QuotedText)
+		if err != nil {
+			return tui.EmailResultMsg{Err: err}
+		}
 
 		if HasFailedForwardedAttachments(msg.Forwarded) {
 			return tui.EmailResultMsg{Err: ErrForwardedAttachmentMissing}
@@ -361,7 +358,12 @@ func RunSendCLI(args []string, exitFn func(int)) {
 	}
 
 	emailBody, images := ExtractInlineImages(emailBody)
-	htmlBody := MarkdownToHTML([]byte(emailBody))
+	htmlBody, err := BodyToHTML(emailBody, "")
+	if err != nil {
+		log.Printf("Error: %v", err)
+		exitFn(1)
+		return
+	}
 
 	attachMap := make(map[string][]byte)
 	for _, attachPath := range attachments {
@@ -378,7 +380,7 @@ func RunSendCLI(args []string, exitFn func(int)) {
 	ccList := SplitEmails(*cc)
 	bccList := SplitEmails(*bcc)
 
-	rawMsg, sendErr := sender.SendEmail(account, recipients, ccList, bccList, *subject, emailBody, string(htmlBody), images, attachMap, "", nil, *signSMIME, *encryptSMIME, *signPGP, false)
+	rawMsg, sendErr := sender.SendEmail(account, recipients, ccList, bccList, *subject, emailBody, htmlBody, images, attachMap, "", nil, *signSMIME, *encryptSMIME, *signPGP, false)
 	if sendErr != nil {
 		log.Printf("Error: %v", sendErr)
 		exitFn(1)
