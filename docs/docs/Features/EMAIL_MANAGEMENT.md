@@ -25,7 +25,7 @@ Matcha supports rendering various email formats:
 
 ## Actions
 
-- **💬 Reply to Emails**: Quick reply with automatic quoting of original message.
+- **💬 Reply to Emails**: Quick reply with automatic quoting of original message, as text.
 - **🗑️ Delete & Archive**: Manage your inbox by deleting or archiving messages.
 - **📎 Attachment Support**:
   - Download email attachments to your Downloads folder.

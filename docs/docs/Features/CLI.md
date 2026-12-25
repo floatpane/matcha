@@ -21,7 +21,7 @@ matcha send --to <recipients> --subject <subject> [flags]
 |------|-------------|
 | `--to` | Recipient(s), comma-separated **(required)** |
 | `--subject` | Email subject **(required)** |
-| `--body` | Email body (Markdown supported). Use `"-"` to read from stdin |
+| `--body` | Email body (Markdown supported). Use `"-"` to read from stdin. An email with an image that cannot be read is not sent |
 | `--from` | Sender account email. Defaults to first configured account |
 | `--cc` | CC recipient(s), comma-separated |
 | `--bcc` | BCC recipient(s), comma-separated |

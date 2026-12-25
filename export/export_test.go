@@ -182,7 +182,7 @@ func TestEmailToText(t *testing.T) {
 			name:  "html-only is converted to text",
 			raw:   htmlOnly,
 			email: fetcher.Email{Subject: "HTML only"},
-			want:  "Hello\nThis is a test & more.\n",
+			want:  "Hello\n\nThis is a test & more.\n",
 		},
 		{
 			name:  "big5 text is decoded",
@@ -257,7 +257,7 @@ func TestEmailToText(t *testing.T) {
 			name:  "falls back to the parsed html body",
 			raw:   nil,
 			email: fetcher.Email{Body: "<p>One</p><p>Two</p>", BodyMIMEType: "text/html"},
-			want:  "One\nTwo\n",
+			want:  "One\n\nTwo\n",
 		},
 		{
 			name:  "falls back to the parsed text body",

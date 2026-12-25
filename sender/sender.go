@@ -444,7 +444,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 		// Build the canonical MIME part (headers + body) used for signing/encryption
 		var partBuf bytes.Buffer
-		fmt.Fprintf(&partBuf, "Content-Type: text/plain; charset=UTF-8; format=flowed\r\n")
+		fmt.Fprintf(&partBuf, "Content-Type: text/plain; charset=UTF-8\r\n")
 		fmt.Fprintf(&partBuf, "Content-Transfer-Encoding: quoted-printable\r\n\r\n")
 		partBuf.Write(encodedBody)
 		canonicalPart := partBuf.Bytes()
@@ -530,7 +530,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 				payloadToEncrypt = canonicalBody
 			} else {
 				// Write Content-Type and body as top-level single part
-				fmt.Fprintf(&msg, "Content-Type: text/plain; charset=UTF-8; format=flowed\r\n")
+				fmt.Fprintf(&msg, "Content-Type: text/plain; charset=UTF-8\r\n")
 				fmt.Fprintf(&msg, "Content-Transfer-Encoding: quoted-printable\r\n\r\n")
 				msg.Write(encodedBody)
 			}

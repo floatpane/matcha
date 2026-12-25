@@ -1149,6 +1149,11 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = lineBreaks(paste.Content)
+		msg = paste
+	}
+
 	switch msg := msg.(type) {
 	case ToggleCcBccMsg:
 		return m, m.toggleCcBcc()
@@ -1843,7 +1848,7 @@ func (m *Composer) GetBody() string {
 
 // SetBody updates the Body field with new content.
 func (m *Composer) SetBody(body string) {
-	m.bodyInput.SetValue(body)
+	m.bodyInput.SetValue(lineBreaks(body))
 	m.invalidateBodyView()
 	// Open spelling/emoji popups hold offsets into the previous text.
 	m.closeBodyPopups()

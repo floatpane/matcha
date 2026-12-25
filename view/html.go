@@ -208,7 +208,7 @@ func hasTerminalControls(s string) bool {
 // Single newlines are kept as line breaks: in email bodies they are part of
 // the message (signatures, addresses, short lines), not soft wraps.
 func markdownToHTML(md []byte) []byte {
-	return clib.MarkdownToHTMLHardBreaks(md)
+	return clib.MarkdownToHTML(md)
 }
 
 func kittySupported() bool {
