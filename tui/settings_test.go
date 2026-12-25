@@ -303,6 +303,24 @@ func TestSettingsLanguageCyclesThroughTranslations(t *testing.T) {
 	}
 }
 
+// Without a language in the config, matcha uses that of the system.
+func TestSettingsShowTheLanguageInUse(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
+	if err := i18n.GetManager().SetLanguage("de"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	m := NewSettings(cfg)
+	language := generalIndex(t, m, "settings_general.language")
+	if got, want := m.buildGeneralOptions()[language].value, getLanguageLabel("de"); got != want {
+		t.Errorf("the settings show %q, want %q", got, want)
+	}
+	m.handleGeneralOption(language, "enter")
+	if cfg.Language != "en" {
+		t.Errorf("the language after German is %q, want the next one, en", cfg.Language)
+	}
+}
+
 // TestSettingsHoverHighlightsWithoutMoving hovers a category: the hover
 // restyles the row but moves nothing, the same cell again reports no
 // change, and the pointer leaving clears the hover.
@@ -620,20 +638,19 @@ func TestSettingsSwitchClicksFlipAtOnce(t *testing.T) {
 	t.Run("crypto form", func(t *testing.T) {
 		testhome.Use(t, t.TempDir())
 		s := newCryptoSettings(t, 100, 40)
-		account := &s.cfg.Accounts[0]
 		view := s.View().Content
 		labelX, labelY := cellOf(t, view, "Sign By Default:")
 		switchX := cellInRow(t, view, labelY+1, lsSwitchOff)
 		click(s, labelX, labelY)
-		if s.cryptoFocusIndex != cryptoFieldSMIMESign || account.SMIMESignByDefault {
+		if s.cryptoFocusIndex != cryptoFieldSMIMESign || s.smimeSign {
 			t.Fatalf("a click on the label should only focus the field (focus %d)", s.cryptoFocusIndex)
 		}
 		click(s, switchX, labelY+1)
-		if !account.SMIMESignByDefault {
+		if !s.smimeSign {
 			t.Fatal("a click on the switch should flip it")
 		}
 		click(s, switchX, labelY+1)
-		if account.SMIMESignByDefault {
+		if s.smimeSign {
 			t.Fatal("a second click on the switch should flip it back")
 		}
 	})
@@ -841,7 +858,7 @@ func TestSettingsPageHintsDoWhatTheySay(t *testing.T) {
 	} else {
 		s.Update(key)
 	}
-	if !s.cfg.Accounts[0].SMIMESignByDefault {
+	if !s.smimeSign {
 		t.Fatal("pressing space on the switch should turn it on")
 	}
 }
@@ -1322,5 +1339,38 @@ func TestSettingsLoadRemoteImagesIsTranslatedInEveryLocale(t *testing.T) {
 		case l.Language != "en" && text == english:
 			t.Errorf("%s: settings_general.auto_load_remote_images is not translated", l.Language)
 		}
+	}
+}
+
+// The switches of the crypto form used to change the account at once, so
+// cancel kept them, and the mail service never heard of saved changes.
+func TestSettingsCryptoFormAppliesOnlyWhenSaved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		field int
+		saved bool
+	}{"save": {cryptoFieldSave, true}, "cancel": {cryptoFieldCancel, false}} {
+		t.Run(name, func(t *testing.T) {
+			testhome.Use(t, t.TempDir())
+			s := newCryptoSettings(t, 100, 40)
+			for _, field := range []int{cryptoFieldSMIMESign, cryptoFieldPGPSign} {
+				s.cryptoSetFocus(field)
+				s.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+			}
+			if a := s.cfg.Accounts[0]; a.SMIMESignByDefault || a.PGPSignByDefault {
+				t.Fatal("the switches changed the account before the form was saved")
+			}
+			s.cryptoSetFocus(tc.field)
+			_, cmd := s.Update(settingsKey("enter"))
+			if a := s.cfg.Accounts[0]; a.SMIMESignByDefault != tc.saved || a.PGPSignByDefault != tc.saved {
+				t.Errorf("signing by default is %v and %v, want %v", a.SMIMESignByDefault, a.PGPSignByDefault, tc.saved)
+			}
+			reported := false
+			if cmd != nil {
+				_, reported = cmd().(ConfigSavedMsg)
+			}
+			if reported != tc.saved {
+				t.Errorf("reported the change to the mail service: %v, want %v", reported, tc.saved)
+			}
+		})
 	}
 }

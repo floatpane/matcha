@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,7 +37,7 @@ type Daemon struct {
 	subMu         sync.RWMutex
 
 	// IMAP IDLE watcher for push notifications.
-	idleWatcher *fetcher.IdleWatcher
+	idleWatcher idleWatching
 	idleUpdates chan fetcher.IdleUpdate
 
 	// Background sync cancellation.
@@ -51,6 +52,13 @@ type Daemon struct {
 	// The mail seen in each synced folder, by subscriptionKey.
 	folders   map[string]*folderMail
 	foldersMu sync.Mutex
+}
+
+// idleWatching keeps an IMAP IDLE connection per account; a seam for tests
+// over *fetcher.IdleWatcher.
+type idleWatching interface {
+	WatchAll(accounts []config.Account, folder string)
+	StopAllAndWaitTimeout(d time.Duration) error
 }
 
 type OutboxEntry struct {
@@ -157,7 +165,7 @@ func (d *Daemon) Run() error {
 	go d.initProviders()
 
 	// Start IMAP IDLE watchers for all accounts.
-	d.startIdleWatchers()
+	d.watchInboxes()
 	go d.idleEventLoop()
 
 	// Handle OS signals: SIGTERM/SIGINT → shutdown, SIGHUP → reload config.
@@ -238,6 +246,9 @@ func (d *Daemon) ReloadConfig() error {
 			log.Printf("daemon: error closing provider %s: %v", id, err)
 		}
 	}
+
+	// Watch new and changed accounts, and stop watching removed ones.
+	d.watchInboxes()
 
 	// Reinitialize providers for new/changed accounts.
 	d.initProviders()
@@ -496,8 +507,8 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 			Folder:     inboxFolder,
 			EmailCount: total,
 		})
-		if arrived > 0 {
-			d.announceNewMail(&acct, inboxFolder)
+		if len(arrived) > 0 {
+			d.announceNewMail(&acct, inboxFolder, arrived)
 		}
 	}
 	// Side by side: a server that hangs must not hold up the other accounts.
@@ -508,24 +519,13 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	syncs.Wait()
 }
 
-// startIdleWatchers starts IMAP IDLE watchers for all accounts on INBOX.
-func (d *Daemon) startIdleWatchers() {
+// watchInboxes makes the IMAP IDLE watchers cover the INBOX of every account
+// in the current config.
+func (d *Daemon) watchInboxes() {
 	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	for i := range d.config.Accounts {
-		acct := &d.config.Accounts[i]
-		// Only IMAP accounts support IDLE.
-		protocol := acct.Protocol
-		if protocol == "" {
-			protocol = "imap"
-		}
-		if protocol != "imap" {
-			continue
-		}
-		d.idleWatcher.Watch(acct, inboxFolder)
-		log.Printf("daemon: IDLE watcher started for %s", acct.Email)
-	}
+	accounts := slices.Clone(d.config.Accounts)
+	d.mu.RUnlock()
+	d.idleWatcher.WatchAll(accounts, inboxFolder)
 }
 
 // idleEventLoop listens for IDLE updates and syncs the folders they are for.
@@ -547,8 +547,8 @@ func (d *Daemon) idleEventLoop() {
 // fetchAndCache syncs a folder the server reported new mail in, so it is fresh
 // when the TUI next connects, and announces the mail.
 func (d *Daemon) fetchAndCache(accountID, folder string) {
-	// No reload on a miss here: IDLE only runs for accounts known at start,
-	// so a missing one was deleted, and every new email would reload again.
+	// No reload on a miss here: IDLE only runs for accounts of the current
+	// config, so a missing one was just deleted.
 	d.mu.RLock()
 	acct := d.config.GetAccountByID(accountID)
 	d.mu.RUnlock()
@@ -565,7 +565,7 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 	total, arrived, err := d.syncFolder(acct, folder)
 	if err != nil {
 		log.Printf("daemon: cache fetch for %s/%s failed: %v", accountID, folder, err)
-		d.announceNewMail(acct, folder) // it is there, even if it could not be fetched
+		d.announceNewMail(acct, folder, nil) // it is there, even if it could not be fetched
 		return
 	}
 
@@ -577,8 +577,8 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 		Folder:     folder,
 		EmailCount: total,
 	})
-	if arrived > 0 {
-		d.announceNewMail(acct, folder)
+	if len(arrived) > 0 {
+		d.announceNewMail(acct, folder, arrived)
 	}
 }
 
@@ -604,7 +604,8 @@ func (d *Daemon) processOutbox(ctx context.Context) {
 }
 
 // reportSendFailure logs a failed outbox delivery and tells connected
-// clients, which otherwise keep showing the email as sent.
+// clients, which otherwise keep showing the email as sent, or the desktop
+// when there are none.
 func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 	log.Printf("daemon: outbox send failed for %s: %v", entry.ID, err)
 	d.broadcastEvent(daemonrpc.EventSendFailed, daemonrpc.SendFailedEvent{
@@ -613,11 +614,18 @@ func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 		Subject:   entry.Params.Subject,
 		Error:     err.Error(),
 	})
+
+	d.mu.RLock()
+	cfg := d.config
+	d.mu.RUnlock()
+	if len(d.server.Clients()) == 0 && !cfg.DisableNotifications {
+		_ = notifyDesktop("Matcha", fmt.Sprintf("Email %q was not sent and was kept in Drafts: %v", entry.Params.Subject, err), !cfg.SilentNotifications)
+	}
 }
 
 // sendOutboxEntry delivers entry. Success or failure, the email is done with
-// the outbox afterwards: a failure is reported to the clients and the draft
-// stays, so the user can send it again.
+// the outbox afterwards: a failure is reported to the user and the draft
+// stays, so the email can be sent again.
 func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	defer removeOutboxEntry(entry.ID)
 	defer func() {
@@ -640,6 +648,13 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 		d.reportSendFailure(entry, err)
 		return
 	}
+	// Before the copy to Sent, so that a stop during it does not leave the sent
+	// email in Drafts.
+	if entry.Params.DraftID != "" {
+		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
+		}
+	}
 
 	if acct.ServiceProvider != "gmail" {
 		if err := appendToSent(acct, rawMsg); err != nil {
@@ -648,12 +663,6 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	}
 
 	log.Printf("daemon: outbox sent email %s", entry.ID)
-
-	if entry.Params.DraftID != "" {
-		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
-		}
-	}
 }
 
 // appendToSent copies a sent email to the account's Sent folder; tests

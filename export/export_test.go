@@ -82,6 +82,18 @@ func TestParseMetadata(t *testing.T) {
 	}
 }
 
+func TestParseMetadataDecodesAnyCharset(t *testing.T) {
+	meta, err := ParseMetadata([]byte("From: =?koi8-r?B?8NLJ18XU?= <a@example.com>\r\n" +
+		"To: =?gb2312?B?xOO6ww==?= <b@example.com>\r\n" +
+		"Subject: =?koi8-r?B?8NLJ18XU?=\r\n\r\nhi\r\n"))
+	if err != nil {
+		t.Fatalf("ParseMetadata failed: %v", err)
+	}
+	if meta.Subject != "Привет" || meta.From != "Привет <a@example.com>" || len(meta.To) != 1 || meta.To[0] != "你好 <b@example.com>" {
+		t.Errorf("subject %q, from %q, to %q", meta.Subject, meta.From, meta.To)
+	}
+}
+
 func TestExtractBodyHTML(t *testing.T) {
 	raw := sampleRawEmail()
 	htmlBody := ExtractBodyHTML(raw)
@@ -170,7 +182,7 @@ func TestEmailToText(t *testing.T) {
 			name:  "html-only is converted to text",
 			raw:   htmlOnly,
 			email: fetcher.Email{Subject: "HTML only"},
-			want:  "Hello\nThis is a test & more.\n",
+			want:  "Hello\n\nThis is a test & more.\n",
 		},
 		{
 			name:  "big5 text is decoded",
@@ -181,6 +193,12 @@ func TestEmailToText(t *testing.T) {
 		{
 			name:  "latin1 quoted-printable text is decoded",
 			raw:   singlePart("text/plain; charset=iso-8859-1", "quoted-printable", "Caf=E9"),
+			email: fetcher.Email{Subject: "Latin1"},
+			want:  "Café\n",
+		},
+		{
+			name:  "latin1 text without a charset is decoded",
+			raw:   singlePart("text/plain", "8bit", "Caf\xe9"),
 			email: fetcher.Email{Subject: "Latin1"},
 			want:  "Café\n",
 		},
@@ -239,7 +257,7 @@ func TestEmailToText(t *testing.T) {
 			name:  "falls back to the parsed html body",
 			raw:   nil,
 			email: fetcher.Email{Body: "<p>One</p><p>Two</p>", BodyMIMEType: "text/html"},
-			want:  "One\nTwo\n",
+			want:  "One\n\nTwo\n",
 		},
 		{
 			name:  "falls back to the parsed text body",
