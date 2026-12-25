@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
+	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/internal/testhome"
 )
 
@@ -93,7 +96,7 @@ func serveDaemon(t *testing.T, d *Daemon) *daemonrpc.Conn {
 		t.Fatalf("listen: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = d.server.Serve(ctx, l) }()
+	go func() { _ = d.server.Serve(ctx, clientListener{l}) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = l.Close()
@@ -147,6 +150,39 @@ func TestDaemon_StatusHandler(t *testing.T) {
 	}
 	if result.Uptime < 120 {
 		t.Errorf("uptime = %d, want >= 120", result.Uptime)
+	}
+}
+
+func TestDaemon_ShutdownRequest(t *testing.T) {
+	d := New(&config.Config{})
+	conn := serveDaemon(t, d)
+
+	msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: daemonrpc.MethodShutdown})
+	if msg.Response == nil || msg.Response.Error != nil {
+		t.Fatalf("Shutdown = %+v, want success", msg)
+	}
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("the daemon keeps running")
+	}
+}
+
+// A request and a signal may come at once: closing the channel twice would
+// crash the daemon.
+func TestDaemon_ConcurrentShutdown(t *testing.T) {
+	for range 10000 {
+		d := &Daemon{shutdown: make(chan struct{})}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				<-start
+				d.Shutdown()
+			})
+		}
+		close(start)
+		wg.Wait()
 	}
 }
 
@@ -300,6 +336,7 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail", Protocol: "imap"}
 	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail", Protocol: "imap"}
 	d := New(&config.Config{Accounts: []config.Account{a}})
+	d.idleWatcher = &fakeIdle{}
 
 	if err := config.SaveConfig(&config.Config{Accounts: []config.Account{a, b}}); err != nil {
 		t.Fatal(err)
@@ -314,9 +351,104 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	}
 }
 
-// TestDaemon_NewMailForAGoneAccountDoesNotReload: IDLE keeps running for an
-// account deleted since the daemon started; its new mail must not reload the
-// settings every time.
+// fakeIdle records the accounts it was last told to watch.
+type fakeIdle struct {
+	watched []string
+	folder  string
+	folders chan map[string]string // gets the folders of every WatchFolders
+}
+
+func (f *fakeIdle) WatchAll(accounts []config.Account, folder string) {
+	f.watched = nil
+	for _, a := range accounts {
+		f.watched = append(f.watched, a.ID)
+	}
+	f.folder = folder
+}
+
+func (f *fakeIdle) WatchFolders(_ []config.Account, folders map[string]string) {
+	if f.folders != nil {
+		f.folders <- folders
+	}
+}
+
+func (f *fakeIdle) StopAllAndWaitTimeout(time.Duration) error { return nil }
+
+// TestDaemon_WatchesOpenFolders: new mail in a folder that an app shows used to
+// appear only with the next periodic sync, unless the folder was INBOX.
+func TestDaemon_WatchesOpenFolders(t *testing.T) {
+	previous := openFolderDelay
+	openFolderDelay = 20 * time.Millisecond
+	t.Cleanup(func() { openFolderDelay = previous })
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}, {ID: "b"}}})
+	idle := &fakeIdle{folders: make(chan map[string]string, 8)}
+	d.openWatcher = idle
+	conn := serveDaemon(t, d)
+	call := func(method, account, folder string) {
+		t.Helper()
+		params, _ := json.Marshal(daemonrpc.SubscribeParams{AccountID: account, Folder: folder})
+		roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: params})
+	}
+	expect := func(want map[string]string) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for { // a slow test machine may also report a state in between
+			select {
+			case got := <-idle.folders:
+				if maps.Equal(got, want) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("never watched %v", want)
+			}
+		}
+	}
+
+	call(daemonrpc.MethodSubscribe, "a", "INBOX")
+	expect(map[string]string{})
+	call(daemonrpc.MethodUnsubscribe, "a", "INBOX")
+	call(daemonrpc.MethodSubscribe, "a", "Work")
+	call(daemonrpc.MethodSubscribe, "b", "Work: old")
+	expect(map[string]string{"a": "Work", "b": "Work: old"})
+	call(daemonrpc.MethodUnsubscribe, "b", "Work: old")
+	expect(map[string]string{"a": "Work"})
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	expect(map[string]string{})
+}
+
+// TestDaemon_ReloadConfigWatchesInboxes: only the accounts known at start used
+// to be watched for new mail, so one added later never sent a notification.
+func TestDaemon_ReloadConfigWatchesInboxes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail"}
+	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail"}
+
+	d := New(&config.Config{Accounts: []config.Account{a}})
+	idle := &fakeIdle{}
+	d.idleWatcher = idle
+	for _, accounts := range [][]config.Account{{a, b}, {b}} {
+		if err := config.SaveConfig(&config.Config{Accounts: accounts}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ReloadConfig(); err != nil {
+			t.Fatal(err)
+		}
+		want := make([]string, 0, len(accounts))
+		for _, acct := range accounts {
+			want = append(want, acct.ID)
+		}
+		if !slices.Equal(idle.watched, want) || idle.folder != "INBOX" {
+			t.Fatalf("watching %v in %q, want %v in INBOX", idle.watched, idle.folder, want)
+		}
+	}
+}
+
+// TestDaemon_NewMailForAGoneAccountDoesNotReload: new mail of an account that
+// was just deleted must not reload the settings every time.
 func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -332,7 +464,7 @@ func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	}
 }
 
-// markProvider records every mark-read call it receives.
+// markProvider records every action it is asked for.
 type markProvider struct {
 	backend.Provider
 	calls  []string
@@ -354,6 +486,38 @@ func (p *markProvider) MarkAsRead(ctx context.Context, _ string, uids []uint32) 
 
 func (p *markProvider) MarkAsUnread(ctx context.Context, _ string, uids []uint32) error {
 	return p.record(ctx, "unread", uids)
+}
+
+func (p *markProvider) DeleteEmails(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "delete", uids)
+}
+
+func (p *markProvider) ArchiveEmails(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "archive", uids)
+}
+
+func (p *markProvider) MoveEmails(ctx context.Context, uids []uint32, _, _ string) error {
+	return p.record(ctx, "move", uids)
+}
+
+// TestActionsHaveTimeToWaitForTheirTurn: actions of an account run one after
+// the other, so with 30 seconds in total the last of many quick deletes
+// failed before it was sent, and its email came back.
+func TestActionsHaveTimeToWaitForTheirTurn(t *testing.T) {
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
+	p := &markProvider{}
+	d.providers["a"] = p
+	params := json.RawMessage(`{"account_id":"a","folder":"INBOX","source_folder":"INBOX","dest_folder":"Work","uids":[1]}`)
+	for _, handle := range []func(context.Context, *daemonrpc.Conn, json.RawMessage) (any, error){d.handleDeleteEmails, d.handleArchiveEmails, d.handleMoveEmails, d.handleMarkRead} {
+		if _, err := handle(context.Background(), nil, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, budget := range p.budget {
+		if budget < 4*time.Minute || budget > 5*time.Minute {
+			t.Errorf("%s has %s, want over 4 minutes, but under the 5 the app waits for the reply", p.calls[i], budget.Round(time.Second))
+		}
+	}
 }
 
 // TestMarkReadMakesOneProviderCall: a list of emails is one call (one
@@ -378,7 +542,7 @@ func TestMarkReadMakesOneProviderCall(t *testing.T) {
 			if !slices.Equal(p.uids[0], []uint32{1, 2, 3}) {
 				t.Errorf("uids = %v, want [1 2 3]", p.uids[0])
 			}
-			if p.budget[0] < mutateTimeout-time.Second {
+			if p.budget[0] < httpclient.MailActionTimeout-time.Second {
 				t.Errorf("call started with %s of its time limit left", p.budget[0])
 			}
 		})

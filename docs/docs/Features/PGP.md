@@ -11,7 +11,7 @@ Matcha supports PGP (Pretty Good Privacy) for signing and encrypting your emails
 - **WKD Key Discovery**: Automatically look up recipient and sender public keys via the Web Key Directory (WKD) protocol.
 - **Per-Account Configuration**: Configure separate keys for each email account.
 - **Sign by Default**: Optionally enable automatic signing for all outgoing emails.
-- **Encrypt by Default**: Optionally encrypt all outgoing emails when recipient keys are available.
+- **Encrypted Replies**: Replies to encrypted emails, and forwards of them, are encrypted as well.
 - **YubiKey Support**: Sign emails using a YubiKey or other OpenPGP smartcard.
 
 ## Setting Up PGP (File-Based Keys)
@@ -59,7 +59,6 @@ Open **Settings**, select an account, and configure the PGP section:
 | **Private Key Path** | Path to your private key file (e.g. `~/.config/matcha/pgp/private.asc`) |
 | **Key Source** | `File` for file-based keys, `YubiKey` for hardware keys |
 | **Sign by Default** | Toggle to automatically sign all outgoing emails |
-| **Encrypt by Default** | Toggle to encrypt when recipient keys are available |
 
 Your configuration is stored per-account in `~/.config/matcha/config.json`:
 
@@ -70,8 +69,7 @@ Your configuration is stored per-account in `~/.config/matcha/config.json`:
       "email": "you@example.com",
       "pgp_public_key": "/home/you/.config/matcha/pgp/public.asc",
       "pgp_private_key": "/home/you/.config/matcha/pgp/private.asc",
-      "pgp_sign_by_default": true,
-      "pgp_encrypt_by_default": false
+      "pgp_sign_by_default": true
     }
   ]
 }
@@ -83,7 +81,9 @@ When **Sign by Default** is enabled, all outgoing emails are automatically signe
 
 ### 5. Sending Encrypted Emails
 
-To encrypt an email, turn on the **Encrypt PGP** toggle in the composer's attachments row, under the body (`✓` means on). Move to it with `tab` and press `space` or `enter`, or click it. It shows once Matcha finds a public key for one of the recipients. For encryption to work, you need the recipient's public key stored in:
+To encrypt an email, turn on the **Encrypt PGP** toggle in the composer's attachments row, under the body (`✓` means on). Move to it with `tab` and press `space` or `enter`, or click it. It shows once Matcha finds a public key for one of the recipients. In a reply to an encrypted email, or a forward of one, it is on from the start.
+
+While the toggle is on, the email is never sent in clear. If the key of a recipient cannot be found, sending fails and names the recipient: add the key, or turn encryption off. For encryption to work, you need the recipient's public key stored in:
 
 ```
 ~/.config/matcha/pgp/<recipient-email>.asc
@@ -127,7 +127,7 @@ Missing PGP keys for:
 Download from WKD?
 ```
 
-The dialog has **Yes** and **No** buttons. Press `y` (or click **Yes**) to download and cache the keys, which also turns on encryption. Press `n` or `esc` to cancel. Keys that cannot be found via WKD will be reported in a notification.
+The dialog has **Yes** and **No** buttons. Press `y` (or click **Yes**) to download and cache the keys, which also turns on encryption. Press `n` or `esc` to cancel. Keys that cannot be found via WKD will be reported in a notification; encryption stays on until you turn it off.
 
 #### Signature Verification
 

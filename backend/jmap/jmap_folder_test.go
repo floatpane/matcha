@@ -3,14 +3,38 @@ package jmap
 import (
 	"testing"
 
+	jmapclient "git.sr.ht/~rockorager/go-jmap"
 	"git.sr.ht/~rockorager/go-jmap/mail/mailbox"
 )
 
 func TestFolderName(t *testing.T) {
-	if got := folderName(&mailbox.Mailbox{Name: "Inbox", Role: mailbox.RoleInbox}); got != "INBOX" {
-		t.Errorf("inbox: got %q, want INBOX", got)
+	byID := map[jmapclient.ID]*mailbox.Mailbox{
+		"inbox":    {Name: "Inbox", Role: mailbox.RoleInbox},
+		"receipts": {Name: "Receipts", ParentID: "inbox"},
+		"work":     {Name: "Work"},
+		"projects": {Name: "Projects", ParentID: "work"},
+		"done":     {Name: "Done", ParentID: "projects"},
+		"orphan":   {Name: "Orphan", ParentID: "gone"},
 	}
-	if got := folderName(&mailbox.Mailbox{Name: "Work"}); got != "Work" {
-		t.Errorf("folder: got %q, want Work", got)
+	for id, want := range map[jmapclient.ID]string{
+		"inbox":    "INBOX",
+		"receipts": "INBOX/Receipts",
+		"work":     "Work",
+		"done":     "Work/Projects/Done",
+		"orphan":   "Orphan",
+	} {
+		if got := folderName(byID[id], byID); got != want {
+			t.Errorf("%s: got %q, want %q", id, got, want)
+		}
+	}
+}
+
+func TestFolderNameSurvivesALoopOfParents(t *testing.T) {
+	byID := map[jmapclient.ID]*mailbox.Mailbox{
+		"a": {Name: "A", ParentID: "b"},
+		"b": {Name: "B", ParentID: "a"},
+	}
+	if got := folderName(byID["a"], byID); got != "B/A" {
+		t.Errorf("got %q, want B/A", got)
 	}
 }

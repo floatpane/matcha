@@ -32,7 +32,6 @@ func (s *deleteService) DeleteEmails(_, _ string, uids []uint32) error {
 // service cannot reach the mail server.
 func newRetryManager(t *testing.T) (*Manager, *fakeFolderInbox, *deleteService) {
 	t.Helper()
-	stubUnreadCache(t)
 	t.Cleanup(emailstore.WaitForBackgroundWrites)
 	mgr, fake := newCounterManager([]fetcher.Email{{UID: 1, AccountID: "acct-a"}, {UID: 2, AccountID: "acct-a"}, {UID: 3, AccountID: "acct-a"}}, 3)
 	svc := &deleteService{err: errOffline}
@@ -103,8 +102,8 @@ func TestRemovalGivesUpAfterThreeAttempts(t *testing.T) {
 	if !strings.HasPrefix(notice, "Could not delete the email in 3 tries") || !strings.Contains(notice, errOffline.Error()) {
 		t.Fatalf("notice of the last failure = %q", notice)
 	}
-	if len(fake.emails) != 3 || fake.unread[emailstore.FolderInbox] != 3 {
-		t.Fatalf("the list shows %d emails and counts %d unread, want 3 each", len(fake.emails), fake.unread[emailstore.FolderInbox])
+	if unread := mgr.store.Unread["acct-a"][emailstore.FolderInbox]; len(fake.emails) != 3 || unread != 3 {
+		t.Fatalf("the list shows %d emails and counts %d unread, want 3 each", len(fake.emails), unread)
 	}
 	if cmd := mgr.Retry(emailstore.FolderInbox, inbox(1, 2, 3), nil); cmd != nil || len(svc.deleted) != 3 {
 		t.Fatalf("%d attempts, and more to come: %v; want 3", len(svc.deleted), cmd != nil)

@@ -189,9 +189,6 @@ func inboxPad(s string, width int) string {
 // built, instead of for every row of every frame (see display).
 func (i item) prepare() item {
 	i.sender, i.subject = inboxSenderText(i), inboxSubjectText(i)
-	if i.accountEmail != "" {
-		i.accountTag = truncateEmail(i.accountEmail)
-	}
 	i.prepared = true
 	return i
 }
