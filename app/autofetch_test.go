@@ -172,3 +172,20 @@ func TestReturningToAFolderFetchesItAgain(t *testing.T) {
 		t.Error("a folder opened again later was not fetched")
 	}
 }
+
+// A folder whose first fetch failed used to be shown as empty for a minute, and
+// longer without automatic fetching.
+func TestReturningToAFolderThatCouldNotBeFetched(t *testing.T) {
+	m, _ := newAutoFetchModel(t, "INBOX")
+	m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	for m.folderInbox.GetCurrentFolder() != "Work" {
+		m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	for range 2 {
+		_, cmd := m.Update(tui.SwitchFolderMsg{FolderName: "Work"})
+		if started(cmd) != 1 {
+			t.Fatal("the folder was not fetched")
+		}
+		m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Work", Errors: map[string]error{"a": errors.New("timeout")}})
+	}
+}
