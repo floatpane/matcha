@@ -14,6 +14,7 @@ import (
 	"log"
 	"mime"
 	"mime/quotedprintable"
+	"net"
 	"net/textproto"
 	"os"
 	"regexp"
@@ -418,12 +419,8 @@ func connect(account *config.Account) (*imapclient.Client, error) {
 	return connectWithOptions(account, nil)
 }
 
-// connectContext connects like connect but gives up when ctx is done: go-imap
-// waits for the replies to STARTTLS and LOGIN without a deadline. A connection
-// that completes after that is closed; one whose server never answers stays
-// until the server or the network drops it.
-// ponytail: the caller returns on time but a stuck setup lingers; dial the
-// socket here and close it on ctx if that ever matters.
+// connectContext connects like connect but gives up when ctx is done. A
+// connection that completes after that is closed.
 func connectContext(ctx context.Context, account *config.Account, handler *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
 	type result struct {
 		c   *imapclient.Client
@@ -445,6 +442,65 @@ func connectContext(ctx context.Context, account *config.Account, handler *imapc
 		}()
 		return nil, ctx.Err()
 	}
+}
+
+// Limits on waiting for a server; tests shorten them.
+var (
+	dialTimeout  = 30 * time.Second
+	replyTimeout = 2 * time.Minute
+	// idleReplyTimeout is longer than the 28 minutes after which go-imap
+	// sends IDLE again, which the server answers.
+	idleReplyTimeout = 30 * time.Minute
+)
+
+// deadlineConn fails a read that waits longer than maxWait. go-imap clears the
+// read deadline between responses, so a server that stops answering would
+// block a command forever.
+type deadlineConn struct {
+	net.Conn
+	maxWait time.Duration
+}
+
+func (c deadlineConn) SetReadDeadline(t time.Time) error {
+	if t.IsZero() {
+		t = time.Now().Add(c.maxWait)
+	}
+	return c.Conn.SetReadDeadline(t)
+}
+
+func dial(addr string, maxWait time.Duration) (net.Conn, error) {
+	conn, err := net.DialTimeout("tcp", addr, dialTimeout) //nolint:noctx
+	if err != nil {
+		return nil, err
+	}
+	return deadlineConn{conn, maxWait}, nil
+}
+
+// dialTLS is imapclient.DialTLS over a deadlineConn.
+func dialTLS(addr string, maxWait time.Duration, options *imapclient.Options) (*imapclient.Client, error) {
+	conn, err := dial(addr, maxWait)
+	if err != nil {
+		return nil, err
+	}
+	tlsConfig := options.TLSConfig.Clone()
+	tlsConfig.NextProtos = []string{"imap"}
+	tlsConn := tls.Client(conn, tlsConfig)
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return nil, err
+	}
+	return imapclient.New(tlsConn, options), nil
+}
+
+// dialStartTLS is imapclient.DialStartTLS over a deadlineConn.
+func dialStartTLS(addr string, maxWait time.Duration, options *imapclient.Options) (*imapclient.Client, error) {
+	conn, err := dial(addr, maxWait)
+	if err != nil {
+		return nil, err
+	}
+	return imapclient.NewStartTLS(conn, options)
 }
 
 func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) (*imapclient.Client, error) {
@@ -476,6 +532,10 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	if w := getDebugIMAPWriter(); w != nil {
 		options.DebugWriter = w
 	}
+	maxWait := replyTimeout
+	if options.UnilateralDataHandler != nil {
+		maxWait = idleReplyTimeout
+	}
 
 	var c *imapclient.Client
 	var err error
@@ -486,15 +546,15 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	// TLS for servers that use non-standard ports for implicit TLS
 	// (e.g. GreenMail on port 3993).
 	if imapPort == 993 {
-		c, err = imapclient.DialTLS(addr, options)
+		c, err = dialTLS(addr, maxWait, options)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		c, err = imapclient.DialStartTLS(addr, options)
+		c, err = dialStartTLS(addr, maxWait, options)
 		if err != nil {
 			// STARTTLS failed; try implicit TLS.
-			c, err = imapclient.DialTLS(addr, options)
+			c, err = dialTLS(addr, maxWait, options)
 			if err != nil {
 				return nil, err
 			}
