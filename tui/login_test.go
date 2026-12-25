@@ -633,6 +633,8 @@ func TestLoginPasswordHintFollowsVisibility(t *testing.T) {
 func TestLoginHintsMatchTheirKeys(t *testing.T) {
 	m := sizedLogin(120, 36)
 	m.inputs[inputProvider].SetValue("custom")
+	m.inputs[inputEmail].SetValue("me@example.com")
+	m.inputs[inputIMAPServer].SetValue("imap.example.com")
 	m.updateFlags()
 	visible := m.visibleFields()
 	for i, f := range visible {
@@ -734,5 +736,49 @@ func TestLoginSMTPCredentials(t *testing.T) {
 	m.updateFlags()
 	if !slices.Contains(m.visibleFields(), inputSMTPUsername) {
 		t.Fatal("SMTP username hidden for POP3")
+	}
+}
+
+// Enter used to save an account that could never work, without an address or a
+// server. The form now goes to the field that is missing and says so.
+func TestLoginAsksForMissingFields(t *testing.T) {
+	fill := map[int]string{
+		inputProvider: "custom", inputEmail: "me@example.com", inputIMAPServer: "imap.example.com",
+		inputJMAPEndpoint: "https://example.com/jmap", inputPOP3Server: "pop.example.com", inputMaildirPath: "/mail",
+	}
+	for protocol, required := range map[string][]int{
+		protocolIMAP:    {inputProvider, inputEmail, inputIMAPServer},
+		protocolJMAP:    {inputEmail, inputJMAPEndpoint},
+		protocolPOP3:    {inputEmail, inputPOP3Server},
+		protocolMaildir: {inputMaildirPath},
+	} {
+		t.Run(protocol, func(t *testing.T) {
+			m := sizedLogin(120, 36)
+			m.inputs[inputProtocol].SetValue(protocol)
+			m.inputs[inputProvider].SetValue("gmial") // no provider Matcha knows
+			for _, field := range append(slices.Clone(required), -1) {
+				m.updateFlags()
+				visible := m.visibleFields()
+				m.focusField(visible[len(visible)-1])
+				_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				if field == -1 {
+					if _, ok := cmd().(Credentials); !ok {
+						t.Fatal("the complete form was not saved")
+					}
+					return
+				}
+				told := false
+				if msgs, ok := cmd().(tea.BatchMsg); ok {
+					for _, c := range msgs {
+						_, notice := c().(NotifyMsg)
+						told = told || notice
+					}
+				}
+				if m.focusIndex != field || !told {
+					t.Fatalf("with field %d missing, the focus is on %d and the user was told: %v", field, m.focusIndex, told)
+				}
+				m.inputs[field].SetValue(fill[field])
+			}
+		})
 	}
 }

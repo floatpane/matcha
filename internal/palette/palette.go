@@ -1,6 +1,7 @@
 package palette
 
 import (
+	"cmp"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -64,6 +65,8 @@ func (p *Palette) HandleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		action := p.SelectedCmd()
 		return action
+	case "ctrl+v":
+		return tui.PasteClipboard
 	default:
 		return p.Update(msg)
 	}
@@ -259,7 +262,7 @@ func BuildCommands(current tea.Model, folderInbox *tui.FolderInbox, cfg *config.
 func EmailExportCommands(ev *tui.EmailView, folderInbox *tui.FolderInbox) []tui.PaletteCommand {
 	email := ev.GetEmail()
 	accountID := ev.GetAccountID()
-	folderName := folderNameFromInbox(folderInbox)
+	folderName := cmp.Or(ev.GetFolder(), folderNameFromInbox(folderInbox)) // a preview stays when the folder changes
 
 	exportAction := func(format string) func() tea.Msg {
 		return func() tea.Msg {

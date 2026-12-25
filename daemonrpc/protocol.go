@@ -18,6 +18,10 @@ type (
 // Event.
 var DecodeMessage = udsrpc.DecodeMessage
 
+// Build is the version and commit of this binary, set by main. The daemon
+// outlives the app, so after an update the two may differ.
+var Build = "dev"
+
 // Standard error codes, re-exported from the shared library.
 const (
 	ErrCodeParse         = udsrpc.ErrCodeParse
@@ -55,6 +59,7 @@ const (
 	MethodQueueEmail      = "QueueEmail"
 	MethodCancelEmail     = "CancelEmail"
 	MethodSearch          = "Search"
+	MethodShutdown        = "Shutdown"
 )
 
 // Event type names.
@@ -81,6 +86,7 @@ type StatusResult struct {
 	Uptime   int64    `json:"uptime_seconds"`
 	Accounts []string `json:"accounts"`
 	PID      int      `json:"pid"`
+	Build    string   `json:"build,omitempty"` // empty from older daemons
 }
 
 type AccountInfo struct {
@@ -229,6 +235,15 @@ type SearchParams struct {
 type NewMailEvent struct {
 	AccountID string `json:"account_id"`
 	Folder    string `json:"folder"`
+	// Count is how many emails arrived and Emails the newest of them. Both
+	// are empty when the mail could not be fetched.
+	Count  int              `json:"count,omitempty"`
+	Emails []NewMailSummary `json:"emails,omitempty"`
+}
+
+type NewMailSummary struct {
+	From    string `json:"from"`
+	Subject string `json:"subject"`
 }
 
 type SyncStartedEvent struct {

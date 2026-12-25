@@ -1,9 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,12 +28,14 @@ import (
 	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/tui"
 	"github.com/floatpane/matcha/view"
+	"github.com/floatpane/termimage"
 	"github.com/zalando/go-keyring"
 )
 
 // TestMain keeps the tests away from the developer's real matcha config and
 // caches.
 func TestMain(m *testing.M) {
+	termimage.MaybeRunWorker() // the image decoder runs this binary
 	// Image protocol detection changes inside tmux.
 	_ = os.Unsetenv("TMUX")
 	_ = os.Unsetenv("TMUX_PANE")
@@ -123,6 +130,106 @@ func TestUnlockAppliesTheSavedSettings(t *testing.T) {
 	}
 }
 
+// TestUnlockReportsABrokenConfig: the sign-in form came up without a word,
+// and signing in replaced the file.
+func TestUnlockReportsABrokenConfig(t *testing.T) {
+	useFreshHome(t)
+	dir, err := config.GetConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"accounts": [],}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(nil, nil, nil, false, nil, nil)
+	m.SetPasswordPrompt()
+	m.Update(tea.WindowSizeMsg{Width: 400, Height: 30}) // room for the path of a temporary file
+
+	m.Update(tui.PasswordVerifiedMsg{})
+	if _, ok := m.current.(*tui.PasswordPrompt); !ok {
+		t.Fatalf("the unlock went on to %T with a config that cannot be loaded", m.current)
+	}
+	if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, path) {
+		t.Fatalf("the screen does not say that %s is broken:\n%s", path, screen)
+	}
+}
+
+// TestSignInKeepsTheSettings: signing in without an account so far started a
+// new config, which replaced the theme, the mailing lists and so on.
+func TestSignInKeepsTheSettings(t *testing.T) {
+	encode := func(t *testing.T, cfg *config.Config) string {
+		t.Helper()
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	signIn := func(t *testing.T, m *Model, want *config.Config) {
+		t.Helper()
+		m.Update(tui.Credentials{Provider: "gmail", Name: "Me", Host: "me@example.com", Password: "secret"})
+		got, err := config.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Accounts) != 1 {
+			t.Fatalf("%d accounts after the sign-in, want 1", len(got.Accounts))
+		}
+		got.Accounts = nil
+		if got, want := encode(t, got), encode(t, want); got != want {
+			t.Errorf("settings after the sign-in = %s, want %s", got, want)
+		}
+	}
+
+	t.Run("of a config without accounts", func(t *testing.T) {
+		useFreshHome(t)
+		keyring.MockInit()
+		setMouse(t, nil)
+		on := true
+		saved := &config.Config{
+			Theme:             "Rose",
+			HasSeenSetupGuide: true,
+			MouseEnabled:      &on,
+			MailingLists:      []config.MailingList{{Name: "Team", Addresses: []string{"team@example.com"}}},
+			PluginSettings:    map[string]map[string]any{"demo": {"greeting": "hello"}},
+		}
+		if err := config.SaveConfig(saved); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := NewModel(cfg, nil, nil, false, nil, nil)
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		if got := m.View().MouseMode; got != tea.MouseModeAllMotion {
+			t.Errorf("MouseMode = %v, want all motion, as saved", got)
+		}
+		signIn(t, m, saved)
+	})
+
+	t.Run("changed just before", func(t *testing.T) {
+		useFreshHome(t)
+		keyring.MockInit()
+		m := newTestModel(t)
+		m.Update(tui.GoToSettingsMsg{})
+		m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // toggles the first setting
+		changed, err := config.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if encode(t, changed) == encode(t, &config.Config{}) {
+			t.Fatal("no setting was changed")
+		}
+		signIn(t, m, changed)
+	})
+}
+
 func TestPaletteSwallowsClicks(t *testing.T) {
 	m := newTestModel(t)
 	rec := &recordingView{}
@@ -134,6 +241,42 @@ func TestPaletteSwallowsClicks(t *testing.T) {
 	m.Update(tea.MouseClickMsg{X: 50, Y: 15, Button: tea.MouseLeft})
 	if rec.received(func(msg tea.Msg) bool { _, ok := msg.(tea.MouseClickMsg); return ok }) {
 		t.Fatal("a click on the open palette reached the view underneath")
+	}
+}
+
+// TestSavingWithoutAKeyring: everything but the passwords is saved, so the
+// user goes on, and hears that the passwords are not.
+func TestSavingWithoutAKeyring(t *testing.T) {
+	useFreshHome(t)
+	keyring.MockInitWithError(errors.New("no Secret Service"))
+	t.Cleanup(keyring.MockInit)
+	m := newTestModel(t)
+	warned := func(when string) {
+		t.Helper()
+		if want := "Saved, but the OS keyring did not take the passwords of me@example.com: no Secret Service"; !m.showErrorNotif || m.errorToast.Message != want {
+			t.Errorf("%s the user reads %q, want %q", when, m.errorToast.Message, want)
+		}
+		m.showErrorNotif = false
+	}
+
+	m.Update(tui.Credentials{Provider: "gmail", Name: "Me", Host: "me@example.com", Password: "secret"})
+	if _, ok := m.current.(tui.Choice); !ok {
+		t.Errorf("the sign-in ended on %T, want the home screen", m.current)
+	}
+	warned("after the sign-in")
+
+	m.Update(tui.SaveMailingListMsg{Name: "Team", Addresses: "team@example.com", EditIndex: -1})
+	if _, ok := m.current.(*tui.Settings); !ok {
+		t.Errorf("saving a mailing list ended on %T, want the settings", m.current)
+	}
+	warned("after saving a mailing list")
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Accounts) != 1 || len(cfg.MailingLists) != 1 {
+		t.Errorf("saved %d accounts and %d mailing lists, want one each", len(cfg.Accounts), len(cfg.MailingLists))
 	}
 }
 
@@ -166,7 +309,7 @@ func TestNotificationsFitNarrowScreens(t *testing.T) {
 func TestReturningViewReceivesCurrentSize(t *testing.T) {
 	m := newTestModel(t)
 	back := &recordingView{}
-	m.current = &recordingView{}
+	m.current = tui.NewFilePicker(t.TempDir())
 	m.previousModel = back
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.Update(tui.RestoreViewMsg{})
@@ -205,6 +348,7 @@ type fakeService struct {
 	gate         chan struct{} // when set, Subscribe/Unsubscribe wait for it
 	subscribeErr error
 	queueErr     error
+	onQueue      func(draftID string) error // when set, called for every email queued
 	subs         []string
 	unsubs       []string
 	closed       int
@@ -255,10 +399,19 @@ func (f *fakeService) QueueEmail(_ string, _, _, _ []string, _, _, _ string, _, 
 	if f.queueErr != nil {
 		return "", f.queueErr
 	}
+	if f.onQueue != nil {
+		if err := f.onQueue(draftID); err != nil {
+			return "", err
+		}
+	}
 	f.queued++
 	f.draftIDs = append(f.draftIDs, draftID)
+	if !f.daemon {
+		return "", nil // already sent, so there is no job
+	}
 	return "job", nil
 }
+func (f *fakeService) CancelEmail(string) error { return nil }
 func (f *fakeService) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -838,7 +991,7 @@ const remoteImageTestBody = `<p>hi</p><img src="http://127.0.0.1:1/x.png">`
 func remoteImageLoads(cmd tea.Cmd) int {
 	n := 0
 	for _, msg := range runBatch(cmd) {
-		if tui.IsRemoteImagesResult(msg) {
+		if tui.IsImagesResult(msg) {
 			n++
 		}
 	}
@@ -911,6 +1064,7 @@ func TestOpenedEmailsLoadRemoteImagesWhenChosen(t *testing.T) {
 		_, cmd := m.Update(tui.OpenFullscreenFromSplitMsg{})
 		fullScreen("from the preview", cmd)
 		m.store.SetFolder("INBOX", []fetcher.Email{email})
+		m.Update(tui.ViewEmailMsg{UID: 1, AccountID: "a"})
 		_, cmd = m.Update(tui.EmailBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
 		fullScreen("on its own", cmd)
 
@@ -951,7 +1105,7 @@ func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
 		t.Fatal("the reader did not start loading its remote images")
 	}
 	// Parked as the file pickers park the screen they cover.
-	m.previousModel, m.current = reader, &recordingView{}
+	m.previousModel, m.current = reader, tui.NewFilePicker(t.TempDir())
 	m.Update(load())
 	m.Update(tui.RestoreViewMsg{})
 	if m.current != tea.Model(reader) {
@@ -970,7 +1124,7 @@ func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
 	_, cmd := m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
 	var result tea.Msg
 	for _, msg := range runBatch(cmd) {
-		if tui.IsRemoteImagesResult(msg) {
+		if tui.IsImagesResult(msg) {
 			result = msg
 		}
 	}
@@ -981,6 +1135,115 @@ func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
 	m.Update(result)
 	if !fi.GetPreviewPane().OffersRemoteImages() {
 		t.Fatal("the preview missed the result of its load while the folder screen was off screen")
+	}
+}
+
+// imagesResult runs cmd, and the commands it nests, side by side until one
+// brings the result of an image load.
+func imagesResult(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	results := make(chan tea.Msg, 1)
+	var run func(cmd tea.Cmd)
+	run = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		msg := cmd()
+		cmds, _ := nestedCmds(msg)
+		for _, c := range cmds {
+			go run(c)
+		}
+		if tui.IsImagesResult(msg) {
+			select {
+			case results <- msg:
+			default:
+			}
+		}
+	}
+	go run(cmd)
+	select {
+	case msg := <-results:
+		return msg
+	case <-time.After(20 * time.Second):
+		t.Fatal("no images were loaded")
+		return nil
+	}
+}
+
+// emailWithPicture returns an opened email with an embedded picture.
+func emailWithPicture(t *testing.T) fetcher.Email {
+	t.Helper()
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 400, 160))); err != nil {
+		t.Fatal(err)
+	}
+	return fetcher.Email{
+		UID: 1, AccountID: "a", From: "Ann <ann@example.com>", Subject: "picture", IsRead: true,
+		Body: `<p>hi</p><img src="cid:picture"><p>bye</p>`, BodyMIMEType: "text/html",
+		Attachments: []fetcher.Attachment{{Filename: "picture.png", ContentID: "picture", Inline: true, Data: data.Bytes()}},
+	}
+}
+
+// TestEmbeddedImagesReachEveryReader opens an email with an embedded image in
+// the split preview, full screen and beside a reply: the image is drawn in the
+// background, and its result gets to each of them.
+func TestEmbeddedImagesReachEveryReader(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	opened := emailWithPicture(t)
+	listed := opened
+	listed.Body, listed.BodyMIMEType, listed.Attachments = "", "", nil
+	for name, open := range map[string]func(*Model) tea.Cmd{
+		"split preview": func(m *Model) tea.Cmd {
+			m.folderInbox.OpenSplitPreview(1, "a", nil)
+			_, cmd := m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Folder: "INBOX", Body: opened.Body, BodyMIMEType: opened.BodyMIMEType, Attachments: opened.Attachments})
+			return cmd
+		},
+		"full screen": func(m *Model) tea.Cmd {
+			m.Update(tui.ViewEmailMsg{UID: 1, AccountID: "a", Folder: "INBOX"})
+			_, cmd := m.Update(tui.EmailBodyFetchedMsg{UID: 1, AccountID: "a", Folder: "INBOX", Body: opened.Body, BodyMIMEType: opened.BodyMIMEType, Attachments: opened.Attachments})
+			return cmd
+		},
+		"reply": func(m *Model) tea.Cmd {
+			_, cmd := m.Update(tui.ReplyToEmailMsg{Email: opened})
+			return cmd
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newTestModel(t)
+			m.config = &config.Config{Accounts: accounts, ShowOriginalOnReply: true, DisableSpellcheck: true}
+			m.folderInbox = tui.NewFolderInbox([]string{"INBOX"}, accounts)
+			m.setFolderInboxEmails("INBOX", []fetcher.Email{listed})
+			m.current = m.folderInbox
+			m.updateCurrentWindowSize()
+			cmd := open(m)
+			if n := len(m.visibleImages()); n != 0 {
+				t.Fatalf("%d images were drawn before the text showed", n)
+			}
+			m.Update(imagesResult(t, cmd))
+			if n := len(m.visibleImages()); n != 1 {
+				t.Fatalf("%d images show, want 1", n)
+			}
+		})
+	}
+}
+
+// TestParkedReaderDrawsItsImagesForANewSize resizes the terminal while a file
+// picker covers an email: once the email is back, its images are drawn for the
+// new size.
+func TestParkedReaderDrawsItsImagesForANewSize(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	m := newTestModel(t)
+	sz := m.currentWindowSize()
+	reader := tui.NewEmailView(emailWithPicture(t), 0, sz.Width, sz.Height, tui.MailboxInbox, false)
+	reader.Update(imagesResult(t, reader.Init()))
+	drawn := reader.VisibleImages()
+	m.previousModel, m.current = reader, tui.NewFilePicker(t.TempDir())
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 30})
+	_, cmd := m.Update(tui.RestoreViewMsg{})
+	m.Update(imagesResult(t, cmd))
+	if images := m.visibleImages(); len(drawn) != 1 || len(images) != 1 || images[0].ID == drawn[0].ID || images[0].Cols >= drawn[0].Cols {
+		t.Fatalf("the image drawn as %+v came back as %+v", drawn, images)
 	}
 }
 
@@ -1015,6 +1278,23 @@ func TestCachedBodyKeepsEncryptionStatus(t *testing.T) {
 			if reader.Init() != nil {
 				t.Errorf("%s: the email opened from the cache loaded its remote images by itself", status.Filename)
 			}
+		}
+	}
+}
+
+// TestEncryptedFilesAreNotCached: an encrypted email with files is fetched and
+// decrypted each time, since its files cannot be downloaded on their own.
+func TestEncryptedFilesAreNotCached(t *testing.T) {
+	useFreshHome(t)
+	m := newTestModel(t)
+	m.config = &config.Config{}
+	status := fetcher.Attachment{Filename: "pgp-status.internal", IsPGPEncrypted: true}
+	m.cacheEmailBody("INBOX", 1, "a", "text", "text/plain", []fetcher.Attachment{status})
+	m.cacheEmailBody("INBOX", 2, "a", "text", "text/plain", []fetcher.Attachment{{Filename: "contract.pdf", Data: []byte("PDF")}, status})
+	backgroundWrites.Wait()
+	for uid, want := range map[uint32]bool{1: true, 2: false} {
+		if got := cachedEmailBody("INBOX", uid, "a", m.config.GetBodyCacheThreshold()); (got != nil) != want {
+			t.Errorf("email %d is cached as %+v", uid, got)
 		}
 	}
 }
@@ -1119,29 +1399,20 @@ func TestQuitAfterHandoffLeavesTheDraftToTheDaemon(t *testing.T) {
 	fake := newFakeService(true)
 	release := useSlowService(t, fake)
 	m := newConfiguredModel(t)
-	composer := tui.NewComposerWithAccounts(m.config.Accounts, "acct", "you@example.com", "Hi", "Body", true)
-	draft := composer.ToDraft()
-	if err := config.SaveDraft(draft); err != nil {
-		t.Fatal(err)
-	}
-	composer.SetDraftID(draft.ID)
-	m.current = composer
-	msgs := startCmds(updateQuickly(t, m, tui.SendEmailMsg{To: "you@example.com", Subject: "Hi", Body: "Body", AccountID: "acct"}))
+	composer := newEmail(m)
+	msgs := startSend(t, m, composer)
 	m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	release()
-	m.Update(awaitMsg[sendFinishedMsg](t, msgs, nil))
+	finishSend(t, m, msgs)
 	if !m.quitting {
 		t.Fatal("the program did not quit once the email was handed off")
 	}
-	cache, err := config.LoadDraftsCache()
-	if err != nil {
-		t.Fatal(err)
+	draftID := composer.GetDraftID()
+	if !draftSaved(draftID) {
+		t.Fatal("quitting left no draft of an email that may still fail to send; the daemon deletes it after a successful send")
 	}
-	if !slices.ContainsFunc(cache.Drafts, func(d config.Draft) bool { return d.ID == draft.ID }) {
-		t.Fatal("quitting deleted the draft of an email that may still fail to send; the daemon deletes it after a successful send")
-	}
-	if got := fake.draftIDsQueued(); !slices.Equal(got, []string{draft.ID}) {
-		t.Fatalf("the daemon was told draft %q, want %q", got, draft.ID)
+	if got := fake.draftIDsQueued(); !slices.Equal(got, []string{draftID}) {
+		t.Fatalf("the daemon was told draft %q, want %q", got, draftID)
 	}
 }
 
@@ -1267,6 +1538,114 @@ func TestEditAccountSavesSMTPCredentials(t *testing.T) {
 	acc = m.config.Accounts[0]
 	if acc.SMTPUsername != "" || acc.SMTPPassword != "new" {
 		t.Fatalf("new SMTP password: got username %q, SMTP password %q", acc.SMTPUsername, acc.SMTPPassword)
+	}
+}
+
+// editAccount opens the form of m's only account the way the settings screen
+// does, enters name as its display name and returns the submitted form.
+func editAccount(t *testing.T, m *Model, name string) tui.Credentials {
+	t.Helper()
+	settings := tui.NewSettings(m.config)
+	settings.RestoreState(tui.SettingsState{ActivePane: tui.PaneContent, ActiveCategory: tui.CategoryAccounts})
+	_, cmd := settings.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if cmd == nil {
+		t.Fatal("the settings screen did not open the account")
+	}
+	open := cmd().(tui.GoToEditAccountMsg)
+	open.Name = name // the form starts with this name instead of having it typed
+	m.Update(open)
+
+	m.current.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // to the last field, where enter submits
+	_, submit := m.current.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if submit == nil {
+		t.Fatal("the form was not submitted")
+	}
+	return submit().(tui.Credentials)
+}
+
+// Renaming an account used to delete its PGP setup, its signature and its
+// pass_cmd. Every field is checked, so one added to config.Account later
+// cannot get lost either.
+func TestEditAccountKeepsEverythingElse(t *testing.T) {
+	for _, form := range []config.Account{
+		{Protocol: "imap", ServiceProvider: "gmail", AuthMethod: "oauth2"},
+		{Protocol: "imap", ServiceProvider: "icloud", AuthMethod: "password"},
+		{Protocol: "imap", ServiceProvider: "custom", AuthMethod: "password"},
+		{Protocol: "jmap", AuthMethod: "token"},
+		{Protocol: "pop3", AuthMethod: "password"},
+		{Protocol: "maildir", AuthMethod: "password"},
+	} {
+		t.Run(form.Protocol+" "+form.ServiceProvider, func(t *testing.T) {
+			var want config.Account
+			fields := reflect.ValueOf(&want).Elem()
+			for i := range fields.NumField() {
+				name := fields.Type().Field(i).Name
+				switch f := fields.Field(i); f.Kind() {
+				case reflect.String:
+					f.SetString(name + strings.Repeat("/long/path", 20))
+				case reflect.Int:
+					f.SetInt(int64(1000 + i))
+				case reflect.Bool:
+					f.SetBool(true)
+				case reflect.Pointer:
+					f.Set(reflect.New(f.Type().Elem()))
+				default:
+					t.Fatalf("give %s, a %s, a value here", name, f.Kind())
+				}
+			}
+			want.Protocol, want.ServiceProvider, want.AuthMethod = form.Protocol, form.ServiceProvider, form.AuthMethod
+			m := NewModel(&config.Config{HasSeenSetupGuide: true, Accounts: []config.Account{want}}, nil, nil, false, nil, nil)
+
+			m.updateConfigFromCredentials(editAccount(t, m, "New name"))
+
+			want.Name = "New name"
+			got := reflect.ValueOf(m.config.Accounts[0])
+			for i := range fields.NumField() {
+				if g, w := got.Field(i).Interface(), fields.Field(i).Interface(); !reflect.DeepEqual(g, w) {
+					t.Errorf("%s = %v, want %v", fields.Type().Field(i).Name, g, w)
+				}
+			}
+		})
+	}
+}
+
+// The password that pass_cmd returned was copied to the OS keyring when the
+// account was edited, which it is meant to avoid.
+func TestEditAccountWithPassCmd(t *testing.T) {
+	useFreshHome(t)
+	keyring.MockInit()
+	cfg := &config.Config{HasSeenSetupGuide: true, Accounts: []config.Account{{
+		ID: "acc", Email: "me@example.com", ServiceProvider: "custom", IMAPServer: "imap.example.com",
+		PassCmd: "pass show me", Password: "from pass_cmd", SC: &config.SessionCache{},
+	}}}
+	m := NewModel(cfg, nil, nil, false, nil, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	stored := func(key string) string {
+		secret, _ := keyring.Get("matcha-email-client", key)
+		return secret
+	}
+
+	edit := editAccount(t, m, "New name")
+	edit.SMTPPassword = "smtp"
+	m.Update(edit)
+	if acc := m.config.Accounts[0]; acc.PassCmd != "pass show me" || acc.Password != "from pass_cmd" || acc.SMTPPassword != "" {
+		t.Errorf("after an edit without a new password: pass_cmd %q, password %q, SMTP password %q", acc.PassCmd, acc.Password, acc.SMTPPassword)
+	}
+	if got := stored("me@example.com"); got != "" {
+		t.Errorf("the keyring got the password %q", got)
+	}
+	if !m.showErrorNotif {
+		t.Error("nothing said that the SMTP password was not saved")
+	}
+
+	edit = editAccount(t, m, "New name")
+	edit.Password, edit.SMTPPassword = "typed", "smtp"
+	m.Update(edit)
+	if acc := m.config.Accounts[0]; acc.PassCmd != "" {
+		t.Errorf("pass_cmd is still %q after a new password was typed", acc.PassCmd)
+	}
+	if main, smtp := stored("me@example.com"), stored("me@example.com:smtp-password"); main != "typed" || smtp != "smtp" {
+		t.Errorf("keyring has the password %q and the SMTP password %q, want the typed ones", main, smtp)
 	}
 }
 

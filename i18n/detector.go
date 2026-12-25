@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"cmp"
 	"os"
 	"strings"
 
@@ -16,7 +17,7 @@ func DetectLanguage(cfg *config.Config) string {
 
 	// 2. Check environment variables
 	if lang := detectFromEnv(); lang != "" {
-		return normalizeLanguageCode(lang)
+		return lang
 	}
 
 	// 3. Default to English
@@ -28,14 +29,20 @@ func detectFromConfig(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	return cfg.GetLanguage()
+	return cfg.Language
 }
 
-// detectFromEnv gets language from environment variables.
+// detectFromEnv gets the first available language from the environment
+// variables, which it reads like gettext: the C locale is English, and
+// otherwise LANGUAGE may list languages to try before that of the locale.
 func detectFromEnv() string {
-	// Check standard language environment variables
-	for _, envVar := range []string{"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"} {
-		if lang := os.Getenv(envVar); lang != "" {
+	locale := cmp.Or(os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG"))
+	switch normalizeLanguageCode(locale) {
+	case "", "C", "POSIX":
+		return ""
+	}
+	for lang := range strings.SplitSeq(os.Getenv("LANGUAGE")+":"+locale, ":") {
+		if lang = normalizeLanguageCode(lang); HasLanguage(lang) {
 			return lang
 		}
 	}

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func testContact(name, email string, lastUsed time.Time, useCount int) config.Contact {
@@ -118,25 +121,6 @@ func TestExportToCSVNoHeader(t *testing.T) {
 	}
 }
 
-func TestEscapeCSV(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"simple", "simple"},
-		{"with,comma", `"with,comma"`},
-		{"with\"quote", `"with""quote"`},
-		{"with,comma\"both", `"with,comma""both"`},
-	}
-
-	for _, tt := range tests {
-		result := escapeCSV(tt.input)
-		if result != tt.expected {
-			t.Errorf("escapeCSV(%q) = %q, expected %q", tt.input, result, tt.expected)
-		}
-	}
-}
-
 func TestExportToCSVWithSpecialChars(t *testing.T) {
 	contacts := []config.Contact{
 		testContact("Test, User", "test@example.com", time.Now(), 1),
@@ -148,14 +132,26 @@ func TestExportToCSVWithSpecialChars(t *testing.T) {
 		t.Fatalf("exportToCSV failed: %v", err)
 	}
 
-	output := string(data)
-	if !contains(output, `"Test, User"`) {
-		t.Error("expected escaped comma in name")
+	records, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+	if err != nil {
+		t.Fatalf("exportToCSV wrote invalid CSV: %v\n%s", err, data)
 	}
-	// Go's csv package escapes quotes by doubling them inside quotes
-	if !contains(output, `"Test ""Quotes""")`) {
-		// Also check for the single-quote version that the test helper might find
-		t.Logf("CSV output: %s", output)
+	if len(records) != 3 || records[1][0] != "Test, User" || records[2][0] != `Test "Quotes"` {
+		t.Errorf("exportToCSV changed the names: %q", records)
+	}
+}
+
+func TestContactsExportFailsWithoutContacts(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	if err := config.SaveContactsCache(&config.ContactsCache{}); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "contacts.json")
+	if err := RunContactsExport([]string{"-o", output}); err == nil {
+		t.Error("matcha contacts export succeeded without writing a file")
+	}
+	if err := RunContactsExport([]string{output}); err == nil || !strings.Contains(err.Error(), "unexpected arguments") {
+		t.Errorf("err = %v for a file without -o, want unexpected arguments", err)
 	}
 }
 

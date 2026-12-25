@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -82,22 +80,13 @@ func NewCLIClient(cfg *config.Config, autoStart bool) Service {
 
 	// Daemon not running — auto-start it.
 	loglevel.Debugf("service: daemon not running, auto-starting")
-	if err := autoStartDaemon(); err != nil {
-		loglevel.Debugf("service: auto-start failed: %v, using direct mode", err)
+	client, err := StartDaemon()
+	if err != nil {
+		log.Printf("service: the daemon did not start, using direct mode: %v", err)
 		return newDirectService(cfg)
 	}
-
-	// Wait briefly for daemon to become ready, then connect.
-	for range 20 {
-		time.Sleep(100 * time.Millisecond)
-		if svc := tryConnectWithConfig(cfg); svc != nil {
-			loglevel.Debugf("service: connected to auto-started daemon")
-			return svc
-		}
-	}
-
-	log.Println("service: daemon started but not responding, using direct mode")
-	return newDirectService(cfg)
+	loglevel.Debugf("service: connected to auto-started daemon")
+	return newDaemonService(cfg, client)
 }
 
 func tryConnectWithConfig(cfg *config.Config) *daemonService {
@@ -123,21 +112,6 @@ func dialDaemon() (*Client, error) {
 		return nil, err
 	}
 	return client, nil
-}
-
-func autoStartDaemon() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-
-	cmd := exec.Command(exe, "daemon", "run") //nolint:noctx
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Stdin = nil
-	cmd.SysProcAttr = DaemonProcAttr()
-
-	return cmd.Start()
 }
 
 // maxReconnectBackoff caps the delay between attempts to reach a daemon that
@@ -746,7 +720,7 @@ func (s *directService) DeleteEmails(accountID, folder string, uids []uint32) er
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	if err := p.DeleteEmails(ctx, folder, uids); err != nil {
 		return err
@@ -760,7 +734,7 @@ func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) e
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	if err := p.ArchiveEmails(ctx, folder, uids); err != nil {
 		return err
@@ -774,7 +748,7 @@ func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst str
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	if err := p.MoveEmails(ctx, uids, src, dst); err != nil {
 		return err
@@ -788,7 +762,7 @@ func (s *directService) MarkRead(accountID, folder string, uids []uint32) error 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	return p.MarkAsRead(ctx, folder, uids)
 }
@@ -798,7 +772,7 @@ func (s *directService) MarkUnread(accountID, folder string, uids []uint32) erro
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	return p.MarkAsUnread(ctx, folder, uids)
 }
