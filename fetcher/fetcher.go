@@ -181,6 +181,54 @@ func addressMatches(candidate, fetchEmail string, account *config.Account) bool 
 	return false
 }
 
+// bareAddress returns the address in "Name <address>". Unlike net/mail it
+// accepts the names formatAddress leaves unquoted, such as "Doe, Jane".
+func bareAddress(s string) string {
+	if i := strings.LastIndex(s, "<"); i >= 0 {
+		s = strings.TrimSuffix(strings.TrimSpace(s[i+1:]), ">")
+	}
+	return strings.TrimSpace(s)
+}
+
+// ownAddresses lists the addresses the account is set up with, in lower case.
+func ownAddresses(account *config.Account) []string {
+	addrs := []string{account.Email, account.FetchEmail, account.SendAsEmail}
+	for i, addr := range addrs {
+		addrs[i] = strings.ToLower(bareAddress(addr))
+	}
+	return addrs
+}
+
+// IsOwnAddress reports whether addr is an address the account is set up with
+// (see addressMatches).
+func IsOwnAddress(addr string, account *config.Account) bool {
+	return slices.ContainsFunc(ownAddresses(account), func(own string) bool {
+		return addressMatches(bareAddress(addr), own, account)
+	})
+}
+
+// CatchAllAddress returns the address among addrs that mail for a catch-all
+// account was sent to, or "". Every address on its domain is taken to be the
+// user's, but the ones the account is set up with come first: on a domain
+// shared with others, another one may be a colleague's.
+func CatchAllAddress(addrs []string, account *config.Account) string {
+	if !account.CatchAll {
+		return ""
+	}
+	if i := slices.IndexFunc(addrs, func(addr string) bool { return IsOwnAddress(addr, account) }); i >= 0 {
+		return bareAddress(addrs[i])
+	}
+	owned := ownAddresses(account)
+	for _, addr := range addrs {
+		addr = bareAddress(addr)
+		_, domain, ok := strings.Cut(strings.ToLower(addr), "@")
+		if ok && slices.ContainsFunc(owned, func(own string) bool { return strings.HasSuffix(own, "@"+domain) }) {
+			return addr
+		}
+	}
+	return ""
+}
+
 // deliveryHeadersMatch checks if any of the Delivered-To, X-Forwarded-To, or
 // X-Original-To headers contain the given email address. This catches
 // auto-forwarded emails where the envelope To/Cc don't match the local account.

@@ -523,8 +523,10 @@ func (m *Inbox) accountLabelForEmail(email fetcher.Email) string {
 		}
 	}
 
-	if owningAcc != nil && owningAcc.CatchAll && len(email.To) > 0 {
-		return extractEmailAddress(email.To[0])
+	if owningAcc != nil {
+		if addr := fetcher.CatchAllAddress(email.To, owningAcc); addr != "" {
+			return addr
+		}
 	}
 
 	for _, acc := range m.accounts {
