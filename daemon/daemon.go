@@ -473,40 +473,39 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	syncInbox := func(acct config.Account) {
+		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
+			AccountID: acct.ID,
+			Folder:    inboxFolder,
+		})
+
+		// Syncs incrementally and updates the folder cache.
+		total, arrived, err := d.syncFolder(&acct, inboxFolder)
+		if err != nil {
+			log.Printf("daemon: sync %s failed: %v", acct.Email, err)
+			d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncError, daemonrpc.SyncErrorEvent{
+				AccountID: acct.ID,
+				Folder:    inboxFolder,
+				Error:     err.Error(),
+			})
+			return
+		}
+
+		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
+			AccountID:  acct.ID,
+			Folder:     inboxFolder,
+			EmailCount: total,
+		})
+		if arrived > 0 {
+			d.announceNewMail(&acct, inboxFolder)
+		}
+	}
 	// Side by side: a server that hangs must not hold up the other accounts.
 	var syncs sync.WaitGroup
 	for _, acct := range accounts {
-		syncs.Go(func() { d.syncInbox(&acct) })
+		syncs.Go(func() { syncInbox(acct) })
 	}
 	syncs.Wait()
-}
-
-func (d *Daemon) syncInbox(acct *config.Account) {
-	d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
-		AccountID: acct.ID,
-		Folder:    inboxFolder,
-	})
-
-	// Syncs incrementally and updates the folder cache.
-	total, arrived, err := d.syncFolder(acct, inboxFolder)
-	if err != nil {
-		log.Printf("daemon: sync %s failed: %v", acct.Email, err)
-		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncError, daemonrpc.SyncErrorEvent{
-			AccountID: acct.ID,
-			Folder:    inboxFolder,
-			Error:     err.Error(),
-		})
-		return
-	}
-
-	d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
-		AccountID:  acct.ID,
-		Folder:     inboxFolder,
-		EmailCount: total,
-	})
-	if arrived > 0 {
-		d.announceNewMail(acct, inboxFolder)
-	}
 }
 
 // startIdleWatchers starts IMAP IDLE watchers for all accounts on INBOX.
