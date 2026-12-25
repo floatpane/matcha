@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"time"
 	"uuid"
 
+	udsrpc "github.com/floatpane/go-uds-jsonrpc"
 	"github.com/floatpane/matcha/backend"
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/internal/httpclient"
 )
@@ -36,8 +39,20 @@ func parseError(err error) error {
 	return &daemonrpc.Error{Code: daemonrpc.ErrCodeParse, Message: err.Error()}
 }
 
+// codeUnreachable makes the client able to tell a mail server that could not
+// be reached from one that refused: it tries the first again later.
+func codeUnreachable(handle udsrpc.HandlerFunc) udsrpc.HandlerFunc {
+	return func(ctx context.Context, conn *daemonrpc.Conn, params json.RawMessage) (any, error) {
+		result, err := handle(ctx, conn, params)
+		if backend.IsUnreachable(err) {
+			err = &daemonrpc.Error{Code: daemonrpc.ErrCodeUnreachable, Message: err.Error()}
+		}
+		return result, err
+	}
+}
+
 func (d *Daemon) handlePing(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
-	return daemonrpc.PingResult{Pong: true}, nil
+	return daemonrpc.PingResult{Pong: true, Build: daemonrpc.Build}, nil
 }
 
 func (d *Daemon) handleGetStatus(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
@@ -53,7 +68,13 @@ func (d *Daemon) handleGetStatus(_ context.Context, _ *daemonrpc.Conn, _ json.Ra
 		Uptime:   int64(time.Since(d.startTime).Seconds()),
 		Accounts: accounts,
 		PID:      os.Getpid(),
+		Build:    daemonrpc.Build,
 	}, nil
+}
+
+func (d *Daemon) handleShutdown(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
+	d.Shutdown()
+	return true, nil
 }
 
 func (d *Daemon) handleGetAccounts(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
@@ -182,6 +203,7 @@ func (d *Daemon) handleDeleteEmails(ctx context.Context, _ *daemonrpc.Conn, para
 	if err := p.DeleteEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -202,6 +224,7 @@ func (d *Daemon) handleArchiveEmails(ctx context.Context, _ *daemonrpc.Conn, par
 	if err := p.ArchiveEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -222,6 +245,7 @@ func (d *Daemon) handleMoveEmails(ctx context.Context, _ *daemonrpc.Conn, params
 	if err := p.MoveEmails(ctx, args.UIDs, args.SourceFolder, args.DestFolder); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.SourceFolder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -329,13 +353,18 @@ func (d *Daemon) handleSubscribe(_ context.Context, conn *daemonrpc.Conn, params
 		return nil, parseError(err)
 	}
 
-	key := args.AccountID + ":" + args.Folder
+	key := subscriptionKey(args.AccountID, args.Folder)
 
 	d.subMu.Lock()
 	if d.subscriptions[conn] == nil {
 		d.subscriptions[conn] = make(map[string]struct{})
 	}
 	d.subscriptions[conn][key] = struct{}{}
+	if !slices.Contains(d.server.Clients(), conn) {
+		// It disconnected meanwhile, so nothing else would clean this up.
+		delete(d.subscriptions, conn)
+	}
+	d.openFoldersChanged()
 	d.subMu.Unlock()
 
 	log.Printf("daemon: client subscribed to %s", key)
@@ -348,12 +377,13 @@ func (d *Daemon) handleUnsubscribe(_ context.Context, conn *daemonrpc.Conn, para
 		return nil, parseError(err)
 	}
 
-	key := args.AccountID + ":" + args.Folder
+	key := subscriptionKey(args.AccountID, args.Folder)
 
 	d.subMu.Lock()
 	if subs, ok := d.subscriptions[conn]; ok {
 		delete(subs, key)
 	}
+	d.openFoldersChanged()
 	d.subMu.Unlock()
 
 	return true, nil
@@ -366,6 +396,19 @@ func (d *Daemon) handleQueueEmail(_ context.Context, _ *daemonrpc.Conn, params j
 	}
 
 	id := uuid.New().String()
+	if args.JobID != "" {
+		// It names the outbox file, so it must be nothing but an ID.
+		job, err := uuid.Parse(args.JobID)
+		if err != nil {
+			return nil, &daemonrpc.Error{Code: daemonrpc.ErrCodeInvalidParams, Message: "job ID: " + err.Error()}
+		}
+		id = job.String()
+	}
+	if _, known := d.jobs.LoadOrStore(id, nil); known {
+		log.Printf("daemon: email %s was queued before", id)
+		return daemonrpc.QueueEmailResult{JobID: id}, nil
+	}
+
 	entry := &OutboxEntry{
 		ID:     id,
 		Params: args.Email,

@@ -1,10 +1,12 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +17,6 @@ import (
 // of HOME.
 func folderCacheTestSetup(t *testing.T) string {
 	t.Helper()
-	resetLRU()
 	tempDir := t.TempDir()
 	t.Setenv("HOME", tempDir)
 	t.Setenv("USERPROFILE", tempDir)
@@ -220,5 +221,108 @@ func TestGetCachedFolders_NoCacheFile(t *testing.T) {
 	// No cache file has been written yet.
 	if folders, _ := GetCachedFolders("acct-1"); folders != nil {
 		t.Errorf("no cache file: got %v, want nil", folders)
+	}
+}
+
+// Two folders must never share a file: one would show the mail of the other.
+func TestFoldersDoNotShareCacheFiles(t *testing.T) {
+	folderCacheTestSetup(t)
+
+	folders := []string{
+		"Work/2024", "Work 2024", "Work_2024", `Work\2024`, "Work:2024", // became one name in earlier versions
+		"work/2024", // is the same name as the first one on macOS and Windows
+		"AUX", "a?*<>|\"b", "../../Work", strings.Repeat("収", 100),
+	}
+	seen := make(map[string]string)
+	for _, folder := range folders {
+		if err := SaveFolderEmailCache(folder, []CachedEmail{{UID: 1, AccountID: "a", Subject: folder}}); err != nil {
+			t.Fatalf("SaveFolderEmailCache(%q): %v", folder, err)
+		}
+		if err := SaveFolderSyncState(folder, "a", FolderSyncState{Filter: folder}); err != nil {
+			t.Fatalf("SaveFolderSyncState(%q): %v", folder, err)
+		}
+		if err := SaveEmailBody(folder, CachedEmailBody{UID: 1, AccountID: "a", Body: folder}, 1<<20); err != nil {
+			t.Fatalf("SaveEmailBody(%q): %v", folder, err)
+		}
+		path, err := folderEmailCacheFile(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := strings.ToLower(filepath.Base(path))
+		if other, ok := seen[name]; ok {
+			t.Errorf("%q and %q are both cached in %s", other, folder, name)
+		}
+		seen[name] = folder
+	}
+
+	for _, folder := range folders {
+		if emails, err := LoadFolderEmailCache(folder); err != nil || len(emails) != 1 || emails[0].Subject != folder {
+			t.Errorf("list of %q = %+v, %v", folder, emails, err)
+		}
+		if state, ok := LoadFolderSyncState(folder, "a"); !ok || state.Filter != folder {
+			t.Errorf("sync state of %q = %+v, %v", folder, state, ok)
+		}
+		if body := GetCachedEmailBody(folder, 1, "a", 1<<20); body == nil || body.Body != folder {
+			t.Errorf("body of the email in %q = %+v", folder, body)
+		}
+	}
+}
+
+// Earlier versions named the files after the folders, and some folders got the
+// same name.
+func TestCacheFilesOfEarlierVersionsAreReplaced(t *testing.T) {
+	folderCacheTestSetup(t)
+
+	cache, err := cacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"folder_emails/INBOX.json":     `{"folder_name":"INBOX","emails":[{"uid":1,"account_id":"a"}]}`,
+		"folder_emails/Work_2024.json": `{"folder_name":"Work/2024","emails":[{"uid":1,"account_id":"a"}]}`,
+		"folder_sync/INBOX.json":       `{"a":{"uid_validity":7}}`,
+		"folder_sync/Work_2024.json":   `{"a":{"uid_validity":7}}`,
+		"email_bodies/INBOX.json":      `{"folder_name":"INBOX","bodies":[{"uid":1,"account_id":"a","body":"x"}]}`,
+	} {
+		path := filepath.Join(cache, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SaveFolderEmailCache("Sent", []CachedEmail{{UID: 1, AccountID: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveEmailBody("Sent", CachedEmailBody{UID: 1, AccountID: "a", Body: "x"}, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := MigrateCacheFiles(); err != nil {
+		t.Fatal(err)
+	}
+	RemoveOldCacheFiles()
+
+	for _, folder := range []string{"INBOX", "Sent"} {
+		if emails, err := LoadFolderEmailCache(folder); err != nil || len(emails) != 1 {
+			t.Errorf("list of %s = %+v, %v", folder, emails, err)
+		}
+	}
+	if state, ok := LoadFolderSyncState("INBOX", "a"); !ok || state.UIDValidity != 7 {
+		t.Errorf("sync state of INBOX = %+v, %v", state, ok)
+	}
+	if GetCachedEmailBody("Sent", 1, "a", 1<<20) == nil {
+		t.Error("a new body was removed")
+	}
+	var files []string
+	_ = filepath.WalkDir(cache, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil && filepath.Ext(path) == ".json" {
+			files = append(files, path)
+		}
+		return err
+	})
+	if len(files) != 4 { // the lists of two folders, a sync state and a body
+		t.Errorf("files left: %q", files)
 	}
 }

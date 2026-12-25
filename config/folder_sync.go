@@ -2,9 +2,12 @@ package config
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -29,7 +32,7 @@ func folderSyncFile(folderName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "folder_sync", sanitizeFolderName(folderName)+".json"), nil
+	return filepath.Join(dir, "folder_sync", cacheFileName(folderName)+".json"), nil
 }
 
 // loadFolderSyncStates reads a folder's sync states. A state that cannot be
@@ -86,8 +89,9 @@ func SaveFolderSyncState(folderName, accountID string, state FolderSyncState) er
 }
 
 // ReplaceAccountFolderEmails replaces one account's emails in a folder's
-// cache, keeping the other accounts' emails, sorted newest first.
-func ReplaceAccountFolderEmails(folderName, accountID string, emails []CachedEmail) error {
+// cache, keeping the other accounts' emails, sorted newest first. began is when
+// the sync that lists emails started: what was removed since is left out.
+func ReplaceAccountFolderEmails(folderName, accountID string, emails []CachedEmail, began time.Time) error {
 	path, err := folderEmailCacheFile(folderName)
 	if err != nil {
 		return err
@@ -103,9 +107,49 @@ func ReplaceAccountFolderEmails(folderName, accountID string, emails []CachedEma
 			merged = append(merged, e)
 		}
 	}
-	merged = append(merged, emails...)
+	for _, e := range emails {
+		if at, removed := removedEmails.Load(removedEmail{path, accountID, e.UID}); !removed || at.(time.Time).Before(began) {
+			merged = append(merged, e)
+		}
+	}
 	sort.SliceStable(merged, func(i, j int) bool {
 		return merged[i].Date.After(merged[j].Date)
 	})
 	return saveFolderEmailCacheLocked(path, folderName, merged)
+}
+
+// removedEmails is when ForgetFolderEmails was called for an email.
+// ponytail: kept until the process ends, about 100 bytes for each email.
+var removedEmails sync.Map // removedEmail -> time.Time
+
+type removedEmail struct {
+	path, accountID string
+	uid             uint32
+}
+
+// ForgetFolderEmails takes emails that were just removed from a folder on the
+// server off its cache, and keeps syncs that are running, and may have listed
+// them before, from putting them back.
+func ForgetFolderEmails(folderName, accountID string, uids []uint32) {
+	path, err := folderEmailCacheFile(folderName)
+	if err != nil {
+		return
+	}
+	defer lockFile(path)()
+	for _, uid := range uids {
+		removedEmails.Store(removedEmail{path, accountID, uid}, time.Now())
+	}
+	var cache FolderEmailCache
+	found, err := loadJSONForUpdate(path, &cache, true)
+	if found {
+		kept := slices.DeleteFunc(cache.Emails, func(e CachedEmail) bool {
+			return e.AccountID == accountID && slices.Contains(uids, e.UID)
+		})
+		if len(kept) < len(cache.Emails) {
+			err = saveFolderEmailCacheLocked(path, folderName, kept)
+		}
+	}
+	if err != nil {
+		log.Printf("config: could not take removed emails off %s: %v", path, err)
+	}
 }
