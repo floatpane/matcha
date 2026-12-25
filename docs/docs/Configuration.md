@@ -60,6 +60,10 @@ Configuration is stored in `~/.config/matcha/config.json`.
 }
 ```
 
+`fetch_email` is your address, which can differ from the login in `email`. An account shows all mail in its mailbox, also mail sent to a mailing list, to an alias or to you in Bcc. If you add several addresses of one mailbox, for example `me@icloud.com, me@mac.com`, you get an account for each: every one shows the mail sent to its own address, and the first one also shows the mail sent to none of them.
+
+`catch_all` (default `false`) is for a domain where every address is yours: replies come from the address an email was sent to, and the From field can be edited. An account with `catch_all` always shows all mail in its mailbox.
+
 `send_as_email` is optional. When set, Matcha uses it for the outgoing `From` header while continuing to authenticate with the account's login address.
 
 `smtp_username` is optional. When set, Matcha uses it instead of `email` when authenticating with the SMTP server. Set this when your mail provider uses different credentials for IMAP and SMTP — for example, a full email address for IMAP but a short username for SMTP. The corresponding SMTP password is stored separately in the OS keyring under the key `<email>:smtp-password`; if no SMTP-specific password is stored, the main account password is used as a fallback.

@@ -335,7 +335,7 @@ end)
 
 ### email_received
 
-Fired for each email when a folder's email list is fetched. Receives an email table.
+Fired for each email that arrived since the folder was last fetched. Receives an email table.
 
 ```lua
 matcha.on("email_received", function(email)

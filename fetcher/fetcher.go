@@ -762,25 +762,37 @@ func filterAndBuildBatchEmails(batchMsgs []*imapclient.FetchMessageBuffer, fetch
 	return batchEmails
 }
 
+// messageMatchesAccount reports whether the account lists the message. It
+// lists its whole mailbox, as the headers of mail to a list, to an alias or in
+// Bcc need not name its address. Accounts that share a mailbox each list the
+// mail for their own address, and the first one also what is for none of them.
 func messageMatchesAccount(msg *imapclient.FetchMessageBuffer, toAddrList []string, fetchEmail string, account *config.Account, isSentMailbox bool, deliveryHeaderSection *imap.FetchItemBodySection) bool {
-	switch {
-	case account.CatchAll:
+	if account.CatchAll || account.SharesMailbox == "" {
 		return true
-	case isSentMailbox:
-		var senderEmail string
-		if len(msg.Envelope.From) > 0 {
-			senderEmail = msg.Envelope.From[0].Addr()
+	}
+	isFor := func(address string) bool {
+		if isSentMailbox {
+			return len(msg.Envelope.From) > 0 && addressMatches(msg.Envelope.From[0].Addr(), address, account)
 		}
-		return addressMatches(senderEmail, fetchEmail, account)
-	default:
 		for _, r := range toAddrList {
-			if addressMatches(r, fetchEmail, account) {
+			if addressMatches(r, address, account) {
 				return true
 			}
 		}
-		headerData := msg.FindBodySection(deliveryHeaderSection)
-		return deliveryHeadersMatch(headerData, fetchEmail, account)
+		return deliveryHeadersMatch(msg.FindBodySection(deliveryHeaderSection), address, account)
 	}
+	if isFor(fetchEmail) || isSentMailbox && isFor(strings.ToLower(account.GetSendAsEmail())) {
+		return true
+	}
+	if !account.ListsRest {
+		return false
+	}
+	for other := range strings.SplitSeq(strings.ToLower(account.SharesMailbox), ",") {
+		if isFor(strings.TrimSpace(other)) {
+			return false
+		}
+	}
+	return true
 }
 
 func FetchMailboxEmails(account *config.Account, mailbox string, limit, offset uint32) ([]Email, error) {
