@@ -18,7 +18,7 @@ import (
 
 func TestFolderPaginationFailureClearsOnlyActiveFolder(t *testing.T) {
 	const folder = "UnreadTestFolder"
-	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}}
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com", Protocol: "jmap"}}
 	fi := NewFolderInbox([]string{folder, "ZOtherTestFolder"}, accounts)
 	fi.SetEmails([]fetcher.Email{{UID: 1, AccountID: "a", IsRead: true}}, accounts)
 	fi.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
@@ -44,7 +44,7 @@ func TestFolderPaginationFailureClearsOnlyActiveFolder(t *testing.T) {
 
 func TestFolderInboxUnreadOnlyFetchesCurrentFolder(t *testing.T) {
 	const folder = "UnreadTestFolder"
-	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}, {ID: "b", FetchEmail: "b@example.com"}}
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com", Protocol: "jmap"}, {ID: "b", FetchEmail: "b@example.com", Protocol: "jmap"}}
 	fi := NewFolderInbox([]string{folder}, accounts)
 	fi.SetEmails([]fetcher.Email{{UID: 1, AccountID: "a", IsRead: true}}, accounts)
 	_, cmd := fi.Update(tea.KeyPressMsg{Code: 'U', Text: "U"})
@@ -76,7 +76,7 @@ func TestFolderInboxUnreadOnlyFetchesCurrentFolder(t *testing.T) {
 
 func TestFolderInboxReadingMessageRefillsUnreadView(t *testing.T) {
 	const folder = "UnreadTestFolder"
-	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}}
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com", Protocol: "jmap"}}
 	fi := NewFolderInbox([]string{folder}, accounts)
 	fi.SetEmails([]fetcher.Email{{UID: 7, AccountID: "a", Subject: "unread"}}, accounts)
 	fi.inbox.unreadOnly = true

@@ -2102,6 +2102,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		// ensureService below would not hand the new inbox to the managers.
 		m.updateSubordinates()
 		m.loadFolderInboxCache(emailstore.FolderInbox)
+		m.folderInbox.SetLoadingEmails(len(m.store.FolderEmails[emailstore.FolderInbox]) == 0)
 		m.current = m.folderInbox
 		m.updateCurrentWindowSize()
 		m.inboxOpen = true
