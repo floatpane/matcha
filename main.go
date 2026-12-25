@@ -69,9 +69,7 @@ func main() {
 		log.Printf("warning: cache migration failed: %v", err)
 	}
 
-	if err := i18n.Init("en"); err != nil {
-		log.Printf("Failed to initialize i18n: %v", err)
-	}
+	initLanguage()
 
 	mailtoURL := parseMailto(os.Args)
 	cfg := loadConfigAndSetup()
@@ -287,6 +285,18 @@ func parseMatchaInstallURL(args []string) string {
 		return ""
 	}
 	return slug
+}
+
+// initLanguage loads the translations and picks the language of the system,
+// for the screens before there is a config that can be read.
+func initLanguage() {
+	if err := i18n.Init("en"); err != nil {
+		log.Printf("Failed to initialize i18n: %v", err)
+		return
+	}
+	if err := i18n.GetManager().SetLanguage(i18n.DetectLanguage(nil)); err != nil {
+		log.Printf("Failed to set language: %v", err)
+	}
 }
 
 func loadConfigAndSetup() *config.Config {

@@ -385,32 +385,9 @@ Simple in-memory string cache with RWMutex for thread safety.
 
 Detection priority:
 
-1. **Config file:** `language = "uk"` in `~/.config/matcha/config.toml`
-2. **Environment:** `LANG`, `LC_ALL`, `LC_MESSAGES`
-3. **System locale:** OS-specific detection
-4. **Default:** Falls back to `"en"`
-
-```go
-func DetectLanguage(cfg *config.Config) string {
-    // 1. Check config
-    if cfg.Language != "" && isValidLanguage(cfg.Language) {
-        return cfg.Language
-    }
-    
-    // 2. Check environment
-    if lang := detectFromEnv(); lang != "" {
-        return lang
-    }
-    
-    // 3. Check system
-    if lang := detectFromSystem(); lang != "" {
-        return lang
-    }
-    
-    // 4. Default
-    return "en"
-}
-```
+1. **Config file:** `"language": "uk"` in `~/.config/matcha/config.json`
+2. **Environment:** the first translated language of `LANGUAGE` and then `LC_ALL`, `LC_MESSAGES` or `LANG`, as in gettext
+3. **Default:** Falls back to `"en"`
 
 Normalizes language codes: `en_US.UTF-8` → `en`, `uk_UA` → `uk`
 
