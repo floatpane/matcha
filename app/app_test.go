@@ -155,6 +155,14 @@ func TestUnlockReportsABrokenConfig(t *testing.T) {
 // TestSignInKeepsTheSettings: signing in without an account so far started a
 // new config, which replaced the theme, the mailing lists and so on.
 func TestSignInKeepsTheSettings(t *testing.T) {
+	encode := func(t *testing.T, cfg *config.Config) string {
+		t.Helper()
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
 	signIn := func(t *testing.T, m *Model, want *config.Config) {
 		t.Helper()
 		m.Update(tui.Credentials{Provider: "gmail", Name: "Me", Host: "me@example.com", Password: "secret"})
@@ -166,8 +174,8 @@ func TestSignInKeepsTheSettings(t *testing.T) {
 			t.Fatalf("%d accounts after the sign-in, want 1", len(got.Accounts))
 		}
 		got.Accounts = nil
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("settings after the sign-in = %+v, want %+v", got, want)
+		if got, want := encode(t, got), encode(t, want); got != want {
+			t.Errorf("settings after the sign-in = %s, want %s", got, want)
 		}
 	}
 
@@ -209,7 +217,7 @@ func TestSignInKeepsTheSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if reflect.DeepEqual(changed, &config.Config{}) {
+		if encode(t, changed) == encode(t, &config.Config{}) {
 			t.Fatal("no setting was changed")
 		}
 		signIn(t, m, changed)
