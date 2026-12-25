@@ -15,6 +15,7 @@ import (
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
+	"github.com/floatpane/matcha/internal/httpclient"
 )
 
 func TestPIDFile(t *testing.T) {
@@ -374,7 +375,7 @@ func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	}
 }
 
-// markProvider records every mark-read call it receives.
+// markProvider records every action it is asked for.
 type markProvider struct {
 	backend.Provider
 	calls  []string
@@ -396,6 +397,38 @@ func (p *markProvider) MarkAsRead(ctx context.Context, _ string, uids []uint32) 
 
 func (p *markProvider) MarkAsUnread(ctx context.Context, _ string, uids []uint32) error {
 	return p.record(ctx, "unread", uids)
+}
+
+func (p *markProvider) DeleteEmails(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "delete", uids)
+}
+
+func (p *markProvider) ArchiveEmails(ctx context.Context, _ string, uids []uint32) error {
+	return p.record(ctx, "archive", uids)
+}
+
+func (p *markProvider) MoveEmails(ctx context.Context, uids []uint32, _, _ string) error {
+	return p.record(ctx, "move", uids)
+}
+
+// TestActionsHaveTimeToWaitForTheirTurn: actions of an account run one after
+// the other, so with 30 seconds in total the last of many quick deletes
+// failed before it was sent, and its email came back.
+func TestActionsHaveTimeToWaitForTheirTurn(t *testing.T) {
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}}})
+	p := &markProvider{}
+	d.providers["a"] = p
+	params := json.RawMessage(`{"account_id":"a","folder":"INBOX","source_folder":"INBOX","dest_folder":"Work","uids":[1]}`)
+	for _, handle := range []func(context.Context, *daemonrpc.Conn, json.RawMessage) (any, error){d.handleDeleteEmails, d.handleArchiveEmails, d.handleMoveEmails, d.handleMarkRead} {
+		if _, err := handle(context.Background(), nil, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, budget := range p.budget {
+		if budget < 4*time.Minute || budget > 5*time.Minute {
+			t.Errorf("%s has %s, want over 4 minutes, but under the 5 the app waits for the reply", p.calls[i], budget.Round(time.Second))
+		}
+	}
 }
 
 // TestMarkReadMakesOneProviderCall: a list of emails is one call (one
@@ -420,7 +453,7 @@ func TestMarkReadMakesOneProviderCall(t *testing.T) {
 			if !slices.Equal(p.uids[0], []uint32{1, 2, 3}) {
 				t.Errorf("uids = %v, want [1 2 3]", p.uids[0])
 			}
-			if p.budget[0] < mutateTimeout-time.Second {
+			if p.budget[0] < httpclient.MailActionTimeout-time.Second {
 				t.Errorf("call started with %s of its time limit left", p.budget[0])
 			}
 		})
