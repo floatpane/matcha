@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,32 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	// reflect.DeepEqual is used for a deep comparison of the structs.
 	if !reflect.DeepEqual(loadedConfig, expectedConfig) {
 		t.Errorf("Loaded config does not match expected config.\nGot:  %+v\nWant: %+v", loadedConfig, expectedConfig)
+	}
+}
+
+// Matcha does not start with a config it cannot load, so the error has to
+// lead to the mistake.
+func TestLoadConfigErrorsSayWhere(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for data, want := range map[string]string{
+		"{\n  \"accounts\": [\n    {\"id\": \"1\"},\n  ]\n}": "line 4: ",
+		"{":            "line 1: ",
+		`{"theme": 5}`: "theme",
+		`{"accounts": [{"name": "Work", "pgp_key_source": "usb"}]}`: `account "Work": invalid pgp_key_source "usb"`,
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadConfig of %s: err = %v; want it to name %s and to contain %q", data, err, path, want)
+		}
 	}
 }
 

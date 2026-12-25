@@ -270,6 +270,23 @@ func TestEncryptionPassSkipsFilesAlreadyEncrypted(t *testing.T) {
 	}
 }
 
+func TestDecryptionErrorNamesTheFile(t *testing.T) {
+	freshVault(t)
+	if err := getVault().Init("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("LoadConfig: err = %v, want one that names %s", err, path)
+	}
+}
+
 func TestEnableWhileWritingThenDisableKeepsData(t *testing.T) {
 	freshVault(t)
 	if err := SaveAccountFolders("a", []string{"INBOX"}, nil); err != nil {
