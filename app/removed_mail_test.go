@@ -257,3 +257,28 @@ func TestRefusedRemovalComesBackWithTheReason(t *testing.T) {
 		t.Fatalf("service calls = %q, want no other try", svc.calls)
 	}
 }
+
+// TestListsFromDiskLeaveOutRemovedMail: while an email waits to be removed, a
+// sync can write it back to the cache that a folder opens with.
+func TestListsFromDiskLeaveOutRemovedMail(t *testing.T) {
+	for name, open := range map[string]func(*Model){
+		"entering the inbox": func(m *Model) { m.Update(tui.GoToInboxMsg{}) },
+		"opening the folder": func(m *Model) {
+			m.service = nil // nothing to watch the folder with
+			m.Update(tui.SwitchFolderMsg{FolderName: "INBOX"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useFetchRecorder(t)
+			m, _ := newTrashShownModel(t)
+			m.Update(tea.KeyPressMsg{Code: tea.KeyTab}) // to INBOX, which holds UID 5 only
+			m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "INBOX"})
+			emailstore.WaitForBackgroundWrites()
+			emailstore.SaveFolderEmailsToCache("INBOX", []fetcher.Email{{UID: 5, AccountID: "a", Subject: "removed"}, {UID: 7, AccountID: "a", Subject: "kept"}})
+			delete(m.store.FolderEmails, "INBOX")
+
+			open(m)
+			requireListed(t, m, "opened from disk", 7)
+		})
+	}
+}

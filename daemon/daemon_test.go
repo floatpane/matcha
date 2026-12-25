@@ -19,6 +19,7 @@ import (
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/internal/httpclient"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func TestPIDFile(t *testing.T) {
@@ -533,6 +534,44 @@ func TestDaemon_RemovalsTellAnUnreachableServerFromARefusal(t *testing.T) {
 			msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: json.RawMessage(`{"account_id":"` + account + `"}`)})
 			if e := msg.Response.Error; e == nil || e.Code != want {
 				t.Errorf("%s %s: error %+v, want code %d", account, method, e, want)
+			}
+		}
+	}
+}
+
+// TestDaemon_RemovedEmailsLeaveTheCache: the app may be gone by the time the
+// daemon removes an email, and opens with the cached list next time.
+func TestDaemon_RemovedEmailsLeaveTheCache(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	d := New(&config.Config{})
+	d.providers["a"] = removalProvider{}
+	d.providers["refused"] = removalProvider{err: errors.New("imap: NO read-only")}
+	for _, account := range []string{"a", "refused"} {
+		uids := []uint32{1}
+		for method, call := range map[string]func() (any, error){
+			"delete": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.DeleteEmailsParams{AccountID: account, Folder: "INBOX", UIDs: uids})
+				return d.handleDeleteEmails(context.Background(), nil, params)
+			},
+			"archive": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.ArchiveEmailsParams{AccountID: account, Folder: "INBOX", UIDs: uids})
+				return d.handleArchiveEmails(context.Background(), nil, params)
+			},
+			"move": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.MoveEmailsParams{AccountID: account, SourceFolder: "INBOX", DestFolder: "Work", UIDs: uids})
+				return d.handleMoveEmails(context.Background(), nil, params)
+			},
+		} {
+			if err := config.SaveFolderEmailCache("INBOX", []config.CachedEmail{{UID: 1, AccountID: account}, {UID: 2, AccountID: account}}); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if _, err := call(); err != nil {
+				want = 2 // still there
+			}
+			cached, err := config.LoadFolderEmailCache("INBOX")
+			if err != nil || len(cached) != want {
+				t.Errorf("%s %s: the cache holds %+v (%v), want %d emails", account, method, cached, err, want)
 			}
 		}
 	}
