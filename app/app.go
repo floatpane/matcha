@@ -561,17 +561,8 @@ func (m *Model) visibleImages() []tui.ScreenImage {
 // isTypingText reports whether the current view is editing text, in which
 // case global single-letter shortcuts (undo, dismiss) must not fire.
 func (m *Model) isTypingText() bool {
-	switch current := m.current.(type) {
-	case *tui.Composer, *tui.ReplySplitView, *tui.Login, *tui.PasswordPrompt:
-		return true
-	case *tui.FolderInbox:
-		if inbox := current.GetInbox(); inbox != nil {
-			return inbox.IsSearchOverlayOpen() || inbox.IsFiltering()
-		}
-	case *tui.Inbox:
-		return current.IsSearchOverlayOpen() || current.IsFiltering()
-	}
-	return false
+	view, ok := m.current.(tui.TextTaker)
+	return !ok || view.TakesText()
 }
 
 // syncUnreadBadgeCmd debounces unread-badge updates; the badge helper is slow
@@ -864,10 +855,6 @@ func (m *Model) syncPluginStatus() {
 
 func (m *Model) handlePluginKeyBinding(msg tea.KeyPressMsg) tea.Cmd {
 	return m.pluginBridge.HandleKeyBinding(msg, m.current, &m.pendingPrompt)
-}
-
-func (m *Model) isSearchOverlayOpen() bool {
-	return m.pluginBridge.IsSearchOverlayOpen(m.current)
 }
 
 func (m *Model) syncPluginKeyBindings() {
@@ -1614,9 +1601,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				return m, m.palette.HandleKey(keyMsg)
 			}
 		}
-		// The palette is modal: mouse events never reach the view below.
-		if mouse, ok := msg.(tea.MouseMsg); ok {
-			return m, m.palette.HandleMouse(mouse)
+		// The palette is modal: mouse events and pasted text never reach the
+		// view below.
+		switch msg := msg.(type) {
+		case tea.MouseMsg:
+			return m, m.palette.HandleMouse(msg)
+		case tea.PasteMsg:
+			return m, m.palette.Update(msg)
 		}
 	} else if keyMsg, ok := msg.(tea.KeyPressMsg); ok &&
 		config.Keybinds.Global.CommandPalette != "" &&
@@ -1663,11 +1654,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		cmds = append(cmds, m.updateParkedViews(msg))
 	}
 
-	if keyMsg, isKey := msg.(tea.KeyPressMsg); isKey {
-		if composer := getCurrentComposer(m.current); composer != nil && m.plugins != nil {
+	if keyMsg, isKey := msg.(tea.KeyPressMsg); isKey && m.plugins != nil {
+		composer := getCurrentComposer(m.current)
+		if composer != nil {
 			m.startComposerHooks(composer)
 		}
-		if m.plugins != nil && !m.isSearchOverlayOpen() {
+		// No plugin key runs while text is typed, but for the composer's own
+		// ones that type nothing.
+		if !m.isTypingText() || (composer != nil && !tui.IsTypeableKey(keyMsg.String())) {
 			if bindingCmd := m.handlePluginKeyBinding(keyMsg); bindingCmd != nil {
 				cmds = append(cmds, bindingCmd)
 			}
@@ -2019,12 +2013,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox.GetCurrentFolder() != msg.FolderName {
 			return m, tea.Batch(errCmd, followUp)
 		}
+		// A plugin may mark every new email: the list is then built once, with
+		// the marks, and not again for each of them.
+		flagCmds := m.pluginFlagCmds()
 		m.setFolderInboxEmails(msg.FolderName, emails)
 		// A fetch queued behind this one ends the refresh when it returns.
 		if followUp == nil {
 			m.folderInbox.SetRefreshing(false)
 		}
-		return m, tea.Batch(append(m.pluginFlagCmds(), m.pluginNotifyCmd(), errCmd, m.folderInbox.ContinueUnreadFetch(), followUp)...)
+		return m, tea.Batch(append(flagCmds, m.pluginNotifyCmd(), errCmd, m.folderInbox.ContinueUnreadFetch(), followUp)...)
 
 	case tui.FetchFolderMoreEmailsMsg:
 		if msg.AccountID == "" || m.config == nil || m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {

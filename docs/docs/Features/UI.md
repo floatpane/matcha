@@ -106,7 +106,7 @@ Errors, confirmations and plugin messages appear as small boxes in the top-right
 - Most of them show an `x: close` hint: press `x` or click the hint to close one sooner.
 - After you send, delete, archive or move email, a notice such as **Message sent** offers `u: undo` for a few seconds (see `undo_delay_seconds` in [Configuration](/Configuration)). Press `u` or click the hint to undo.
 
-The two keys are `global.dismiss_notification` and `composer.undo_send` in [`keybinds.json`](/Features/Keybinds). They do nothing while you write an email, fill in the account form or the password prompt, or type in the inbox's search box or filter.
+The two keys are `global.dismiss_notification` and `composer.undo_send` in [`keybinds.json`](/Features/Keybinds). They do nothing while you type in a text field.
 
 ## Mouse Support
 
