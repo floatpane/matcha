@@ -228,7 +228,7 @@ end)
 
 ### matcha.mark_read(uid, account_id, folder)
 
-Mark an email as read. The change is applied after the hook or keybinding callback returns — both the local UI and the server (IMAP/JMAP/Maildir) are updated.
+Mark an email as read. The change is applied after the hook or keybinding callback returns — both the local UI and the server (IMAP/JMAP/Maildir) are updated. POP3 servers cannot store it, so Matcha remembers it on this computer.
 
 ```lua
 matcha.bind_key("r", "inbox", "Mark read", function(email)
