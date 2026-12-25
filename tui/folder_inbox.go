@@ -442,18 +442,6 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		m.inbox.appendEmails(msg.AccountID, msg.Emails)
 		return m, m.wrapInboxCmd(m.inbox.continueUnreadFetch())
 
-	case EmailMovedMsg:
-		if msg.Err != nil {
-			// Error handled by main model
-			return m, nil
-		}
-		m.inbox.RemoveEmail(msg.UID, msg.AccountID)
-		// Clear preview if moved email was being previewed
-		if msg.UID == m.previewedUID {
-			m.closeSplitPreview()
-		}
-		return m, nil
-
 	case UpdatePreviewMsg:
 		// Stale update, ignore
 		if msg.UID == m.previewedUID && m.previewPane != nil {
@@ -971,9 +959,30 @@ func (m *FolderInbox) GetAccounts() []config.Account {
 	return m.accounts
 }
 
-// RemoveEmail removes an email from the embedded inbox.
-func (m *FolderInbox) RemoveEmail(uid uint32, accountID string) {
-	m.inbox.RemoveEmail(uid, accountID)
+// RemoveEmails takes emails of folder off the list, if it shows that folder,
+// and closes the split preview if it shows one of them: a key pressed there
+// would act on it again. The preview stays open while the user looks at
+// other folders, so the two need not show the same one.
+func (m *FolderInbox) RemoveEmails(folder string, uids []uint32, accountID string) {
+	if folder == m.currentFolder {
+		m.inbox.RemoveEmails(uids, accountID)
+	}
+	previewFolder := m.currentFolder
+	if m.previewPane != nil {
+		previewFolder = m.previewPane.GetFolder()
+	}
+	if folder == previewFolder && accountID == m.previewedAccountID && slices.Contains(uids, m.previewedUID) {
+		m.closeSplitPreview()
+	}
+}
+
+// RestoreHits lists emails that RemoveEmails removed among the results of a
+// search again. The folder's own list gets them back through SetEmails.
+func (m *FolderInbox) RestoreHits(uids []uint32, accountID string) {
+	for _, uid := range uids {
+		delete(m.inbox.removedHits, inboxEmailID(fetcher.Email{UID: uid, AccountID: accountID}))
+	}
+	m.inbox.updateList()
 }
 
 // footerContext is what the folder screen adds to the inbox's footer (see

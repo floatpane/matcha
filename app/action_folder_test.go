@@ -43,6 +43,8 @@ func (s *actionService) MoveEmails(account string, uids []uint32, src, dst strin
 	return s.err
 }
 
+func (s *actionService) Close() error { return nil }
+
 // newTrashShownModel is a model whose list shows Trash while INBOX also holds
 // an email with the same UID, as when the user tabbed over to Trash after
 // pressing a key in INBOX.
