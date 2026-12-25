@@ -1491,3 +1491,20 @@ func TestShiftRRepliesAll(t *testing.T) {
 		t.Errorf("shift+r sent %T, want ReplyAllEmailMsg", msg)
 	}
 }
+
+// TestWrapBodyAsLipglossDoes compares the wrapped body with what lipgloss
+// makes of it as a whole.
+func TestWrapBodyAsLipglossDoes(t *testing.T) {
+	link := "\x1b]8;;https://example.com/a-b\a\x1b[32ma link of a few words\x1b[m\x1b]8;;\a"
+	for _, body := range []string{
+		"", "short", "two\nlines  \n\n", "a long line of text -- with dashes - that has to wrap\nand another\tone",
+		"see " + link + " and " + link + "\nend", "open \x1b[31mred\nstill red\x1b[m\nlink \x1b]8;;https://example.com\aover\nlines\x1b]8;;\a",
+		"日本語の長い文です。\n👨‍👩‍👧 1\ufe0f\u20e3 e\u0301 \u0301", strings.Repeat("-", 30) + " " + strings.Repeat("word-", 12), "a\r\nbell\a\n\xc3",
+	} {
+		for width := range 40 {
+			if got, want := wrapBodyToWidth(body, width), BodyStyle.Width(width).Render(body); got != want {
+				t.Errorf("width %d, %q:\n got %q\nwant %q", width, body, got, want)
+			}
+		}
+	}
+}
