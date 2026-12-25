@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"reflect"
 	"slices"
@@ -23,12 +26,14 @@ import (
 	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/tui"
 	"github.com/floatpane/matcha/view"
+	"github.com/floatpane/termimage"
 	"github.com/zalando/go-keyring"
 )
 
 // TestMain keeps the tests away from the developer's real matcha config and
 // caches.
 func TestMain(m *testing.M) {
+	termimage.MaybeRunWorker() // the image decoder runs this binary
 	// Image protocol detection changes inside tmux.
 	_ = os.Unsetenv("TMUX")
 	_ = os.Unsetenv("TMUX_PANE")
@@ -836,7 +841,7 @@ const remoteImageTestBody = `<p>hi</p><img src="http://127.0.0.1:1/x.png">`
 func remoteImageLoads(cmd tea.Cmd) int {
 	n := 0
 	for _, msg := range runBatch(cmd) {
-		if tui.IsRemoteImagesResult(msg) {
+		if tui.IsImagesResult(msg) {
 			n++
 		}
 	}
@@ -968,7 +973,7 @@ func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
 	_, cmd := m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
 	var result tea.Msg
 	for _, msg := range runBatch(cmd) {
-		if tui.IsRemoteImagesResult(msg) {
+		if tui.IsImagesResult(msg) {
 			result = msg
 		}
 	}
@@ -979,6 +984,114 @@ func TestParkedViewsGetTheirRemoteImages(t *testing.T) {
 	m.Update(result)
 	if !fi.GetPreviewPane().OffersRemoteImages() {
 		t.Fatal("the preview missed the result of its load while the folder screen was off screen")
+	}
+}
+
+// imagesResult runs cmd, and the commands it nests, side by side until one
+// brings the result of an image load.
+func imagesResult(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	results := make(chan tea.Msg, 1)
+	var run func(cmd tea.Cmd)
+	run = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		msg := cmd()
+		cmds, _ := nestedCmds(msg)
+		for _, c := range cmds {
+			go run(c)
+		}
+		if tui.IsImagesResult(msg) {
+			select {
+			case results <- msg:
+			default:
+			}
+		}
+	}
+	go run(cmd)
+	select {
+	case msg := <-results:
+		return msg
+	case <-time.After(20 * time.Second):
+		t.Fatal("no images were loaded")
+		return nil
+	}
+}
+
+// emailWithPicture returns an opened email with an embedded picture.
+func emailWithPicture(t *testing.T) fetcher.Email {
+	t.Helper()
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 400, 160))); err != nil {
+		t.Fatal(err)
+	}
+	return fetcher.Email{
+		UID: 1, AccountID: "a", From: "Ann <ann@example.com>", Subject: "picture", IsRead: true,
+		Body: `<p>hi</p><img src="cid:picture"><p>bye</p>`, BodyMIMEType: "text/html",
+		Attachments: []fetcher.Attachment{{Filename: "picture.png", ContentID: "picture", Inline: true, Data: data.Bytes()}},
+	}
+}
+
+// TestEmbeddedImagesReachEveryReader opens an email with an embedded image in
+// the split preview, full screen and beside a reply: the image is drawn in the
+// background, and its result gets to each of them.
+func TestEmbeddedImagesReachEveryReader(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	opened := emailWithPicture(t)
+	listed := opened
+	listed.Body, listed.BodyMIMEType, listed.Attachments = "", "", nil
+	for name, open := range map[string]func(*Model) tea.Cmd{
+		"split preview": func(m *Model) tea.Cmd {
+			m.folderInbox.OpenSplitPreview(1, "a", nil)
+			_, cmd := m.Update(tui.PreviewBodyFetchedMsg{UID: 1, AccountID: "a", Folder: "INBOX", Body: opened.Body, BodyMIMEType: opened.BodyMIMEType, Attachments: opened.Attachments})
+			return cmd
+		},
+		"full screen": func(m *Model) tea.Cmd {
+			_, cmd := m.Update(tui.EmailBodyFetchedMsg{UID: 1, AccountID: "a", Folder: "INBOX", Body: opened.Body, BodyMIMEType: opened.BodyMIMEType, Attachments: opened.Attachments})
+			return cmd
+		},
+		"reply": func(m *Model) tea.Cmd {
+			_, cmd := m.Update(tui.ReplyToEmailMsg{Email: opened})
+			return cmd
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newTestModel(t)
+			m.config = &config.Config{Accounts: accounts, ShowOriginalOnReply: true, DisableSpellcheck: true}
+			m.folderInbox = tui.NewFolderInbox([]string{"INBOX"}, accounts)
+			m.setFolderInboxEmails("INBOX", []fetcher.Email{listed})
+			m.current = m.folderInbox
+			m.updateCurrentWindowSize()
+			cmd := open(m)
+			if n := len(m.visibleImages()); n != 0 {
+				t.Fatalf("%d images were drawn before the text showed", n)
+			}
+			m.Update(imagesResult(t, cmd))
+			if n := len(m.visibleImages()); n != 1 {
+				t.Fatalf("%d images show, want 1", n)
+			}
+		})
+	}
+}
+
+// TestParkedReaderDrawsItsImagesForANewSize resizes the terminal while a file
+// picker covers an email: once the email is back, its images are drawn for the
+// new size.
+func TestParkedReaderDrawsItsImagesForANewSize(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	m := newTestModel(t)
+	sz := m.currentWindowSize()
+	reader := tui.NewEmailView(emailWithPicture(t), 0, sz.Width, sz.Height, tui.MailboxInbox, false)
+	reader.Update(imagesResult(t, reader.Init()))
+	drawn := reader.VisibleImages()
+	m.previousModel, m.current = reader, &recordingView{}
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 30})
+	_, cmd := m.Update(tui.RestoreViewMsg{})
+	m.Update(imagesResult(t, cmd))
+	if images := m.visibleImages(); len(drawn) != 1 || len(images) != 1 || images[0].ID == drawn[0].ID || images[0].Cols >= drawn[0].Cols {
+		t.Fatalf("the image drawn as %+v came back as %+v", drawn, images)
 	}
 }
 
