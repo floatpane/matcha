@@ -47,6 +47,14 @@ func TestMain(m *testing.M) {
 		Run(os.Args[2:])
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "app" {
+		build, _ := os.ReadFile(buildFile())
+		daemonrpc.Build = string(build)
+		if !daemonclient.NewCLIClient(&config.Config{UndoDelaySeconds: 1}, true).IsDaemon() {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	testhome.Main(m)
 }
 
@@ -275,5 +283,54 @@ func TestServiceWaitsForASlowDaemon(t *testing.T) {
 	defer svc.Close()
 	if !svc.IsDaemon() {
 		t.Fatal("the service works without the daemon it started")
+	}
+}
+
+// TestAppReplacesAnOutdatedDaemon: after an update the app went on with the
+// daemon of the old version, which ran every action with its bugs.
+func TestAppReplacesAnOutdatedDaemon(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPlace := runtime.GOOS != "windows"
+	for name, tc := range map[string]struct {
+		older     bool // the daemon does not know Restart
+		updated   bool // its binary was replaced
+		samePID   bool
+		skipOnWin bool
+	}{
+		"updated binary":       {updated: true, samePID: inPlace},
+		"binary of its own":    {},
+		"daemon without a way": {older: true, updated: true, skipOnWin: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.skipOnWin && runtime.GOOS == "windows" {
+				t.Skip("Windows cannot send the signal older daemons need")
+			}
+			newHome(t)
+			writeConfig(t, "config.json", `{"accounts":[]}`)
+			if tc.older {
+				t.Setenv(envOld, "1")
+			}
+			mustRun(t, "Daemon started", "start")
+			before, _ := matchaDaemon.IsRunning(daemonrpc.PIDPath())
+			t.Setenv(envOld, "")
+
+			install(t, "1.1")
+			if tc.updated && inPlace {
+				if err := os.Chtimes(exe, time.Time{}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out, err := exec.Command(exe, "app").CombinedOutput(); err != nil {
+				t.Fatalf("the app has no daemon: %v\n%s", err, out)
+			}
+			mustRun(t, "Version: 1.1", "status")
+			after, _ := matchaDaemon.IsRunning(daemonrpc.PIDPath())
+			if (after == before) != tc.samePID {
+				t.Errorf("PID %d became %d, want the same: %v", before, after, tc.samePID)
+			}
+		})
 	}
 }

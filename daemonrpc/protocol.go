@@ -35,6 +35,9 @@ const (
 // backend.IsUnreachable: of an error only its code and text reach the client.
 const ErrCodeUnreachable = -32000
 
+// ErrCodeBusy is the answer to a Restart that would cut off running work.
+const ErrCodeBusy = -32001
+
 // RPC method names.
 const (
 	MethodPing            = "Ping"
@@ -60,6 +63,7 @@ const (
 	MethodCancelEmail     = "CancelEmail"
 	MethodSearch          = "Search"
 	MethodShutdown        = "Shutdown"
+	MethodRestart         = "Restart"
 )
 
 // Event type names.
@@ -79,6 +83,9 @@ const (
 
 type PingResult struct {
 	Pong bool `json:"pong"`
+	// Build is empty from older daemons, which also ignore
+	// QueueEmailParams.JobID.
+	Build string `json:"build,omitempty"`
 }
 
 type StatusResult struct {
@@ -112,6 +119,9 @@ type FetchEmailBodyParams struct {
 type QueueEmailParams struct {
 	Email        SendEmailParams `json:"email"`
 	DelaySeconds int             `json:"delay_seconds"`
+	// JobID is a UUID the client chooses. The daemon queues an email only
+	// once, however often it is asked to.
+	JobID string `json:"job_id,omitempty"`
 }
 
 type QueueEmailResult struct {

@@ -127,6 +127,7 @@ func (d *Daemon) loadOutbox() {
 			continue
 		}
 		d.outbox[id] = entry
+		d.jobs.Store(id, nil)
 		log.Printf("daemon: restored queued email %s", id)
 	}
 }
