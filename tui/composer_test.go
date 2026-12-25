@@ -654,6 +654,11 @@ func TestComposerViewFitsWindow(t *testing.T) {
 			c.pgpKeysAvailable["bob@example.com"] = true
 			c.toInput.SetValue("bob@example.com")
 		},
+		"long recipient lists": func(c *Composer) {
+			c.SetTo(manyRecipients(200))
+			c.SetCc(manyRecipients(200))
+			c.SetBcc(manyRecipients(200))
+		},
 		"suggestions": func(c *Composer) {
 			c.suggestions = []config.Contact{
 				{Name: "Very Long Contact Name That Should Not Overflow", Email: "very.long.single.address.that.exceeds.width@example.com"},

@@ -76,7 +76,6 @@ func NewLogin(hideTips bool) *Login {
 	tiStyles := ThemedTextInputStyles()
 	for i := range m.inputs {
 		in := textinput.New()
-		in.CharLimit = 128
 		in.Prompt = "" // the label column names the field instead
 		in.Placeholder = loginPlaceholder(i)
 		in.SetStyles(tiStyles)

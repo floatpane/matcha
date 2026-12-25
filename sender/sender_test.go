@@ -3,6 +3,7 @@ package sender
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/mail"
@@ -416,11 +417,57 @@ func TestWriteMessageHeadersLongSubjectIsFolded(t *testing.T) {
 	}
 }
 
+func TestBuildEmailFoldsLongHeaders(t *testing.T) {
+	recipients := make([]string, 200)
+	for i := range recipients {
+		recipients[i] = fmt.Sprintf(`"Doe, Jane %d" <jane.doe.%d@department.example.org>`, i, i)
+	}
+	want, err := mail.ParseAddressList(strings.Join(recipients, ", "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := strings.TrimSpace(strings.Repeat("a long subject ", 100))
+
+	raw, err := BuildEmail(&config.Account{Email: "me@example.com"}, recipients, recipients, nil, subject, "hello", "", nil, nil, "", nil, false, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(headerBlock(t, raw), "\r\n") {
+		if len(line) > 78 {
+			t.Errorf("header line is %d characters (max 78): %.60q...", len(line), line)
+		}
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"To", "Cc"} {
+		got, err := msg.Header.AddressList(name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.EqualFunc(got, want, func(a, b *mail.Address) bool { return *a == *b }) {
+			t.Errorf("%s holds %d recipients, want the same %d: %v", name, len(got), len(want), got)
+		}
+	}
+	if got := msg.Header.Get("Subject"); got != subject {
+		t.Errorf("Subject = %q, want %q", got, subject)
+	}
+}
+
 func TestFoldedHeaderKeepsTheFirstIDOnTheNameLine(t *testing.T) {
 	long := "<" + strings.Repeat("x", 80) + "@example.com>"
-	got := foldedHeader("References", []string{long, "<b@example.com>"})
+	got := FoldedHeader("References", long+" <b@example.com>")
 	if want := "References: " + long + "\r\n <b@example.com>"; got != want {
-		t.Errorf("foldedHeader = %q, want %q", got, want)
+		t.Errorf("FoldedHeader = %q, want %q", got, want)
+	}
+}
+
+func TestFoldedHeaderLeavesNoBlankLine(t *testing.T) {
+	long := strings.Repeat("x", 80)
+	got := FoldedHeader("Subject", long+"  "+long)
+	if want := "Subject: " + long + " \r\n " + long; got != want {
+		t.Errorf("FoldedHeader = %q, want %q", got, want)
 	}
 }
 
