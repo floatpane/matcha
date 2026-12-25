@@ -5,13 +5,11 @@ sidebar_position: 5
 
 # Configuration
 
-Configuration is stored in `~/.config/matcha/config.json`.
+Matcha keeps its settings in `~/.config/matcha/config.json`. You can change most of them in Settings, so you rarely need to open the file. If you do, `matcha config` opens it in your editor.
 
-If Matcha cannot read this file, for example because of a typo, it prints the error and exits with status 1 instead of starting. Your file is left as it is: correct it and start Matcha again.
+If Matcha can't read the file, for example because of a typo, it prints the error and exits with status 1. It doesn't change the file, so you can fix the mistake and start again.
 
 ## Example Configuration
-
-> Passwords have been removed since [v0.19.0](https://github.com/floatpane/matcha/releases/tag/v0.19.0)
 
 ```json
 {
@@ -23,8 +21,8 @@ If Matcha cannot read this file, for example because of a typo, it prints the er
       "service_provider": "gmail",
       "fetch_email": "john@gmail.com",
       "send_as_email": "john@alias.example",
-      "smime_cert": "/home/jane/.certs/jane_smime_cert.pem",
-      "smime_key": "/home/jane/.certs/jane_smime_private.pem"
+      "smime_cert": "/home/john/.certs/john_smime_cert.pem",
+      "smime_key": "/home/john/.certs/john_smime_private.pem"
     },
     {
       "id": "unique-id-2",
@@ -63,85 +61,97 @@ If Matcha cannot read this file, for example because of a typo, it prints the er
 }
 ```
 
-`fetch_email` is your address, which can differ from the login in `email`. An account shows all mail in its mailbox, also mail sent to a mailing list, to an alias or to you in Bcc. If you add several addresses of one mailbox, for example `me@icloud.com, me@mac.com`, you get an account for each: every one shows the mail sent to its own address, and the first one also shows the mail sent to none of them.
+There are no passwords in here. Matcha has kept them [elsewhere](#passwords) since [v0.19.0](https://github.com/floatpane/matcha/releases/tag/v0.19.0).
 
-`catch_all` (default `false`) is for a domain where every address is yours: replies come from the address an email was sent to, and the From field can be edited. An account with `catch_all` always shows all mail in its mailbox.
+## Account settings
 
-`send_as_email` is optional. When set, Matcha uses it for the outgoing `From` header while continuing to authenticate with the account's login address.
+`email` is the name you log in with, and `fetch_email` is your address. They're often the same. An account shows everything in its mailbox, including mail that was sent to a mailing list, to an alias or to you in Bcc.
 
-`smtp_username` is optional. When set, Matcha uses it instead of `email` when authenticating with the SMTP server. Set this when your mail provider uses different credentials for IMAP and SMTP — for example, a full email address for IMAP but a short username for SMTP. The corresponding SMTP password is stored separately in the OS keyring under the key `<email>:smtp-password`; if no SMTP-specific password is stored, the main account password is used as a fallback.
+If one mailbox has several addresses, you can enter all of them, as in `me@icloud.com, me@mac.com`. You then get an account for each. Every account shows the mail sent to its own address, and the first one also shows whatever was sent to none of them.
 
-Both can also be set without editing the config: in **Settings → Accounts**, add or edit an account with the `custom` provider (or the POP3 protocol) and fill in the **SMTP Username** and **SMTP Password** fields. Leaving SMTP Username blank clears it; leaving SMTP Password blank keeps the one already stored.
+Turn on `catch_all` if you own a domain and every address on it is yours. Replies then come from the address an email was sent to, and you can edit the From field. A catch-all account always shows all the mail in its mailbox. It's off by default.
 
-`enable_split_pane` enables a side-by-side view where the email list and the selected email are shown on the same screen.
+`send_as_email` puts a different address in the From header of the mail you send. Matcha still logs in with the account's usual name.
 
-`enable_detailed_dates` shows absolute inbox dates using your configured `date_format` instead of relative labels like "2 hours ago".
+`smtp_username` is for providers that want a different login for sending, such as a full address for IMAP but a short username for SMTP. Its password is stored in your system's keyring as `<email>:smtp-password`. If there isn't one, Matcha uses the account's main password.
 
-`silent_notifications` (default `false`) shows desktop notifications without a sound. On macOS, Matcha otherwise plays the default notification sound; on Linux, it asks your notification server to suppress the sound, which most servers honor. The macOS menu bar helper (`matcha helper`) posts its own notifications and does not read this setting. Toggle via Settings → General → Silent Notifications.
+You can set the SMTP login in Settings → Accounts too, for accounts that use the `custom` provider or POP3. Clearing the username there removes it, but leaving the password empty keeps the one you already have.
 
-`auto_load_remote_images` (default `false`) loads an email's remote images as soon as it opens, without you pressing `I`. Read [Remote Images](/Features/Images#remote-images) before you turn it on. Toggle via Settings → General → Load Remote Images.
+## Reading and writing
 
-`disable_notifications` (default `false`) turns off the desktop notifications for new mail, both from the app and from the [daemon](/Features/DAEMON), and for emails the daemon could not send. Mail still syncs and the inbox keeps updating; you just don't get an OS notification. Useful on a machine where mail banners are noise. Toggle via Settings → General → Disable Notifications.
+`enable_split_pane` shows the email you open next to the list instead of on its own screen. See [split view](/Features/SPLIT_VIEW).
 
-`disable_spellcheck` (default `false`) turns off the composer spellcheck entirely — no underline highlights, no dictionary download, no popup. Toggle via Settings → General → Spellcheck.
+`enable_detailed_dates` shows full dates in the inbox, written the way `date_format` says, instead of "2 hours ago".
 
-`disable_spell_suggestions` (default `false`) keeps the misspelled-word underline but suppresses the inline suggestion popup. Useful if you want a quiet check without an autocomplete-style overlay. Toggle via Settings → General → Spell Suggestions.
+`auto_load_remote_images` loads pictures from the internet as soon as you open an email, without you pressing `I`. It's off by default, because senders can use those pictures to see when you read their mail. Please read about [remote images](/Features/Images#remote-images) before you turn it on. In Settings it's under General → Load Remote Images.
 
-`show_cc_bcc_by_default` (default `false`) controls whether CC and BCC fields are visible when composing new emails. When set to `false`, the fields are hidden by default but can be toggled on/off via the command palette (`ctrl+k` → "Toggle CC/BCC fields"; not offered while the original email is shown beside a reply) or, with mouse support on, shown by clicking the `Cc · Bcc` link at the end of the To row. Toggle via Settings → General → Show CC/BCC by Default.
+`show_cc_bcc_by_default` shows the Cc and Bcc fields in every new email. They're hidden by default. You can still bring them up when you need them, by choosing "Toggle CC/BCC fields" in the command palette (`ctrl+k`) or, with the mouse, by clicking `Cc · Bcc` at the end of the To row. The palette doesn't offer it while the original email is shown beside a reply.
 
-`mouse_enabled` (default `false`) turns on [mouse support](/Features/UI#mouse-support): clicks, hover highlights, wheel scrolling and draggable scrollbars. The first-run setup guide asks about it and saves your answer here. Toggle via Settings → General → Mouse Support. That change takes effect at once. A change in this file takes effect the next time you start Matcha. With [app encryption](/Features/Encryption) on, Matcha skips the setup guide, so turn it on in Settings.
+`suggest_contacts_from_all_accounts` lets the composer suggest contacts from all of your accounts. By default it only suggests contacts used with the account you're sending from, which keeps work and private contacts apart. Even when this is on, contacts from the sending account come first.
 
-`suggest_contacts_from_all_accounts` (default `false`) controls which contacts the composer suggests. When `false`, only contacts used with the sending account are suggested, so work and personal accounts stay separate. When `true`, contacts from all accounts are suggested. Contacts used with the sending account still come first. Toggle via Settings → General → Suggest Contacts from All Accounts.
+`disable_spellcheck` turns off [spellcheck](/Features/Spellcheck) completely, so nothing is underlined and no dictionary is downloaded. If you only want to get rid of the suggestions, use `disable_spell_suggestions`. Misspelled words stay underlined. Both are `false` by default.
 
-`body_cache_threshold_mb` sets the maximum size (in megabytes) for the local email body cache, which holds the emails you opened and those that are [ready to open](/Features/EMAIL_MANAGEMENT#emails-that-open-at-once). When this limit is reached, least recently accessed cached emails are evicted across all folders to make room for new ones. Defaults to `100` MB if not specified.
+`mouse_enabled` turns on [mouse support](/Features/UI#mouse-support). It's off by default, and the setup guide asks about it when you first start Matcha. If you change it in Settings, it applies at once. If you change it in the file, restart Matcha. The setup guide is skipped when [encryption](/Features/Encryption) is on, so use Settings in that case.
 
-`undo_delay_seconds` sets the delay (in seconds) before a sent email is actually delivered, giving you a chance to cancel mistakes. During this window, a notification titled "Message sent" offers `u: undo`. Pressing the configured undo key (or clicking the hint) cancels the send. After the delay expires, the email is transmitted and cannot be undone. Deleting, archiving and moving emails wait the same time and can be undone the same way. Defaults to `5` seconds if not specified or set to `0` or less.
+## Notifications
 
-`auto_fetch_minutes` sets how often Matcha fetches mail on its own while you are not using it: the open folder, the inbox and the unread counts next to the folders. It starts once you have not pressed a key or used the mouse for 30 seconds, so the list does not change while you work with it. New mail in your inbox still shows up right away; this also catches up on other folders, on mail you read or deleted on another device, and on accounts whose server cannot announce new mail. Defaults to `5`; a negative value such as `-1` turns it off. Set it via Settings → General → Fetch Mail When Idle.
+`disable_notifications` turns off desktop notifications, both for new mail and for emails the [daemon](/Features/DAEMON) couldn't send. Your mail still syncs as usual.
+
+`silent_notifications` keeps the notifications but without the sound. On Linux, Matcha asks your notification server to stay quiet, and most of them do. The macOS menu bar helper (`matcha helper`) sends its own notifications and ignores this setting.
+
+Both are off by default, and you'll find them in Settings → General.
+
+## Timing and storage
+
+`undo_delay_seconds` is how long Matcha waits before it really sends an email. The default is 5 seconds. During that time a "Message sent" notice offers `u: undo`, and pressing `u` or clicking the hint stops the email. Once it's gone, it can't be called back. Deleting, archiving and moving mail wait just as long and can be undone the same way. A value of `0` or less gives you the default.
+
+`auto_fetch_minutes` is how often Matcha checks for mail while you're not using it. The default is 5 minutes, and a negative number such as `-1` turns it off. It updates the folder you have open, the inbox and the unread counts, but only once you haven't touched the keyboard or mouse for 30 seconds, so the list won't move while you're working in it. New mail in your inbox shows up right away without this. The extra check is there for other folders, for mail you read or deleted on another device, and for servers that can't announce new mail. In Settings it's called Fetch Mail When Idle.
+
+`body_cache_threshold_mb` limits how much disk space Matcha uses to keep emails you've opened and those it has [downloaded ahead of time](/Features/EMAIL_MANAGEMENT#emails-that-open-at-once). The default is 100 MB. When it's full, the emails you haven't looked at for the longest time go first.
 
 ## Data Locations
 
-Configuration and persistent data are stored in `~/.config/matcha/`. On Linux and other Unix systems, if `XDG_CONFIG_HOME` is set to an absolute path, they are stored in `$XDG_CONFIG_HOME/matcha/` instead; an existing `~/.config/matcha/` keeps being used until `$XDG_CONFIG_HOME/matcha/` exists. macOS and Windows always use `~/.config/matcha/`.
+Your settings and the files that go with them are in `~/.config/matcha/`:
 
-| File | Description |
-|------|-------------|
-| `config.json` | Account settings, preferences |
-| `keybinds.json` | Custom keyboard shortcuts (see [Keybinds](/Features/Keybinds)) |
-| `signatures/` | Email signatures |
-| `pgp/` | PGP keys |
-| `plugins/` | Installed Lua plugins |
-| `themes/` | Custom theme JSON files |
-| `dicts/` | Hunspell spellcheck dictionaries (see [Spellcheck](/Features/Spellcheck)) |
-| `secure.meta` | Encryption metadata (only when encryption is enabled) |
+```
+config.json      accounts and settings
+keybinds.json    your keyboard shortcuts
+signatures/      email signatures
+pgp/             PGP keys
+plugins/         installed plugins
+themes/          your own themes
+dicts/           spellcheck dictionaries
+secure.meta      only there while encryption is on
+```
 
-Cache data is stored in `~/.cache/matcha/`:
+On Linux and other Unix systems, Matcha uses `$XDG_CONFIG_HOME/matcha/` instead if that variable is set to an absolute path. If you already have a `~/.config/matcha/`, it keeps using that until the new directory exists. macOS and Windows always use `~/.config/matcha/`.
 
-| File | Description |
-|------|-------------|
-| `email_cache.json` | Email metadata cache |
-| `contacts.json` | Contact autocomplete data |
-| `drafts.json` | Saved email drafts |
-| `folder_cache.json` | Folder listings per account |
-| `folder_emails/` | Per-folder email list cache |
-| `email_bodies/` | Cached email body content |
-| `locks/` | Empty files that keep the app and the daemon from overwriting each other's changes |
+The cache is in `~/.cache/matcha/`:
 
-Cache files are automatically refreshed from the server on each app launch and manual refresh. If an email is removed from the server, its cache entry is cleaned up on the next refresh.
+```
+email_cache.json     the email list
+email_bodies/        the text of emails
+folder_cache.json    the folders of each account
+folder_emails/       the emails in each folder
+contacts.json        contacts for autocomplete
+drafts.json          your drafts
+locks/               stops the app and the daemon from overwriting each other
+```
+
+Matcha updates its copies of your mail whenever it starts and whenever you refresh. Emails that are gone from the server disappear from here as well. Think twice before you delete the whole directory, though: *your drafts are in there too*.
 
 ## Passwords
 
-Matcha stores account passwords in the OS keyring, not in `config.json`. If you write a `password` or `smtp_password` into the file yourself, Matcha moves it to the keyring the next time it starts.
+Passwords are stored in your system's keyring. If you write a `password` or `smtp_password` into `config.json` yourself, Matcha moves it to the keyring the next time it starts.
 
-If there is no keyring, or it is locked, Matcha tells you that it could not store a password you entered, and you have to enter it again later. A password that is already in `config.json` stays there until the keyring takes it. [Encryption](/Features/Encryption) can also only be turned off while the keyring works.
+If the keyring is missing or locked, Matcha tells you that it couldn't store the password, and you'll have to enter it again later. A password that's already in `config.json` stays there until the keyring accepts it.
 
-Without a keyring, use a [password command](/Features/PassCmd) or turn on [encryption](/Features/Encryption).
+On a computer without a keyring, use a [password command](/Features/PassCmd) or turn on [encryption](/Features/Encryption).
 
 ## Encryption
 
-All data files can optionally be encrypted with a password. See [Encryption](/Features/Encryption) for details.
-
-When encryption is enabled, account passwords are stored inside the encrypted `config.json` instead of the OS keyring.
+You can protect your data with a password of your own. Your account passwords are then stored in the encrypted `config.json` and not in the keyring. You need a working keyring to turn encryption off again. The [encryption page](/Features/Encryption) has the details.
 
 ## Password Command
 
-Instead of storing a password in the OS keyring, you can set `pass_cmd` on an account to have matcha fetch the password from an external command (e.g. `pass`, `gopass`, or an age script). See [Password Command](/Features/PassCmd) for details.
+If you use a password manager such as `pass`, Matcha can ask it for your password. Set `pass_cmd` on the account, as described in [password command](/Features/PassCmd).

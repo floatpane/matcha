@@ -5,87 +5,71 @@ sidebar_position: 3
 
 # Setting up the AI Rewrite Plugin
 
-Matcha includes an `ai_rewrite.lua` plugin that allows you to rewrite email drafts using an AI model. By default, it works with any OpenAI-compatible API.
+This plugin sends the draft you're working on to an AI model, together with an instruction such as "make it shorter", and replaces your text with the answer. You choose the model, and it can also run on your own computer.
 
-To get started, install the plugin:
+Unless you use a local model, *your draft is sent to the company that runs it*.
+
+## Installing it
 
 ```bash
 matcha install https://raw.githubusercontent.com/floatpane/matcha/master/plugins/ai_rewrite.lua
 ```
 
-You can then edit `~/.config/matcha/plugins/ai_rewrite.lua` to configure it for your preferred AI provider (`matcha config ai_rewrite`). Since the plugin relies on the OpenAI chat completions format, it seamlessly integrates with OpenAI, local providers like Ollama, and other services that offer an OpenAI-compatible endpoint (like Gemini). For providers without native OpenAI compatibility (like Claude), you can use a local proxy like [LiteLLM](https://github.com/BerriAI/litellm).
+Then open the plugin in your editor:
 
-Here are the configuration snippets for various popular AI providers. Update the variables at the top of your `ai_rewrite.lua` file.
+```bash
+matcha config ai_rewrite
+```
 
----
+At the top there are three settings: the address of the service, your API key and the name of the model. The sections below show what to enter. The plugin works with every service that has an API compatible with OpenAI's. Model names change often, so check which ones your provider has right now.
 
 ## Ollama (Local)
 
-Ollama provides a local, private OpenAI-compatible endpoint out of the box. Make sure you have pulled a model first (e.g., `ollama run llama3`).
+With Ollama, the model runs on your computer and nothing leaves it. Download a model first, for example with `ollama pull llama3`.
 
 ```lua
--- Configuration for Ollama
 local API_URL       = "http://localhost:11434/v1/chat/completions"
-local API_KEY       = "" -- Not needed for Ollama
-local MODEL         = "llama3" -- Replace with your downloaded model name
+local API_KEY       = "" -- not needed
+local MODEL         = "llama3"
 ```
-
----
 
 ## OpenAI
 
-To use OpenAI's models, you will need an API key from your [OpenAI platform dashboard](https://platform.openai.com/api-keys).
+Create an API key in the [OpenAI dashboard](https://platform.openai.com/api-keys).
 
 ```lua
--- Configuration for OpenAI
 local API_URL       = "https://api.openai.com/v1/chat/completions"
-local API_KEY       = "sk-proj-YOUR_OPENAI_API_KEY"
-local MODEL         = "gpt-4o-mini" -- Or "gpt-4o", "gpt-3.5-turbo", etc.
+local API_KEY       = "YOUR_OPENAI_API_KEY"
+local MODEL         = "gpt-4o-mini"
 ```
-
----
 
 ## Google Gemini
 
-Google Gemini recently introduced an OpenAI-compatible endpoint. You can use your [Gemini API Key](https://aistudio.google.com/app/apikey) directly.
+Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 ```lua
--- Configuration for Google Gemini
 local API_URL       = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 local API_KEY       = "YOUR_GEMINI_API_KEY"
-local MODEL         = "gemini-1.5-flash" -- Or "gemini-1.5-pro"
+local MODEL         = "gemini-1.5-flash"
 ```
-
----
 
 ## Anthropic Claude
 
-Anthropic's API does not natively use the OpenAI format. However, you can easily use Claude by running a lightweight local proxy like **LiteLLM**, which translates OpenAI-formatted requests into Anthropic's format.
+For Claude, you can use [LiteLLM](https://github.com/BerriAI/litellm), a small program that translates between the two APIs. Install it and start it with your key:
 
-1. Install and start LiteLLM with your Anthropic key:
-   ```bash
-   pip install litellm
-   litellm --model claude-3-5-sonnet-20241022 --api_key YOUR_ANTHROPIC_API_KEY
-   ```
-2. LiteLLM will start a local server, usually on port `4000`.
-
-Configure the plugin to point to your LiteLLM instance:
-
-```lua
--- Configuration for Claude (via LiteLLM proxy)
-local API_URL       = "http://localhost:4000/v1/chat/completions"
-local API_KEY       = "" -- Handled by LiteLLM
-local MODEL         = "claude-3-5-sonnet-20241022" -- Must match the LiteLLM model
+```bash
+pip install litellm
+litellm --model claude-3-5-sonnet-20241022 --api_key YOUR_ANTHROPIC_API_KEY
 ```
 
----
+It normally listens on port 4000. The model in the plugin has to be the one you started LiteLLM with:
+
+```lua
+local API_URL       = "http://localhost:4000/v1/chat/completions"
+local API_KEY       = "" -- LiteLLM has it
+local MODEL         = "claude-3-5-sonnet-20241022"
+```
 
 ## Usage
 
-Once configured:
-1. Restart Matcha to load the plugin.
-2. Open the composer.
-3. Draft your email.
-4. Press `ctrl+r` to trigger the AI Rewrite prompt.
-5. Provide an instruction (e.g., *"Make it more formal"*, *"Fix typos"*, *"Shorten it"*).
-6. The AI will rewrite your draft and replace the body content automatically.
+Restart Matcha, write a draft and press `ctrl+r`. Type what you'd like to change, such as "make it more formal" or "fix the typos", and press `enter`. The new text replaces yours. Read it before you send it.

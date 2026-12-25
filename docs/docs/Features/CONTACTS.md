@@ -1,17 +1,12 @@
 # Contact Management
 
-Matcha keeps your contacts organized and easily accessible.
+You don't have to keep an address book. Matcha remembers the addresses from emails you send and receive, and suggests them when you type in the To field. It's not strict about spelling, so a few letters of the name or address are usually enough. The contacts are stored on your computer and work offline too.
 
-## Features
-
-- **📇 Automatic Contact Saving**: Email addresses are automatically saved from emails you receive and send.
-- **🔍 Smart Search**: Fuzzy search through your contacts while composing.
-- **⚡ Quick Autocomplete**: Contact suggestions appear as you type in the "To" field.
-- **💾 Persistent Storage**: Contacts are saved locally for offline access.
+If you have several accounts, you only see suggestions that belong to the one you're sending from. You can [change that](/Configuration#reading-and-writing) in Settings. To get your contacts out of Matcha, use [`matcha contacts export`](./CLI.md#matcha-contacts-export).
 
 ## Mailing Lists
 
-You can easily define mailing lists to send emails to the same multiple recipients. These are added directly to your `~/.config/matcha/config.json`.
+If you often write to the same group of people, make a mailing list for them. You can do that in Settings → Mailing Lists or in `~/.config/matcha/config.json`:
 
 ```json
 {
@@ -24,4 +19,4 @@ You can easily define mailing lists to send emails to the same multiple recipien
 }
 ```
 
-Once defined, you can just type the name of your mailing list (e.g., `Team`) in the "To" field and hit `Tab` or `Enter` to auto-complete the list of addresses.
+Then type `Team` in the To field and press `tab` or `enter`. Matcha fills in all the addresses.

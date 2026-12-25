@@ -1,56 +1,18 @@
 # docs
 
-Documentation website built with [Docusaurus](https://docusaurus.io/). Contains user-facing guides, feature documentation, and a blog.
+This is the source of [docs.matcha.email](https://docs.matcha.email). It's built with [VitePress](https://vitepress.dev/).
 
-## Architecture
+To work on it locally, run these from this directory:
 
-A Docusaurus 3 project that generates a static documentation site. The content is organized into guides (installation, usage, configuration) and feature-specific pages.
+```bash
+npm install
+npm run dev
+```
 
-## Files
+`npm run build` makes the static site and fails if a page has a dead link, so run it before you open a pull request.
 
-| File | Description |
-|------|-------------|
-| `docusaurus.config.ts` | Main Docusaurus configuration (site metadata, theme, plugins). |
-| `sidebars.ts` | Documentation sidebar navigation structure. |
-| `package.json` | Node.js dependencies for building the docs site. |
-| `tsconfig.json` | TypeScript configuration. |
+The pages are in `docs/`. General ones (installation, usage, configuration) sit at the top level, and there are subdirectories for features, setup guides and developer notes. Screenshots go in `docs/assets/`.
 
-### docs/
+A new page doesn't show up in the sidebar until you add it to `.vitepress/config.mts`. That file also holds the site title, the navigation and the other settings. Custom styles are in `styles/`, Vue components in `components/`, and files that are served as they are in `public/`.
 
-Documentation content pages:
-
-| File | Description |
-|------|-------------|
-| `index.md` | Documentation home page. |
-| `installation.md` | Installation guide for all platforms. |
-| `usage.md` | Usage guide and keyboard shortcuts. |
-| `Configuration.md` | Configuration file reference. |
-
-### docs/Features/
-
-Feature-specific documentation:
-
-| File | Description |
-|------|-------------|
-| `ACCOUNTS.md` | Multi-account setup and management. |
-| `ADVANCED.md` | Advanced features (S/MIME, custom servers). |
-| `COMPOSING.md` | Email composition guide. |
-| `CONTACTS.md` | Contact management and autocomplete. |
-| `DRAFTS.md` | Draft saving and restoration. |
-| `EMAIL_MANAGEMENT.md` | Email actions (delete, archive, move). |
-| `Hyperlinks.md` | Terminal hyperlink support. |
-| `Images.md` | Inline image rendering and protocols. |
-| `Themes.md` | Theme customization and custom themes. |
-| `UI.md` | General UI documentation. |
-
-### docs/assets/
-
-Screenshot images used in the documentation pages.
-
-### src/
-
-Custom React components and CSS for the documentation site theme.
-
-### static/
-
-Static assets (logos, images) served directly by the documentation site.
+When you write, keep it plain. Say what something does and how to use it, in full sentences, and leave out bold text and emojis. If you rename a heading, search for links to it first, because its address changes too.

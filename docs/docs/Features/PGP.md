@@ -1,66 +1,40 @@
 # PGP Email Security
 
-Matcha supports PGP (Pretty Good Privacy) for signing and encrypting your emails. PGP is widely used in open-source communities, journalism, and privacy-focused environments.
-
-## Features
-
-- **Digital Signing**: Cryptographically sign outgoing emails so recipients can verify they came from you.
-- **Encryption**: Encrypt emails so only the intended recipients can read them.
-- **Signature Verification**: Automatically verify PGP signatures on incoming emails.
-- **Encrypted Email Decryption**: Decrypt incoming PGP-encrypted emails using your private key.
-- **WKD Key Discovery**: Automatically look up recipient and sender public keys via the Web Key Directory (WKD) protocol.
-- **Per-Account Configuration**: Configure separate keys for each email account.
-- **Sign by Default**: Optionally enable automatic signing for all outgoing emails.
-- **Encrypted Replies**: Replies to encrypted emails, and forwards of them, are encrypted as well.
-- **YubiKey Support**: Sign emails using a YubiKey or other OpenPGP smartcard.
+With PGP you can sign emails, so that people can check they're really from you, and encrypt them, so that only the recipients can read them. Matcha does both, and it also checks signatures and decrypts the emails you receive. Your key can be a file or on a YubiKey, and each account can have its own.
 
 ## Setting Up PGP (File-Based Keys)
 
 ### 1. Generate a PGP Key Pair
 
-If you don't already have a PGP key, generate one with GnuPG:
+If you already have a key, go on to the next step. If not, make one with GnuPG:
 
 ```bash
 gpg --full-generate-key
 ```
 
-Follow the prompts to select:
-- Key type: **RSA and RSA** (default)
-- Key size: **4096** bits (recommended)
-- Expiration: your preference
-- Name and email address
+It asks a few questions. "RSA and RSA" with 4096 bits is a good choice. How long the key should be valid is up to you. Use the same email address as in Matcha.
 
 ### 2. Export Your Keys
 
-Export your public and private keys to files:
+Matcha reads your keys from files, so export them:
 
 ```bash
-# Create a directory for your keys
 mkdir -p ~/.config/matcha/pgp
 chmod 700 ~/.config/matcha/pgp
 
-# Export your public key
 gpg --export --armor your@email.com > ~/.config/matcha/pgp/public.asc
-
-# Export your private key
 gpg --export-secret-keys --armor your@email.com > ~/.config/matcha/pgp/private.asc
 
-# Protect the private key
 chmod 600 ~/.config/matcha/pgp/private.asc
 ```
 
+`private.asc` is your secret key. *Never give it to anyone.* The last command makes sure that other users on your computer can't read it.
+
 ### 3. Configure in Matcha
 
-Open **Settings**, select an account, and configure the PGP section:
+Open Settings, select your account and go to the PGP section. Enter the paths to the two files and leave Key Source on File. If you want to sign everything you send, turn on Sign by Default.
 
-| Field | Description |
-|-------|-------------|
-| **Public Key Path** | Path to your public key file (e.g. `~/.config/matcha/pgp/public.asc`) |
-| **Private Key Path** | Path to your private key file (e.g. `~/.config/matcha/pgp/private.asc`) |
-| **Key Source** | `File` for file-based keys, `YubiKey` for hardware keys |
-| **Sign by Default** | Toggle to automatically sign all outgoing emails |
-
-Your configuration is stored per-account in `~/.config/matcha/config.json`:
+In `~/.config/matcha/config.json`, it looks like this:
 
 ```json
 {
@@ -77,47 +51,36 @@ Your configuration is stored per-account in `~/.config/matcha/config.json`:
 
 ### 4. Sending Signed Emails
 
-When **Sign by Default** is enabled, all outgoing emails are automatically signed with your PGP key. Recipients with PGP-capable email clients will see a verification indicator.
+With Sign by Default on, there's nothing else to do. Otherwise, turn on Sign in the row under the text when you write an email. People whose mail program supports PGP will see that the email is signed.
 
 ### 5. Sending Encrypted Emails
 
-To encrypt an email, turn on the **Encrypt PGP** toggle in the composer's attachments row, under the body (`✓` means on). Move to it with `tab` and press `space` or `enter`, or click it. It shows once Matcha finds a public key for one of the recipients. In a reply to an encrypted email, or a forward of one, it is on from the start.
+In the same row, there's a switch called Encrypt PGP. Move to it with `tab` and press `space` or `enter`, or click it. A check mark shows that it's on. It only appears once Matcha has found a public key for at least one of the recipients. When you reply to an encrypted email or forward it, it's on from the start.
 
-While the toggle is on, the email is never sent in clear. If the key of a recipient cannot be found, sending fails and names the recipient: add the key, or turn encryption off. For encryption to work, you need the recipient's public key stored in:
+While it's on, the email is *never sent unencrypted*. If a recipient's key is missing, Matcha doesn't send the email and tells you whose key it needs. You can then add the key or turn encryption off.
 
-```
-~/.config/matcha/pgp/<recipient-email>.asc
-```
-
-For example, to encrypt an email to `alice@example.com`, place her public key at:
+To encrypt an email to someone, you need their public key. Matcha often [finds it by itself](#automatic-key-discovery-wkd). If it doesn't, ask them for it, or look on their website or a keyserver. Save it under their address:
 
 ```
 ~/.config/matcha/pgp/alice@example.com.asc
 ```
 
-You can obtain someone's public key from:
-- **WKD (automatic)**: Matcha looks up keys via the Web Key Directory when encrypting or verifying (see below)
-- A keyserver: `gpg --recv-keys <key-id> && gpg --export --armor alice@example.com > ~/.config/matcha/pgp/alice@example.com.asc`
-- Their website or email signature
-- Direct exchange
+This gets a key from a keyserver and saves it:
 
-Matcha automatically includes your own public key when encrypting, so you can still read the email in your Sent folder.
+```bash
+gpg --recv-keys <key-id>
+gpg --export --armor alice@example.com > ~/.config/matcha/pgp/alice@example.com.asc
+```
+
+Matcha always encrypts to your own key as well, so you can read the email in your Sent folder.
 
 ### Automatic Key Discovery (WKD)
 
-Matcha supports the [Web Key Directory (WKD)](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/) protocol for automatic PGP public key discovery. WKD allows domains to publish their users' public keys at a well-known HTTPS endpoint.
-
-#### How It Works
-
-When Matcha needs a recipient's or sender's public key and no local key file exists, it:
-
-1. Constructs the WKD URL from the email address (e.g., `https://example.com/.well-known/openpgpkey/hu/<hash>?l=alice`)
-2. Fetches the public key over HTTPS
-3. Caches the key locally in `~/.config/matcha/pgp/<email>.asc` for future use
+Many mail providers publish the public keys of their users in a standard place, called a [Web Key Directory](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/). Matcha looks there when it needs a key that you don't have, and saves what it finds in `~/.config/matcha/pgp/`.
 
 #### Encryption
 
-When you enable PGP encryption in the composer, Matcha checks whether all recipient keys are available locally. If any are missing, a confirmation dialog lists the recipients and asks whether to download their keys via WKD:
+If you turn on encryption and some keys are missing, Matcha asks before it looks for them:
 
 ```
 Missing PGP keys for:
@@ -127,52 +90,33 @@ Missing PGP keys for:
 Download from WKD?
 ```
 
-The dialog has **Yes** and **No** buttons. Press `y` (or click **Yes**) to download and cache the keys, which also turns on encryption. Press `n` or `esc` to cancel. Keys that cannot be found via WKD will be reported in a notification; encryption stays on until you turn it off.
+Press `y` to download them, which also turns on encryption, or `n` to cancel. If a key can't be found, a notification tells you. Encryption stays on until you turn it off.
 
 #### Signature Verification
 
-When viewing an incoming email with a PGP signature that could not be verified (the sender's key is not in your local keyring), Matcha automatically attempts a WKD lookup for the sender's domain. If the key is found, the signature is re-verified and the key is cached for future emails from that sender.
-
-This means the first time you open a signed email from a WKD-enabled domain, it may briefly show as "PGP unverified" before updating to "PGP verified" on subsequent views.
+If you open a signed email and don't have the sender's key, Matcha looks for it without asking. The first time, the email may say "PGP unverified" for a moment. Once the key is saved, it says "PGP verified".
 
 #### Supported Domains
 
-WKD works with any domain that publishes keys at the standard well-known path. Major providers with WKD support include:
-
-- `proton.me` / `protonmail.com`
-- `posteo.de`
-- `mailbox.org`
-- Many corporate and university domains
-
-You can check if a domain supports WKD by visiting `https://<domain>/.well-known/openpgpkey/` in a browser.
+This works with every domain that publishes its keys. Among them are `proton.me`, `protonmail.com`, `posteo.de`, `mailbox.org` and many companies and universities. To see whether a domain does, open `https://<domain>/.well-known/openpgpkey/` in your browser.
 
 #### Privacy Considerations
 
-- WKD lookups are performed over HTTPS, so the key content is encrypted in transit
-- The lookup reveals to the domain operator that someone requested a specific user's key
-- Cached keys are stored locally and reused, minimizing repeat lookups
-- No third-party keyservers are contacted — only the recipient's own domain
+Matcha only asks the domain of the address, over HTTPS, and never a keyserver run by someone else. The operator of that domain can see that somebody asked for the key, though. Since keys are saved, this normally happens just once per person.
 
 ### Supported Key Formats
 
-Matcha supports both common OpenPGP key formats:
-
-| Format | Extension | Description |
-|--------|-----------|-------------|
-| ASCII-armored | `.asc` | Text-based format, starts with `-----BEGIN PGP PUBLIC KEY BLOCK-----` |
-| Binary | `.gpg` | Compact binary format |
+Key files can be text (`.asc`, starting with `-----BEGIN PGP PUBLIC KEY BLOCK-----`) or binary (`.gpg`).
 
 ## Setting Up PGP with YubiKey
 
-Matcha supports signing emails directly on a YubiKey or other OpenPGP-compatible smartcard. The private key never leaves the hardware device.
+If your key is on a YubiKey or another OpenPGP smartcard, Matcha signs and decrypts on the device. The private key never leaves it.
 
 ### Prerequisites
 
-1. **A YubiKey with an OpenPGP key**: Your YubiKey must have a signing key loaded. You can either generate a key on-device or import an existing one using `gpg --edit-key`.
+Your YubiKey needs a signing key. If it doesn't have one, you can [move your existing key](#moving-your-gpg-key-to-a-yubikey) to it or [make a new one](#generating-a-key-directly-on-yubikey).
 
-2. **PC/SC daemon**: The `pcscd` service must be running. This is the middleware that communicates with smartcards.
-
-3. **CCID driver**: Required for USB smartcard communication.
+On Linux, you also need the `pcscd` service and the CCID driver, which programs use to talk to smartcards. macOS has this built in.
 
 #### Install on Arch Linux
 
@@ -195,18 +139,11 @@ sudo dnf install pcsc-lite ccid
 sudo systemctl enable --now pcscd.socket
 ```
 
-#### Install on macOS
-
-PC/SC is built into macOS. No additional installation needed.
-
 ### Configure in Matcha
 
-1. Open **Settings** and select your account.
-2. In the PGP section, set **Key Source** to `YubiKey`.
-3. Enter your YubiKey PIN (stored securely in your OS keyring, never written to disk).
-4. Enable **Sign by Default** if desired.
+Open Settings, select your account and go to the PGP section. Set Key Source to YubiKey and enter the PIN of your YubiKey. Turn on Sign by Default if you want it.
 
-Your configuration:
+The PIN is stored in your system's keyring, not in `config.json`, where you'll only see this:
 
 ```json
 {
@@ -220,144 +157,94 @@ Your configuration:
 }
 ```
 
-::: info
-The YubiKey PIN is stored in your OS keyring (e.g. GNOME Keyring, KDE Wallet, macOS Keychain) and is never saved to `config.json`.
-:::
-
 ### Moving Your GPG Key to a YubiKey
 
-If you have an existing GPG key and want to move it to your YubiKey:
+*Make a backup of your key first.* Once you save, it's only on the YubiKey, and you can't get it back out.
+
+Find the ID of your key and open it:
 
 ```bash
-# Find your key ID
 gpg --list-secret-keys --keyid-format long
-
-# Edit the key
 gpg --edit-key <KEY-ID>
+```
 
-# In the GPG prompt, move the signing subkey to the card
+Then move the signing key to the card. Choose slot 1, the signature key, when it asks:
+
+```
 gpg> keytocard
-
-# Select slot 1 (Signature key)
-# Save and quit
 gpg> save
 ```
 
 ### Generating a Key Directly on YubiKey
 
-```bash
-# Edit the card
-gpg --card-edit
-
-# Enter admin mode
+```
+$ gpg --card-edit
 gpg/card> admin
-
-# Generate keys on-device (private key never leaves the YubiKey)
 gpg/card> generate
 ```
 
 ### Decrypting Email with a YubiKey
 
-Matcha can also decrypt incoming PGP email using the decryption key on your
-YubiKey — the private key never leaves the device. No extra configuration is
-needed beyond the YubiKey setup above; decryption uses the same PIN.
+If your YubiKey also has a decryption key, Matcha uses it for encrypted emails. You don't have to set up anything else, and it uses the same PIN.
 
-How it works under the hood:
+What happens behind the scenes depends on the type of key. With RSA keys, Matcha talks to the card directly. GnuPG's `scdaemon` tends to keep the card for itself, so Matcha runs `gpgconf --kill scdaemon` first. ECDH and Curve25519 keys don't work that way, so Matcha uses your local `gpg` for them. It does the same if the card doesn't answer within 20 seconds.
 
-- **RSA keys** are decrypted over a direct PC/SC session. Matcha first runs
-  `gpgconf --kill scdaemon` to release the card, because GnuPG's `scdaemon`
-  otherwise holds it inside a PC/SC transaction and any direct access would
-  block indefinitely (the YubiKey LED glows steadily rather than flashing).
-- **ECDH / Curve25519 keys** are not supported over the direct PC/SC path, so
-  Matcha falls back to the local `gpg` binary (which talks to `gpg-agent`). If
-  the direct session hangs for more than 20 seconds it also falls back to this
-  path automatically.
+When `gpg` is involved, it would normally ask for the PIN in a window of its own, which makes a mess of the terminal. To avoid that, Matcha hands the PIN to `gpg-agent` beforehand. The agent only accepts this if `~/.gnupg/gpg-agent.conf` contains `allow-preset-passphrase`, so *Matcha adds that line for you* the first time it decrypts something.
 
-To suppress the `gpg-agent` PIN prompt — a `pinentry` dialog clashes with the
-TUI — Matcha pre-caches your PIN with the agent via `PRESET_PASSPHRASE`. This
-requires `allow-preset-passphrase` in `~/.gnupg/gpg-agent.conf`, so Matcha adds
-that line automatically (and reloads the agent) the first time it decrypts. No
-manual edit is needed.
-
-> [!NOTE]
-> Decryption debug output (card open, fallback decisions, PIN caching) is only
-> emitted when Matcha runs at debug log level — start it with `--debug --logs`.
+To see what's going on, start Matcha with `--debug --logs`.
 
 ## Status Indicators
 
-When viewing an email, Matcha shows the PGP status as a badge after the date in the email's header. On narrow screens only the icon shows.
+When you read an email, its PGP status is next to the date. On narrow screens you only see the icon.
 
-| Badge | Meaning |
-|-------|---------|
-| `✅ PGP verified` | The PGP signature was verified successfully |
-| `⚠ PGP unverified` | A PGP signature is present but could not be verified |
-| `🔒 PGP encrypted` | The email was PGP-encrypted and decrypted successfully |
+"PGP verified" means that the signature is right. "PGP unverified" means there's a signature, but Matcha couldn't check it, usually because it doesn't have the sender's key. "PGP encrypted" means the email was encrypted and Matcha could decrypt it.
 
 ## PGP vs S/MIME
 
-Matcha supports both PGP and S/MIME. They are mutually exclusive per message: you cannot sign the same email with both. Choose based on your needs:
+Matcha also supports [S/MIME](/Features/SMIME), which does the same job in a different way. You can't sign an email with both.
 
-| | PGP | S/MIME |
-|---|-----|--------|
-| **Key management** | Automatic (WKD) or manual (keyservers, direct exchange) | Certificate Authorities |
-| **Trust model** | Web of Trust / TOFU | Hierarchical (CA-based) |
-| **Popular with** | Open-source, privacy communities | Enterprise, corporate |
-| **Hardware keys** | YubiKey, smartcards | Smart cards, USB tokens |
-| **Setup effort** | Lower (self-managed keys) | Higher (need CA-issued certificate) |
+With PGP, you make your own key and decide yourself whose keys you trust. It's common in open source projects and among people who care about privacy. With S/MIME, an authority issues you a certificate, and mail programs trust it because they trust the authority. That's more work to set up, but many companies use it.
+
+If you're not sure, use whatever the people you write to are using. If they don't use either, PGP is easier to start with.
 
 ## Troubleshooting
 
 ### "Failed to connect to PC/SC daemon"
 
-The `pcscd` service is not running.
+The `pcscd` service isn't running. Start it and check that it's up:
 
 ```bash
-# Start pcscd
 sudo systemctl enable --now pcscd.socket
-
-# Verify it's running
 systemctl status pcscd.socket
 ```
 
 ### "No OpenPGP smartcard found"
 
-The YubiKey is not detected. Check:
+First see whether your computer notices the YubiKey at all:
 
-1. **Is the YubiKey plugged in?**
-   ```bash
-   lsusb | grep -i yubi
-   ```
+```bash
+lsusb | grep -i yubi
+```
 
-2. **Is the CCID driver installed?**
-   ```bash
-   # Arch Linux
-   sudo pacman -S ccid
+If it does, make sure the [CCID driver](#prerequisites) is installed. Then look at the status of `pcscd`. If it mentions `LIBUSB_ERROR_ACCESS` or `LIBUSB_ERROR_BUSY`, see the next two sections.
 
-   # Debian/Ubuntu
-   sudo apt install libccid
-   ```
-
-3. **Can pcscd see the card readers?**
-   ```bash
-   systemctl status pcscd
-   ```
-   Look for `LIBUSB_ERROR_ACCESS` or `LIBUSB_ERROR_BUSY` in the logs.
+```bash
+systemctl status pcscd
+```
 
 ### "LIBUSB_ERROR_ACCESS" in pcscd logs
 
-The `pcscd` user doesn't have permission to access the USB device. Add a udev rule:
+`pcscd` isn't allowed to use the USB device. A udev rule fixes that:
 
 ```bash
-# Create udev rule (adjust idProduct if needed)
 echo 'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="1050", MODE="0666"' | \
   sudo tee /etc/udev/rules.d/70-yubikey.rules
 
-# Reload rules and replug YubiKey
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 ```
 
-Then restart pcscd:
+Unplug the YubiKey, plug it back in, and restart `pcscd`:
 
 ```bash
 sudo systemctl restart pcscd.socket pcscd.service
@@ -365,44 +252,26 @@ sudo systemctl restart pcscd.socket pcscd.service
 
 ### "LIBUSB_ERROR_BUSY" in pcscd logs
 
-Another process (usually GnuPG's `scdaemon`) has an exclusive lock on the YubiKey. Configure `scdaemon` to share access through `pcscd`:
+Another program is using the YubiKey, most likely GnuPG's `scdaemon`. Tell it to go through `pcscd`, so that both can use the key:
 
 ```bash
-# Add to ~/.gnupg/scdaemon.conf
 echo -e "disable-ccid\npcsc-shared" >> ~/.gnupg/scdaemon.conf
-
-# Restart scdaemon
 gpgconf --kill scdaemon
 ```
-
-This tells `scdaemon` to use `pcscd` as its backend instead of grabbing the USB device directly, allowing both GnuPG and Matcha to share the YubiKey.
 
 ### Decryption hangs and the YubiKey LED glows steadily
 
-A steady (non-flashing) LED means the card is held in a session, not waiting for
-a touch. GnuPG's `scdaemon` is holding the card in a PC/SC transaction, so
-Matcha's direct decryption session blocks.
-
-Matcha now runs `gpgconf --kill scdaemon` before each decryption to release the
-card, and times out after 20 seconds to fall back to the `gpg-agent` path. If it
-still hangs, free the card manually:
+If the light were flashing, the YubiKey would be waiting for you to touch it. A steady light means that another program has the card, usually `scdaemon`. Matcha stops that before it decrypts, and tries `gpg` after 20 seconds. If it still hangs, stop it yourself:
 
 ```bash
 gpgconf --kill scdaemon
 ```
 
-You can also let GnuPG and Matcha share the reader via `pcscd` (see
-[LIBUSB_ERROR_BUSY](#libusb_error_busy-in-pcscd-logs) above).
+If this keeps happening, let the two programs [share the card](#libusb-error-busy-in-pcscd-logs).
 
 ### A pinentry dialog appears and breaks the TUI
 
-When decrypting via the `gpg-agent` fallback, the agent asks for the card PIN
-with a `pinentry` program, whose dialog corrupts the terminal UI.
-
-Matcha avoids this by pre-caching your PIN in `gpg-agent`, which requires
-`allow-preset-passphrase` in `~/.gnupg/gpg-agent.conf`. Matcha adds this line
-automatically, but if you have a restricted or read-only GnuPG home, add it
-yourself and reload the agent:
+Matcha normally prevents this by adding a line to the settings of `gpg-agent`. If it isn't allowed to write to your GnuPG directory, add the line yourself:
 
 ```bash
 echo "allow-preset-passphrase" >> ~/.gnupg/gpg-agent.conf
@@ -411,24 +280,22 @@ gpg-connect-agent reloadagent /bye
 
 ### "PIN verification failed"
 
-- The default YubiKey PIN is `123456` (change it with `gpg --card-edit` then `passwd`).
-- After 3 wrong PIN attempts, the PIN is locked. Reset it with the Admin PIN (default `12345678`) using `gpg --card-edit` then `admin` then `passwd`.
+If you've never changed the PIN, it's `123456`. You should change it: run `gpg --card-edit`, then `passwd`.
+
+After three wrong attempts the PIN is locked. To reset it, run `gpg --card-edit`, then `admin`, then `passwd`. You need the Admin PIN for this, which is `12345678` unless you've changed it.
 
 ### "No PGP keys found in keyring"
 
-Your exported key file may be empty or corrupted. Verify it:
+The file you exported may be empty or damaged. These commands should show your key:
 
 ```bash
-# Check the public key
 gpg --show-keys ~/.config/matcha/pgp/public.asc
-
-# Check the private key
 gpg --show-keys ~/.config/matcha/pgp/private.asc
 ```
 
 ### Signature shows as "Unverified"
 
-This happens when the sender's public key is not available to verify the signature. Matcha will automatically attempt to fetch the key via WKD on first view. If the sender's domain does not support WKD, you can manually store their public key at:
+Matcha doesn't have the sender's key and couldn't find it either. Ask the sender for it and save it here:
 
 ```
 ~/.config/matcha/pgp/<sender-email>.asc

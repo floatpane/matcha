@@ -5,27 +5,11 @@ sidebar_position: 13
 
 # Threaded Conversation View
 
-Matcha can group related emails into conversations using the JWZ threading
-algorithm (the same approach used by mutt and other classic mail clients).
-Replies, forwards, and quoted threads collapse under their root message so an
-inbox of 200 individual messages can render as 30 conversations.
+Matcha can group an email and its replies into one conversation. An inbox with 200 emails might then be a list of 30 conversations, which is a lot easier to look through.
 
 ## Enabling threaded view
 
-There are three ways to control threading:
-
-### 1. Settings menu (global default)
-
-- Press `Esc` from the inbox to open the main menu.
-- Open **Settings** → **General**.
-- Toggle **Threaded Conversation View** to ON.
-
-This sets the default for every folder. New folders without an explicit
-override inherit this default immediately.
-
-### 2. Configuration file
-
-Edit `~/.config/matcha/config.json` and add:
+To turn it on everywhere, go to Settings → General and switch on Threaded Conversation View, or add this to `~/.config/matcha/config.json`:
 
 ```json
 {
@@ -33,76 +17,24 @@ Edit `~/.config/matcha/config.json` and add:
 }
 ```
 
-### 3. Keybind (per-folder override)
-
-Press `T` (configurable as `inbox.toggle_threaded` in `keybinds.json`) from any
-inbox view to toggle threading **for the current folder only**. The override is
-persisted in the folder cache and survives restarts.
-
-A per-folder override always wins over the global default. To return a folder
-to the default, toggle it back to match the default value.
+To change it for one folder only, press `T` in that folder. Matcha remembers this for next time. The key is called `inbox.toggle_threaded` in `keybinds.json`, if you want a different one.
 
 ## Using threaded view
 
-When threading is enabled, a conversation with more than one email takes one
-row, marked `▸` and ending with its number of emails, such as
-`▸ Lunch plans (3)`. Single emails look as usual. The default state is
-collapsed. An expanded thread shows a `▴ Close thread (3)` row with its emails
-under it, each marked `↳`.
+A conversation takes up one row. It starts with `▸` and ends with the number of emails in it, such as `▸ Lunch plans (3)`. Emails without replies look the way they always do.
 
-| Key      | Action                                                      |
-| -------- | ----------------------------------------------------------- |
-| `T`      | Toggle threaded view for the folder                         |
-| `enter`  | Open the focused email. On a collapsed thread, show its emails; on its `▴ Close thread` row, hide them again. |
-| `j`/`k`  | Navigate threads or messages within                         |
+Press `enter` to open the conversation and see its emails, each marked with `↳`. Press `enter` on an email to read it, or on the `▴ Close thread (3)` row to close the conversation again. `j` and `k` move through all of it.
 
-Visual mode (`v`), delete (`d`), archive (`a`), and the other inbox keybinds
-behave the same as in flat view — operations applied to a collapsed thread
-target the root message; expand the thread first to act on a single reply.
-
-## How threading works
-
-Matcha threads emails entirely on the client. Threading uses:
-
-1. `Message-ID`, `In-Reply-To`, and `References` headers (RFC 5322).
-2. A subject-based fallback that strips `Re:`, `Fwd:`, and locale-specific
-   prefixes when reply headers are missing.
-
-Threading is recomputed whenever the email cache changes for a folder, so new
-mail slots into existing conversations without a manual refresh.
-
-## Algorithm
-
-```mermaid
-flowchart TD
-    A["Fetch new email cache"] --> B{"Extract Message-ID"}
-    B --> C["Build message table by ID"]
-    C --> D["Parse In-Reply-To"]
-    C --> E["Parse References list"]
-    D --> F{"Parent exists?"}
-    E --> F
-    F -->|Yes| G["Attach under parent thread"]
-    F -->|No| H{"Subject matches Re:/Fwd: stripped subject?"}
-    H -->|Yes| I["Subject-based fallback grouping"]
-    H -->|No| J["Start new root thread"]
-    G --> K["Collapse under root message"]
-    I --> K
-    J --> K
-    K --> L{"Folder has per-folder override?"}
-    L -->|Yes| M["Use override value"]
-    L -->|No| N["Use global Config.EnableThreaded"]
-    M --> O["Render threaded or flat inbox"]
-    N --> O
-```
+Deleting, archiving, selecting and the other actions work as usual. On a closed conversation they apply to the *first email*, not to all of them. To delete or archive one of the replies, open the conversation first.
 
 ## Per-folder overrides
 
-The setting is split into two layers:
+A folder where you've pressed `T` keeps its own setting. All the others follow the one in Settings, also when you change it later. You can't remove a folder's own setting, but you can press `T` again so that it matches the rest.
 
-- **Global default** — `Config.EnableThreaded` in `config.json`.
-- **Per-folder override** — stored in `folder_cache.json` under
-  `threaded_folders`. Only folders the user has explicitly toggled appear here.
+These choices are stored in `folder_cache.json`, under `threaded_folders`.
 
-If you change the global default in settings, every folder without an override
-flips to the new default on the next render. Folders with an override keep
-their explicit value until toggled again.
+## How threading works
+
+Emails say which email they answer, in headers called `In-Reply-To` and `References`. Matcha uses these to put conversations together, with the same method as mutt and other classic mail programs (it's known as the JWZ algorithm). If the headers are missing, it compares the subjects and ignores prefixes such as `Re:` and `Fwd:`, including the ones used in other languages.
+
+This happens on your computer, so it doesn't depend on your mail server. New emails join their conversation as they come in.

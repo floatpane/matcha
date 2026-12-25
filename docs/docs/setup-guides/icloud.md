@@ -5,69 +5,42 @@ sidebar_position: 2
 
 # iCloud Mail setup
 
-Matcha requires an app-specific password to access your iCloud Mail account. App-specific passwords are available only after two-factor authentication is turned on for your Apple Account.
+Apple doesn't let mail programs use your normal password. You need an app-specific password, which is a separate one just for Matcha.
 
 ## 1. Enable two-factor authentication (if not enabled)
 
-::: info
-If you already use two-factor authentication you can skip this step.
-:::
+Apple only offers app-specific passwords if you use two-factor authentication. Most people already do. If you don't, open Settings on your iPhone or iPad, tap your name, then Sign-In & Security, and turn it on there. On a Mac, it's in the same place in System Settings.
 
 ![MacOS settings](../assets/setup-guides/icloud/settings.jpg)
 
-1. On your iPhone or iPad, go to **Settings > [your name] > Sign-In & Security**.
-2. Tap **Turn On Two-Factor Authentication** and follow the prompts.
-
-On a Mac, go to **System Settings > [your name] > Sign-In & Security** and enable it there.
-
-
-
 ## 2. Generate an app-specific password
+
+Sign in at [account.apple.com](https://account.apple.com). In the Sign-In and Security section, click App-Specific Passwords.
 
 ![App-specific password generation](../assets/setup-guides/icloud/account.png)
 
-1. Sign in at [https://account.apple.com](https://account.apple.com).
-2. In the **Sign-In and Security** section, click **App-Specific Passwords**.
-3. Click **Generate an app-specific password**.
-4. Enter a label for the password (e.g., "Matcha").
+Click "Generate an app-specific password", enter a name such as "Matcha", and click Create.
 
 ![App-specific password creation](../assets/setup-guides/icloud/app-specific.png)
 
-5. Click **Create**.
+Copy the password you see. (The one in the picture doesn't work anymore.)
 
-
-6. Copy the password shown on screen.
- 
 ![Generated password](../assets/setup-guides/icloud/password.png)
 
-*This key is revoked, don't worry*
+*Treat it like your normal password* and don't share it with anyone. Matcha only keeps it on your computer, and we never see it.
 
-::: danger
-Treat this app-specific password as you would your primary password. Never share it or expose it publicly. The password sits locally on your device and is never shared with us.
-:::
+## 3. Add your account in Matcha
+
+In Matcha, go to Settings → Accounts and add an account.
 
 ![Matcha Add Account view](../assets/setup-guides/icloud/matcha.png)
 
-## 3. Open account setup in Matcha
+Choose `icloud` as the provider. The display name is what people see when you write to them. The username is the address you use to sign in to your Apple Account, and the email address is usually the same. As the password, use the one you just made.
 
-
-
-From Matcha, open settings and choose to add a new account.
-
-## 4. Enter iCloud credentials in Matcha
-
-In Matcha account setup:
-
-- Provider: icloud
-- Display name: The name that will appear on the emails you send
-- Username: Your iCloud email address (the email you use to sign in to your Apple Account)
-- Email Address: The iCloud email address used to fetch messages from (most likely the same as the Username). If you have multiple iCloud email addresses, or custom domain email addresses, you can add them as separate accounts in Matcha, each with the same app-specific password.
-- Password: The generated app-specific password (not your normal Apple Account password)
+If you have more than one iCloud address, or your own domain with iCloud, you can add each address as a separate account. They can all use the same app-specific password.
 
 ## Troubleshooting
 
-| Issue | Solution |
-| --- | --- |
-| **Invalid credentials** | Verify you're using the app-specific password, not your regular Apple Account password. |
-| **"App-Specific Passwords" option missing** | Confirm two-factor authentication is enabled for your Apple Account. |
-| **Connection still fails** | At [account.apple.com](https://account.apple.com), revoke the current app-specific password and generate a new one. Then update your credentials in Matcha. |
+If Matcha says the credentials are invalid, make sure you've entered the app-specific password and not your normal one. If that doesn't help, delete it at [account.apple.com](https://account.apple.com), make a new one and enter that in Matcha.
+
+If you can't find App-Specific Passwords, two-factor authentication isn't on yet.

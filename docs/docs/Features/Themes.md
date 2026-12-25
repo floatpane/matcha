@@ -1,35 +1,22 @@
 # Themes
 
-Matcha supports color themes to personalize the look of your terminal email client. Choose from built-in themes or create your own.
-
 ## Changing the Theme
 
-Go to **Settings > Theme** to browse available themes. A live preview panel on the right shows how each theme looks as you navigate the list. Press `enter` to apply the selected theme.
-
-Your selection is saved to `config.json` and persists across sessions.
+Go to Settings → Theme. As you move through the list, the preview on the right shows what each theme looks like. Press `enter` to use one.
 
 ![Theme Settings](../assets/features/theme_settings.png)
 
 ## Built-in Themes
 
-| Theme                | Description                                                             |
-| -------------------- | ----------------------------------------------------------------------- |
-| **Matcha**           | The default green theme                                                 |
-| **Native**           | Follows the system accent color on macOS                                |
-| **Rose**             | Soft pink and rose accents                                              |
-| **Lavender**         | Purple and violet tones                                                 |
-| **Ocean**            | Cool blue palette                                                       |
-| **Peach**            | Warm orange and peach tones                                             |
-| **Catppuccin Mocha** | Based on the popular [Catppuccin](https://catppuccin.com/) color scheme |
-| **Dracula**          | Based on the popular [Dracula](https://draculatheme.com/) color scheme  |
+Matcha, the default, is green. Rose is pink, Lavender is purple, Ocean is blue, and Peach is a warm orange. Catppuccin Mocha and Dracula follow the well-known [Catppuccin](https://catppuccin.com/) and [Dracula](https://draculatheme.com/) color schemes. Native uses the accent color of your system on macOS.
 
 ## Custom Themes
 
-You can create your own themes by adding JSON files to `~/.config/matcha/themes/`. Each `.json` file in that directory will appear in the theme picker.
+To make your own theme, put a JSON file in `~/.config/matcha/themes/`. It then appears in the list with the others.
 
 ### Example Custom Theme
 
-Create a file like `~/.config/matcha/themes/my-theme.json`:
+This could be `~/.config/matcha/themes/my-theme.json`:
 
 ```json
 {
@@ -50,37 +37,27 @@ Create a file like `~/.config/matcha/themes/my-theme.json`:
 }
 ```
 
+Colors are either hex values such as `#BD93F9` or ANSI color numbers such as `42`.
+
 ### Color Properties
 
-| Property      | Used For                                                |
-| ------------- | ------------------------------------------------------- |
-| `accent`      | Focused borders, the `▌` marker, unread dots, switches that are on, focused buttons |
-| `accent_dark` | The main menu logo's color fade into `accent`, labels of code blocks in emails, and a few other places |
-| `accent_text` | Text on `accent_dark` backgrounds, and the cursor in text fields outside the composer |
-| `secondary`   | Hints, tips, separators and other faint text; quotes and rules in emails; unfocused borders, mixed with the background, unless you set `border` |
-| `subtle_text` | Punctuation in code and patches shown in emails         |
-| `muted_text`  | Read mail, labels and other secondary text              |
-| `dim_text`    | Placeholders and the text of unfocused fields, outside the composer |
-| `danger`      | Errors, invalid fields and delete confirmations         |
-| `warning`     | Warnings and the notices on the main menu               |
-| `tip`         | Only the theme preview in **Settings** → **Theme** (tips use the faint text color from `secondary`) |
-| `link`        | Links in email content                                  |
-| `directory`   | Folders in the file picker                              |
-| `contrast`    | Text on accent-colored backgrounds, such as a focused button |
+`accent` is the color you'll see the most. It's used for the border of whatever has the focus, the marker next to the selected row, the dots on unread emails, switches that are on, and focused buttons. `contrast` is the text on top of it, for example on a focused button.
 
-Colors can be specified as hex values (`#BD93F9`) or ANSI 256-color codes (`42`).
+`accent_dark` is where the fade in the main menu's logo begins. It's also behind the labels of code blocks, and in a few other places. `accent_text` is the text on top of it, and the cursor in text fields outside the composer.
 
-When `secondary` and `muted_text` would be hard to read on your terminal's background, such as on a light terminal, Matcha uses grays that suit the background instead.
+`secondary` is for things that should stay in the background, such as hints, tips and separators, and for quotes and lines in emails. Borders without the focus use it too, mixed with your background color, unless you set `border`.
+
+`muted_text` is for emails you've read, labels and other less important text. `dim_text` is for placeholders and for fields without the focus, outside the composer. `subtle_text` is for punctuation in code and patches.
+
+`danger` is for errors, invalid fields and questions about deleting something. `warning` is for warnings and the notices on the main menu. `link` is for links in emails, and `directory` for folders in the file picker.
+
+`tip` only appears in the preview in Settings → Theme. The tips themselves use `secondary`.
+
+If `secondary` and `muted_text` would be hard to read on your terminal's background, Matcha uses grays that work better. This mostly happens with light terminals.
 
 ### Optional Colors
 
-These keys can be left out. When they are missing, empty or not a valid color, Matcha derives them from your theme and the terminal's background color:
-
-| Property       | Used For                                   |
-| -------------- | ------------------------------------------ |
-| `border`       | Borders of panels that are not focused     |
-| `selection_bg` | Background of the selected row             |
-| `hover_bg`     | Background of the row under the mouse      |
+You can leave out these three, and Matcha works them out from your theme and your terminal's background. It does the same if a value isn't a valid color. `border` is for panels without the focus, `selection_bg` for the background of the selected row, and `hover_bg` for the row under the mouse.
 
 ```json
 {
