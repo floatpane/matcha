@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -73,6 +74,7 @@ type Settings struct {
 	pgpPublicKeyInput  textinput.Model
 	pgpPrivateKeyInput textinput.Model
 	pgpKeySource       string // "file" or "yubikey"
+	smimeSign, pgpSign bool   // the form's Sign By Default switches
 	pgpPINInput        textinput.Model
 
 	// Encryption fields
@@ -145,9 +147,9 @@ func NewSettings(cfg *config.Config) *Settings {
 		t := textinput.New()
 		t.Placeholder = placeholder
 		t.Prompt = prompt
-		t.CharLimit = 256
 		t.SetStyles(tiStyles)
 		if isPassword {
+			t.CharLimit = passwordCharLimit
 			t.EchoMode = textinput.EchoPassword
 			t.EchoCharacter = '*'
 		}
@@ -233,6 +235,23 @@ func (m *Settings) RestoreState(state SettingsState) {
 
 func (m *Settings) Init() tea.Cmd {
 	return textinput.Blink
+}
+
+// TakesText implements TextTaker: a form with text fields is open.
+func (m *Settings) TakesText() bool {
+	if m.activePane != PaneContent {
+		return false
+	}
+	switch m.activeCategory {
+	case CategoryAccounts:
+		return m.isCryptoConfig
+	case CategoryEncryption:
+		return !m.secureMode
+	case CategoryPlugins:
+		return m.pluginEditing
+	default:
+		return false
+	}
 }
 
 // categoriesStartY returns the screen row where the first settings category
@@ -652,9 +671,19 @@ func (m *Settings) View() tea.View {
 // that surfaces the error instead of silently dropping it.
 func (m *Settings) saveConfig() tea.Cmd {
 	if err := config.SaveConfig(m.cfg); err != nil {
-		return settingsErrorCmd("Could not save settings", err)
+		text := SaveErrorText("settings", err)
+		return func() tea.Msg { return NotifyMsg{Message: text} }
 	}
 	return nil
+}
+
+// SaveErrorText words err, which config.SaveConfig returned when saving what
+// (such as "settings"), for the user.
+func SaveErrorText(what string, err error) string {
+	if errors.Is(err, config.ErrKeyring) {
+		return "Saved, but " + err.Error()
+	}
+	return "Could not save " + what + ": " + err.Error()
 }
 
 // settingsErrorCmd reports err to the user through the app's notification.

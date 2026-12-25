@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -261,6 +262,27 @@ func LoadFolderEmailCache(folderName string) ([]CachedEmail, error) {
 		return nil, err
 	}
 	return cache.Emails, nil
+}
+
+// SetFolderEmailsRead marks an account's emails read or unread in a folder's
+// cache.
+func SetFolderEmailsRead(folderName, accountID string, uids []uint32, read bool) error {
+	path, err := folderEmailCacheFile(folderName)
+	if err != nil {
+		return err
+	}
+	defer lockFile(path)()
+	var cache FolderEmailCache
+	found, err := loadJSONForUpdate(path, &cache, true)
+	if err != nil || !found {
+		return err
+	}
+	for i, e := range cache.Emails {
+		if e.AccountID == accountID && slices.Contains(uids, e.UID) {
+			cache.Emails[i].IsRead = read
+		}
+	}
+	return saveFolderEmailCacheLocked(path, folderName, cache.Emails)
 }
 
 func removeAccountFromFolderEmailCaches(accountID string) error {

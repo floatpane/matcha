@@ -23,7 +23,12 @@ type moveServer struct {
 	copyFails bool
 	hang      bool
 	hangLogin bool
+	hangReads bool
 	listFails bool
+
+	// reply answers a command with untagged lines and a status, such as "NO
+	// [TRYCREATE] no such folder". Without a status the server goes on.
+	reply func(cmd string) (untagged []string, status string)
 
 	// selectDelay holds every SELECT for this long; maxBusy is the most
 	// connections that were inside a SELECT at the same moment.
@@ -155,11 +160,23 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 		s.cmds = append(s.cmds, cmd)
 		s.mu.Unlock()
 
+		if s.reply != nil {
+			untagged, status := s.reply(cmd)
+			for _, line := range untagged {
+				write("* %s", line)
+			}
+			if status != "" {
+				write("%s %s", tag, status)
+				continue
+			}
+		}
+
 		verb := fields[0]
 		if verb == "UID" && len(fields) > 1 {
 			verb = fields[1]
 		}
-		if (s.hang && (verb == "STORE" || verb == "MOVE")) || (s.hangLogin && verb == "LOGIN") {
+		if (s.hang && (verb == "STORE" || verb == "MOVE")) || (s.hangLogin && verb == "LOGIN") ||
+			(s.hangReads && (verb == "LIST" || verb == "SELECT")) {
 			continue
 		}
 		switch verb {
@@ -196,9 +213,16 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 				write("* LIST %s", entry)
 			}
 			write("%s OK LIST completed", tag)
+		case "APPEND":
+			size, _ := strconv.Atoi(strings.Trim(fields[len(fields)-1], "{}"))
+			write("+ go ahead")
+			if _, err := reader.Discard(size + len("\r\n")); err != nil {
+				return
+			}
+			write("%s OK APPEND completed", tag)
 		case "COPY":
 			if s.copyFails {
-				write("%s NO [TRYCREATE] no such mailbox", tag)
+				write("%s NO [OVERQUOTA] mailbox is full", tag)
 				continue
 			}
 			write("%s OK COPY completed", tag)

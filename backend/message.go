@@ -37,6 +37,7 @@ type Part struct {
 	MIMEType  string // in lower case, such as "text/plain"
 	Charset   string
 	Encoding  string // the Content-Transfer-Encoding
+	Size      uint32 // of the encoded content; only set by an IMAP server
 	Filename  string // empty if the sender gave none, see Name
 	ContentID string
 	Inline    bool // marked to be shown with the text
@@ -95,6 +96,7 @@ func newPart(bs *imap.BodyStructureSinglePart, id string, inAlternative, afterTe
 		MIMEType:  bs.MediaType(),
 		Charset:   bs.Params["charset"],
 		Encoding:  bs.Encoding,
+		Size:      bs.Size,
 		Filename:  cmp.Or(param(disposition.Params, "filename"), param(bs.Params, "name"), param(bs.Params, "filename")),
 		ContentID: strings.Trim(bs.ID, "<> "),
 		Inline:    strings.EqualFold(disposition.Value, "inline"),

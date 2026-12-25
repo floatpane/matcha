@@ -11,7 +11,7 @@ Matcha provides comprehensive tools for managing your emails directly from the t
 - **⚡ Smart Caching**: Instant inbox display with background refresh for optimal performance.
 - **🔄 Real-time Refresh**: Manually refresh your inbox at any time with a single keypress.
 - **♾️ Infinite Scroll**: Automatically loads more emails as you scroll through your inbox.
-- **🔍 Search & Filter**: Built-in filtering to quickly find emails by subject, sender, or content.
+- **🔍 Search & Filter**: Built-in filtering to quickly find emails by subject, sender, recipient, or content. See [Search](/usage#search).
 
 ## Rich Email Viewing
 
@@ -26,8 +26,13 @@ Matcha supports rendering various email formats:
 
 ## Actions
 
-- **💬 Reply to Emails**: Quick reply with automatic quoting of original message.
+- **💬 Reply to Emails**: Quick reply with automatic quoting of original message, as text.
+  - A reply to an email you sent yourself goes to the people you sent it to.
+  - For an account with **Catch-All** on, a reply comes from the address on your domain that the email was sent to. Your usual address is used if it is among them, or if there is none.
 - **🗑️ Delete & Archive**: Manage your inbox by deleting or archiving messages.
+  - On IMAP accounts, deleted mail goes to the trash folder, and deleting it there removes it for good.
+  - If the server has no trash, archive or sent folder, Matcha creates it when it is first needed.
+  - Mail that another program only marked as deleted is hidden.
 - **📎 Attachment Support**:
   - Download email attachments to your Downloads folder.
   - Attached emails, pictures and calendar files are listed even if the sender gave them no name.
