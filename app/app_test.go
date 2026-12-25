@@ -205,6 +205,7 @@ type fakeService struct {
 	gate         chan struct{} // when set, Subscribe/Unsubscribe wait for it
 	subscribeErr error
 	queueErr     error
+	onQueue      func(draftID string) error // when set, called for every email queued
 	subs         []string
 	unsubs       []string
 	closed       int
@@ -255,10 +256,19 @@ func (f *fakeService) QueueEmail(_ string, _, _, _ []string, _, _, _ string, _, 
 	if f.queueErr != nil {
 		return "", f.queueErr
 	}
+	if f.onQueue != nil {
+		if err := f.onQueue(draftID); err != nil {
+			return "", err
+		}
+	}
 	f.queued++
 	f.draftIDs = append(f.draftIDs, draftID)
+	if !f.daemon {
+		return "", nil // already sent, so there is no job
+	}
 	return "job", nil
 }
+func (f *fakeService) CancelEmail(string) error { return nil }
 func (f *fakeService) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1117,29 +1127,20 @@ func TestQuitAfterHandoffLeavesTheDraftToTheDaemon(t *testing.T) {
 	fake := newFakeService(true)
 	release := useSlowService(t, fake)
 	m := newConfiguredModel(t)
-	composer := tui.NewComposerWithAccounts(m.config.Accounts, "acct", "you@example.com", "Hi", "Body", true)
-	draft := composer.ToDraft()
-	if err := config.SaveDraft(draft); err != nil {
-		t.Fatal(err)
-	}
-	composer.SetDraftID(draft.ID)
-	m.current = composer
-	msgs := startCmds(updateQuickly(t, m, tui.SendEmailMsg{To: "you@example.com", Subject: "Hi", Body: "Body", AccountID: "acct"}))
+	composer := newEmail(m)
+	msgs := startSend(t, m, composer)
 	m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	release()
-	m.Update(awaitMsg[sendFinishedMsg](t, msgs, nil))
+	finishSend(t, m, msgs)
 	if !m.quitting {
 		t.Fatal("the program did not quit once the email was handed off")
 	}
-	cache, err := config.LoadDraftsCache()
-	if err != nil {
-		t.Fatal(err)
+	draftID := composer.GetDraftID()
+	if !draftSaved(draftID) {
+		t.Fatal("quitting left no draft of an email that may still fail to send; the daemon deletes it after a successful send")
 	}
-	if !slices.ContainsFunc(cache.Drafts, func(d config.Draft) bool { return d.ID == draft.ID }) {
-		t.Fatal("quitting deleted the draft of an email that may still fail to send; the daemon deletes it after a successful send")
-	}
-	if got := fake.draftIDsQueued(); !slices.Equal(got, []string{draft.ID}) {
-		t.Fatalf("the daemon was told draft %q, want %q", got, draft.ID)
+	if got := fake.draftIDsQueued(); !slices.Equal(got, []string{draftID}) {
+		t.Fatalf("the daemon was told draft %q, want %q", got, draftID)
 	}
 }
 

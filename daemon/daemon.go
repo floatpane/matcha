@@ -617,7 +617,8 @@ func (d *Daemon) processOutbox(ctx context.Context) {
 }
 
 // reportSendFailure logs a failed outbox delivery and tells connected
-// clients, which otherwise keep showing the email as sent.
+// clients, which otherwise keep showing the email as sent, or the desktop
+// when there are none.
 func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 	log.Printf("daemon: outbox send failed for %s: %v", entry.ID, err)
 	d.broadcastEvent(daemonrpc.EventSendFailed, daemonrpc.SendFailedEvent{
@@ -626,11 +627,18 @@ func (d *Daemon) reportSendFailure(entry *OutboxEntry, err error) {
 		Subject:   entry.Params.Subject,
 		Error:     err.Error(),
 	})
+
+	d.mu.RLock()
+	cfg := d.config
+	d.mu.RUnlock()
+	if len(d.server.Clients()) == 0 && !cfg.DisableNotifications {
+		_ = notifyDesktop("Matcha", fmt.Sprintf("Email %q was not sent and was kept in Drafts: %v", entry.Params.Subject, err), !cfg.SilentNotifications)
+	}
 }
 
 // sendOutboxEntry delivers entry. Success or failure, the email is done with
-// the outbox afterwards: a failure is reported to the clients and the draft
-// stays, so the user can send it again.
+// the outbox afterwards: a failure is reported to the user and the draft
+// stays, so the email can be sent again.
 func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	defer removeOutboxEntry(entry.ID)
 	defer func() {
@@ -653,6 +661,13 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 		d.reportSendFailure(entry, err)
 		return
 	}
+	// Before the copy to Sent, so that a stop during it does not leave the sent
+	// email in Drafts.
+	if entry.Params.DraftID != "" {
+		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
+		}
+	}
 
 	if acct.ServiceProvider != "gmail" {
 		if err := appendToSent(acct, rawMsg); err != nil {
@@ -661,12 +676,6 @@ func (d *Daemon) sendOutboxEntry(entry *OutboxEntry) {
 	}
 
 	log.Printf("daemon: outbox sent email %s", entry.ID)
-
-	if entry.Params.DraftID != "" {
-		if err := config.DeleteDraft(entry.Params.DraftID); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("daemon: delete draft %s after send: %v", entry.Params.DraftID, err)
-		}
-	}
 }
 
 // appendToSent copies a sent email to the account's Sent folder; tests

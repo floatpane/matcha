@@ -9,6 +9,7 @@ Matcha includes an optional background daemon that keeps email connections alive
 - **Desktop Notifications**: Sends notifications when new mail arrives and the TUI is not running.
 - **Instant TUI Startup**: When the TUI connects to a running daemon, email data is immediately available.
 - **Automatic Fallback**: If the daemon is not running, the TUI works exactly as before (direct mode).
+- **Failed Emails**: An email that could not be sent stays in your [drafts](/Features/DRAFTS). When the TUI is not running, a desktop notification tells you.
 
 ## Commands
 

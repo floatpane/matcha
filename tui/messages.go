@@ -124,8 +124,9 @@ type ChooseServiceMsg struct {
 }
 
 type EmailResultMsg struct {
-	Err     error
-	Warning string
+	Err      error
+	Warning  string
+	InDrafts bool // Whether the email is kept in Drafts
 }
 
 // ApplyPatchMsg requests applying the currently viewed patch to a local repo.
