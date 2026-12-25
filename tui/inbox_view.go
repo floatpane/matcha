@@ -449,12 +449,34 @@ func (m *Inbox) renderListPanel(hovered inboxTarget) string {
 // the list holds, the date column in both forms since the rows' width
 // picks one when they are drawn (see compactRowDates). updateList calls it
 // once per build, so the rows share one layout however far the list
-// scrolls and a frame formats only the dates it draws.
+// scrolls and a frame formats only the dates it draws. Dates of the same age
+// in minutes or hours read alike, and the older ones of a year are equally wide
+// in most layouts, so one of each kind is measured for all.
 func (m *Inbox) measureColumns() {
 	m.accountWidth, m.dateWidth, m.compactDateWidth = 0, 0, 0
+	for _, tag := range m.accountTags {
+		m.accountWidth = max(m.accountWidth, ansi.StringWidth(tag))
+	}
+	type dateKind struct {
+		unit  time.Duration // 0 for years
+		count int
+	}
+	now, fixedWidth, measured := time.Now(), isFixedWidth(m.dateFormat), make(map[dateKind]bool)
 	for _, li := range m.list.Items() {
 		it, _ := li.(item)
-		m.accountWidth = max(m.accountWidth, ansi.StringWidth(it.accountLabel()))
+		var kind dateKind
+		switch age := now.Sub(it.date); {
+		case m.detailedDates || age >= 7*24*time.Hour:
+			kind.count = it.date.Local().Year()
+		case age >= time.Hour:
+			kind = dateKind{time.Hour, int(age / time.Hour)}
+		default:
+			kind = dateKind{time.Minute, int(age / time.Minute)}
+		}
+		if measured[kind] && (kind.unit != 0 || fixedWidth) {
+			continue
+		}
+		measured[kind] = true
 		m.dateWidth = max(m.dateWidth, ansi.StringWidth(m.rowDate(it, false)))
 		m.compactDateWidth = max(m.compactDateWidth, ansi.StringWidth(m.rowDate(it, true)))
 	}

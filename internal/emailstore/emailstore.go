@@ -87,7 +87,9 @@ func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
 	for _, e := range emails {
 		s.EmailsByAcct[e.AccountID] = append(s.EmailsByAcct[e.AccountID], e)
 	}
-	s.Emails = FlattenAndSort(s.EmailsByAcct)
+	// Not from EmailsByAcct: emails are mostly sorted already, which is quick.
+	s.Emails = slices.Clone(emails)
+	SortNewestFirst(s.Emails)
 }
 
 func (s *Store) AppendToFolder(folderName string, emails []fetcher.Email) {

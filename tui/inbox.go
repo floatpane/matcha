@@ -5,8 +5,10 @@ import (
 	"maps"
 	"net/mail"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
@@ -262,6 +264,34 @@ type Inbox struct {
 	pointer pointerPos
 	// clicks recognizes double clicks on rows.
 	clicks clickTracker
+
+	// rowAccounts are the accounts as the rows show them, and accountTags the
+	// rows' account labels with the shortened form of each.
+	rowAccounts []rowAccount
+	accountTags map[string]string
+	// threads and threadIndex are what buildThreads made of threadEmails, kept
+	// since opening a conversation or an email changes neither.
+	threads      []threading.Thread
+	threadIndex  map[string]int
+	threadEmails []fetcher.Email
+	// filterRun numbers the searches for the rows a filter matches. They run
+	// side by side, one per typed character, and only the last one counts.
+	filterRun int
+}
+
+// rowAccount is what the rows show of an account.
+type rowAccount struct {
+	id, email, address string
+	catchAll           bool
+}
+
+func rowAccountsOf(accounts []config.Account) []rowAccount {
+	rows := make([]rowAccount, len(accounts))
+	for i, acc := range accounts {
+		email := accountDisplayEmail(acc)
+		rows[i] = rowAccount{id: acc.ID, email: email, address: extractEmailAddress(email), catchAll: acc.CatchAll}
+	}
+	return rows
 }
 
 // SetDateFormat configures the Go time layout used to render absolute
@@ -376,6 +406,7 @@ func (m *Inbox) updateList() {
 		showAccountLabel = true
 	}
 
+	m.rowAccounts, m.accountTags = rowAccountsOf(m.accounts), make(map[string]string)
 	items := m.itemsForEmails(displayEmails, showAccountLabel)
 
 	// The inbox draws the list's window, title, counts and help itself;
@@ -396,6 +427,7 @@ func (m *Inbox) updateList() {
 	setInboxListKeys(&l)
 
 	m.list = l
+	m.filterRun++
 	if filterState != list.Unfiltered {
 		m.list.SetFilterText(filterInput.Value())
 		if filterState == list.Filtering {
@@ -515,36 +547,32 @@ func (m *Inbox) filteredSearchResults() []fetcher.Email {
 }
 
 func (m *Inbox) accountLabelForEmail(email fetcher.Email) string {
-	var owningAcc *config.Account
-	for i := range m.accounts {
-		if m.accounts[i].ID == email.AccountID {
-			owningAcc = &m.accounts[i]
-			break
-		}
-	}
-
-	if owningAcc != nil && owningAcc.CatchAll && len(email.To) > 0 {
+	owner := slices.IndexFunc(m.rowAccounts, func(acc rowAccount) bool { return acc.id == email.AccountID })
+	if owner >= 0 && m.rowAccounts[owner].catchAll && len(email.To) > 0 {
 		return extractEmailAddress(email.To[0])
 	}
 
-	for _, acc := range m.accounts {
-		fetchEmail := accountDisplayEmail(acc)
-		for _, recipient := range email.To {
-			if sameEmailAddress(recipient, fetchEmail) {
-				return extractEmailAddress(recipient)
-			}
+	// The first account among the recipients.
+	first, label := len(m.rowAccounts), ""
+	for _, recipient := range email.To {
+		address := extractEmailAddress(recipient)
+		if i := slices.IndexFunc(m.rowAccounts[:first], func(acc rowAccount) bool { return strings.EqualFold(acc.address, address) }); i >= 0 {
+			first, label = i, address
 		}
 	}
+	if first < len(m.rowAccounts) {
+		return label
+	}
 
-	if owningAcc != nil {
-		return accountDisplayEmail(*owningAcc)
+	if owner >= 0 {
+		return m.rowAccounts[owner].email
 	}
 	return ""
 }
 
 func dedupeEmailsForAccounts(emails []fetcher.Email, accounts []config.Account) []fetcher.Email {
 	if len(emails) <= 1 {
-		return emails
+		return slices.Clone(emails)
 	}
 
 	accountByID := make(map[string]config.Account, len(accounts))
@@ -624,10 +652,44 @@ func extractEmailAddress(value string) string {
 	if value == "" {
 		return ""
 	}
+	if address, ok := plainAddress(value); ok {
+		return address
+	}
 	if addr, err := mail.ParseAddress(value); err == nil {
 		return strings.TrimSpace(addr.Address)
 	}
 	return strings.Trim(value, "<>")
+}
+
+// plainAddress returns the address in "user@host" or "Name <user@host>", if
+// value is so simple that net/mail would read it the same way. Its parser is
+// slow for every recipient of every email listed.
+func plainAddress(value string) (address string, ok bool) {
+	name, address := "", value
+	if rest, found := strings.CutSuffix(value, ">"); found {
+		name, address, _ = strings.Cut(rest, "<")
+	}
+	local, domain, _ := strings.Cut(address, "@")
+	return address, isDotAtom(local) && isDotAtom(domain) && !strings.ContainsFunc(name, func(r rune) bool {
+		return r < ' ' || r == utf8.RuneError || strings.ContainsRune("()<>[]:;@\\,\"=\x7f", r)
+	})
+}
+
+// isDotAtom reports whether s is words of letters, digits, -, _ and + with
+// single dots between them.
+func isDotAtom(s string) bool {
+	word := false
+	for i := range len(s) {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '-', c == '_', c == '+':
+			word = true
+		case c == '.' && word:
+			word = false
+		default:
+			return false
+		}
+	}
+	return word
 }
 
 func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel bool) []list.Item {
@@ -639,7 +701,7 @@ func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel b
 		return items
 	}
 
-	threads, emailIndex := buildThreads(displayEmails)
+	threads, emailIndex := m.buildThreads(displayEmails)
 	var items []list.Item
 	for _, thread := range threads {
 		key := threadItemKey(thread.Root)
@@ -700,24 +762,43 @@ func (m *Inbox) itemsForEmails(displayEmails []fetcher.Email, showAccountLabel b
 }
 
 // buildThreads groups emails into conversations; index maps the thread id
-// of every email (see inboxEmailID) to its place in emails.
-func buildThreads(emails []fetcher.Email) (threads []threading.Thread, index map[string]int) {
+// of every email (see inboxEmailID) to its place in emails. It returns what
+// it made last while emails is the same slice: only the read state of an email
+// changes in place, and threads do not hold that.
+func (m *Inbox) buildThreads(emails []fetcher.Email) (threads []threading.Thread, index map[string]int) {
+	if len(emails) > 0 && len(emails) == len(m.threadEmails) && &emails[0] == &m.threadEmails[0] {
+		return m.threads, m.threadIndex
+	}
 	index = make(map[string]int, len(emails))
 	headers := make([]threading.EmailHeader, 0, len(emails))
 	for i, email := range emails {
 		id := inboxEmailID(email)
 		index[id] = i
+		references := make([]string, len(email.References))
+		for j, reference := range email.References {
+			references[j] = bareMessageID(reference)
+		}
 		headers = append(headers, threading.EmailHeader{
-			ID:         email.MessageID,
-			InReplyTo:  email.InReplyTo,
-			References: email.References,
+			ID:         bareMessageID(email.MessageID),
+			InReplyTo:  bareMessageID(email.InReplyTo),
+			References: references,
 			Subject:    email.Subject,
 			Date:       email.Date,
 			EmailID:    id,
 			Sender:     email.From,
 		})
 	}
-	return threading.Build(headers), index
+	m.threads, m.threadIndex, m.threadEmails = threading.Build(headers), index, emails
+	return m.threads, m.threadIndex
+}
+
+// bareMessageID takes the angle brackets off a Message-ID. The threading
+// library would do it as well, but with regular expressions.
+func bareMessageID(id string) string {
+	if n := len(id); n > 2 && id[0] == '<' && id[n-1] == '>' && !strings.ContainsAny(id[1:n-1], "<>") {
+		return id[1 : n-1]
+	}
+	return id
 }
 
 // openThreadOf opens the closed thread that holds email, which then has no
@@ -726,7 +807,7 @@ func (m *Inbox) openThreadOf(email fetcher.Email) bool {
 	if !m.isThreaded() {
 		return false
 	}
-	threads, _ := buildThreads(m.displayEmails())
+	threads, _ := m.buildThreads(m.displayEmails())
 	id := inboxEmailID(email)
 	for _, thread := range threads {
 		if key := threadItemKey(thread.Root); !m.expanded[key] && threadHolds(thread.Root, id) {
@@ -771,6 +852,11 @@ func (m *Inbox) itemForEmail(email fetcher.Email, index int, showAccountLabel bo
 	if showAccountLabel {
 		accountEmail = m.accountLabelForEmail(email)
 	}
+	tag, ok := m.accountTags[accountEmail]
+	if !ok {
+		tag = truncateEmail(accountEmail)
+		m.accountTags[accountEmail] = tag
+	}
 
 	return item{
 		title:         email.Subject,
@@ -779,6 +865,7 @@ func (m *Inbox) itemForEmail(email fetcher.Email, index int, showAccountLabel bo
 		uid:           email.UID,
 		accountID:     email.AccountID,
 		accountEmail:  accountEmail,
+		accountTag:    tag,
 		date:          email.Date,
 		isRead:        email.IsRead,
 	}
@@ -813,9 +900,10 @@ func (m *Inbox) folderKey() string {
 func (m *Inbox) SetDefaultThreaded(v bool) {
 	m.defaultThreaded = v
 	// Drop the in-memory cache so the new default takes effect for folders
-	// without an explicit override on the next render.
+	// without an explicit override.
 	m.threaded = nil
 	m.expanded = nil
+	m.updateList()
 }
 
 func (m *Inbox) isThreaded() bool {
@@ -975,17 +1063,54 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.isRefreshing = false
 		}
 		return m, nil
+
+	case filterResultMsg:
+		if msg.run != m.filterRun {
+			return m, nil
+		}
+		return m, m.updateListModel(msg.rows)
 	}
 	return m, m.updateListModel(msg)
+}
+
+// filterResultMsg are the rows a filter matches, with the number of the search
+// that found them (see Inbox.filterRun).
+type filterResultMsg struct {
+	run  int
+	rows list.FilterMatchesMsg
+}
+
+// withFilterRun makes cmd report the rows it finds as those of search run.
+func withFilterRun(cmd tea.Cmd, run int) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		switch msg := cmd().(type) {
+		case list.FilterMatchesMsg:
+			return filterResultMsg{run: run, rows: msg}
+		case tea.BatchMsg:
+			for i, c := range msg {
+				msg[i] = withFilterRun(c, run)
+			}
+			return msg
+		default:
+			return msg
+		}
+	}
 }
 
 // updateListModel passes msg on to the list model (keys it navigates or
 // filters with, its own messages), keeps the cursor in the window, and asks
 // for more mail when the window reaches the end of what is loaded.
 func (m *Inbox) updateListModel(msg tea.Msg) tea.Cmd {
-	index, count := m.list.Index(), len(m.list.VisibleItems())
+	index, count, filter := m.list.Index(), len(m.list.VisibleItems()), m.list.FilterValue()
 	var cmd tea.Cmd
 	m.list, cmd = m.list.Update(msg)
+	if m.list.FilterValue() != filter {
+		m.filterRun++
+		cmd = withFilterRun(cmd, m.filterRun)
+	}
 	if m.list.Index() != index || len(m.list.VisibleItems()) != count {
 		m.followCursor(index)
 		m.updateVisualSelection()
@@ -1408,8 +1533,8 @@ func (m *Inbox) MarkEmailAsUnread(uid uint32, accountID string) {
 }
 
 // setRead sets an email's read state in every store the inbox lists from
-// and redraws its row. While a filter narrows the list, the rows are
-// updated in place: rebuilding the list would drop the filter.
+// and updates its row. The list is rebuilt only where more than that changes:
+// an unread-only list loses the row, and a conversation's sums up its emails.
 func (m *Inbox) setRead(uid uint32, accountID string, read bool) {
 	for _, emails := range [][]fetcher.Email{m.allEmails, m.emailsByAccount[accountID], m.searchResults} {
 		for i := range emails {
@@ -1419,20 +1544,26 @@ func (m *Inbox) setRead(uid uint32, accountID string, read bool) {
 			}
 		}
 	}
-	if m.list.FilterState() == list.Unfiltered {
+	if m.unreadOnly || m.isThreaded() {
 		m.updateList()
 		return
 	}
 	m.unreadCount = countUnread(m.displayEmails())
 	m.countTabUnread()
-	for i, li := range m.list.Items() {
+	index := m.list.Index()
+	rows := slices.Clone(m.list.Items()) // a filter may be reading the old ones
+	for i, li := range rows {
 		if it, ok := li.(item); ok && it.uid == uid && it.accountID == accountID {
 			it.isRead = read
-			if cmd := m.list.SetItem(i, it); cmd != nil {
-				// Filter again now so the filtered rows show the change.
-				m.list, _ = m.list.Update(cmd())
-			}
+			rows[i] = it
 		}
+	}
+	if cmd := m.list.SetItems(rows); cmd != nil {
+		// Filter again now so the filtered rows show the change.
+		m.filterRun++
+		m.list, _ = m.list.Update(cmd())
+		m.sizeList()
+		m.list.Select(index)
 	}
 }
 
@@ -1551,6 +1682,9 @@ func (m *Inbox) SetSize(width, height int) {
 
 // SetFolderName sets a custom folder name for the inbox title.
 func (m *Inbox) SetFolderName(name string) {
+	if name == m.folderName {
+		return
+	}
 	m.folderName = name
 	m.updateList()
 }
@@ -1566,12 +1700,33 @@ func (m *Inbox) SetPluginKeyBindings(bindings []PluginKeyBinding) {
 	m.pluginKeyBindings = bindings
 }
 
-// SetEmails updates all emails (used after fetch)
+// SetEmails updates all emails (used after fetch). Most fetches bring nothing
+// new, and then the rows stay as they are.
 func (m *Inbox) SetEmails(emails []fetcher.Email, accounts []config.Account) {
+	allEmails := dedupeEmailsForAccounts(emails, accounts)
+	emailsByAccount := make(map[string][]fetcher.Email)
+	for _, email := range emails {
+		emailsByAccount[email.AccountID] = append(emailsByAccount[email.AccountID], email)
+	}
+	// The rows' own copy of the accounts, as the app edits its accounts in place.
+	sameRows := slices.Equal(rowAccountsOf(accounts), m.rowAccounts) &&
+		slices.EqualFunc(allEmails, m.allEmails, sameRow) &&
+		maps.EqualFunc(emailsByAccount, m.emailsByAccount, func(a, b []fetcher.Email) bool { return slices.EqualFunc(a, b, sameRow) })
+
 	m.accounts = accounts
-	m.allEmails = dedupeEmailsForAccounts(emails, accounts)
 	m.noMoreByAccount = make(map[string]bool)
 	m.pendingPages = 0
+	if sameRows {
+		// In place, to keep the conversations that were built from them.
+		copy(m.allEmails, allEmails)
+		for id, accountEmails := range emailsByAccount {
+			copy(m.emailsByAccount[id], accountEmails)
+		}
+		m.measureColumns() // relative dates have changed since
+		return
+	}
+	m.allEmails = allEmails
+	m.emailsByAccount = emailsByAccount
 
 	// Rebuild tabs: empty for single account, "ALL" + accounts for multiple
 	tabs := make([]AccountTab, 0, 1+len(accounts))
@@ -1586,12 +1741,6 @@ func (m *Inbox) SetEmails(emails []fetcher.Email, accounts []config.Account) {
 	}
 	m.tabs = tabs
 
-	// Re-group emails by account
-	m.emailsByAccount = make(map[string][]fetcher.Email)
-	for _, email := range emails {
-		m.emailsByAccount[email.AccountID] = append(m.emailsByAccount[email.AccountID], email)
-	}
-
 	// Update email counts
 	m.emailCountByAcct = make(map[string]int)
 	for accID, accEmails := range m.emailsByAccount {
@@ -1601,8 +1750,16 @@ func (m *Inbox) SetEmails(emails []fetcher.Email, accounts []config.Account) {
 	m.updateList()
 }
 
+// sameRow reports whether a and b make the same row, alone and in a
+// conversation.
+func sameRow(a, b fetcher.Email) bool {
+	return a.UID == b.UID && a.AccountID == b.AccountID && a.IsRead == b.IsRead && a.Date.Equal(b.Date) &&
+		a.From == b.From && a.Subject == b.Subject && slices.Equal(a.To, b.To) &&
+		a.MessageID == b.MessageID && a.InReplyTo == b.InReplyTo && slices.Equal(a.References, b.References)
+}
+
 func inboxEmailID(email fetcher.Email) string {
-	return fmt.Sprintf("%s:%d", email.AccountID, email.UID)
+	return email.AccountID + ":" + strconv.FormatUint(uint64(email.UID), 10)
 }
 
 func threadItemKey(node *threading.ThreadNode) string {
