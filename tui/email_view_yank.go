@@ -62,3 +62,11 @@ func copyToClipboard(text, done string) tea.Cmd {
 		return InfoNotifyMsg{Message: done, Duration: 3}
 	}
 }
+
+// PasteClipboard answers the paste key in a text field drawn over another
+// view with a tea.PasteMsg, which finds its way to the field. The field's own
+// answer cannot be told from a message for the view below.
+func PasteClipboard() tea.Msg {
+	text, _ := clipboard.ReadAll()
+	return tea.PasteMsg{Content: text}
+}

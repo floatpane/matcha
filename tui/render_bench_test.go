@@ -87,8 +87,8 @@ func BenchmarkInboxSetEmails5000(b *testing.B) {
 	emails := inboxBenchEmails(5000)
 	inbox := NewInbox(emails, accounts)
 	b.ReportAllocs()
-	for b.Loop() {
-		inbox.SetEmails(emails, accounts)
+	for i := 1; b.Loop(); i++ {
+		inbox.SetEmails(emails[i%2:], accounts) // other emails than it lists
 	}
 }
 

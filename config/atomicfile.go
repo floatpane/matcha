@@ -20,13 +20,18 @@ import (
 // always sees either the old or the new file.
 var fileLocks sync.Map // cleaned absolute path -> *sync.Mutex
 
-// lockFile locks the mutex for path and returns the unlock function.
+// lockFile locks path, for this process and for others such as the daemon, and
+// returns the unlock function.
 func lockFile(path string) func() {
 	key := filepath.Clean(path)
 	mu, _ := fileLocks.LoadOrStore(key, &sync.Mutex{})
 	m := mu.(*sync.Mutex)
 	m.Lock()
-	return m.Unlock
+	unlock := lockProcesses(key)
+	return func() {
+		unlock()
+		m.Unlock()
+	}
 }
 
 // writeFileAtomic replaces path with data so that readers never observe a
@@ -71,16 +76,19 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	return renameReplacing(tmpName, path)
 }
 
+// renameFile puts a written file in place (a seam for tests).
+var renameFile = os.Rename
+
 // renameReplacing retries on Windows, where replacing a file fails with
 // "Access is denied" while a lock-free reader still has it open.
 func renameReplacing(from, to string) error {
-	err := os.Rename(from, to)
+	err := renameFile(from, to)
 	if runtime.GOOS != "windows" {
 		return err
 	}
 	for delay := time.Millisecond; err != nil && errors.Is(err, fs.ErrPermission) && delay < time.Second; delay *= 2 {
 		time.Sleep(delay)
-		err = os.Rename(from, to)
+		err = renameFile(from, to)
 	}
 	return err
 }

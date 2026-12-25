@@ -19,7 +19,8 @@ func RunApply(args []string) error {
 	series := fs.Bool("series", false, "treat the input as an mbox and apply the whole series")
 	help := fs.Bool("h", false, "show help")
 
-	if err := fs.Parse(args); err != nil {
+	files, err := parseInterspersed(fs, args)
+	if err != nil {
 		return err
 	}
 
@@ -41,7 +42,14 @@ func RunApply(args []string) error {
 		return nil
 	}
 
-	raw, err := readPatchInput(fs.Arg(0))
+	if len(files) > 1 {
+		return fmt.Errorf("unexpected arguments: %v", files[1:])
+	}
+	var path string
+	if len(files) > 0 {
+		path = files[0]
+	}
+	raw, err := readPatchInput(path)
 	if err != nil {
 		return err
 	}

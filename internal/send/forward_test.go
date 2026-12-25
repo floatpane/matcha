@@ -3,6 +3,7 @@ package send
 import (
 	"bytes"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/sender"
@@ -111,6 +113,35 @@ func TestLoadForwardAttachmentsSkipsSignaturesAndRecordsFailures(t *testing.T) {
 	}
 	if len(ready.Failed) != 1 || ready.Failed[0] != "b.pdf" {
 		t.Fatalf("failed = %#v", ready.Failed)
+	}
+}
+
+const inviteICS = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:1@example.com\r\n" +
+	"DTSTART:20270101T100000Z\r\nDTEND:20270101T110000Z\r\nSUMMARY:Board\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+
+// The reader shows an invitation as a card instead of in the attachment list,
+// but a forward has to carry its files.
+func TestForwardCarriesCalendarFiles(t *testing.T) {
+	reader := tui.NewEmailView(fetcher.Email{Subject: "Board", Body: "Please come", Attachments: []fetcher.Attachment{
+		{MIMEType: "text/calendar", IsCalendarInvite: true, Data: []byte(inviteICS)},
+		{Filename: "invite.ics", MIMEType: "application/ics", IsCalendarInvite: true, Data: []byte(inviteICS)},
+		{Filename: "dinner.ics", MIMEType: "text/calendar", IsCalendarInvite: true, Data: []byte("not a calendar")},
+		{Filename: "agenda.pdf", MIMEType: "application/pdf", Data: []byte("pdf")},
+	}}, 0, 80, 24, tui.MailboxInbox, true)
+	_, cmd := reader.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	forward, ok := cmd().(tui.ForwardEmailMsg)
+	if !ok {
+		t.Fatal("f did not forward the email")
+	}
+
+	ready := LoadForwardAttachmentsCmd(nil, forward, "INBOX")().(tui.ForwardReadyMsg)
+	got := map[string]string{}
+	for _, att := range ready.Forwarded.Attachments {
+		got[att.Filename] = string(att.Data)
+	}
+	want := map[string]string{"agenda.pdf": "pdf", "invite.ics": inviteICS, "dinner.ics": "not a calendar"}
+	if !maps.Equal(got, want) || len(ready.Forwarded.Attachments) != len(want) {
+		t.Errorf("forwarded %d files %q, want %q", len(ready.Forwarded.Attachments), got, want)
 	}
 }
 

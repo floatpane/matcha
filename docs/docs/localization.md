@@ -4,10 +4,12 @@ Matcha uses a custom i18n (internationalization) system to support multiple lang
 
 ## Changing Language
 
-Set your preferred language in the config file (`~/.config/matcha/config.json`):
+Matcha uses the language of your system (`LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE`), or English if it is not translated.
 
-```toml
-language = "uk"  # or "es", "de", "fr", etc.
+Set another language in the config file (`~/.config/matcha/config.json`):
+
+```json
+"language": "uk"
 ```
 
 Or in Matcha Settings menu → General → Language.
@@ -94,6 +96,8 @@ Different languages have different plural rules. Matcha supports:
   "other": "{count} адрес"
 }
 ```
+
+In languages where `one` is also used for other numbers, such as 21 in Ukrainian or 0 in French, it needs the `{count}` too.
 
 **Arabic (very complex):**
 ```json
