@@ -141,6 +141,7 @@ type Model struct {
 	palette *palette.Palette
 
 	pendingJobID  string
+	sentFrom      tea.Model // the screen the email in its undo window was sent from
 	sendNotice    string
 	pendingExport *emailstore.PendingExport
 
@@ -211,9 +212,9 @@ type Model struct {
 	// saved with no service to tell. The next daemon connection reloads them.
 	daemonMayBeStale bool
 
-	// sendsInFlight holds, by send id, the composer of each email whose
-	// send command has not reported back yet (nil for other senders).
-	sendsInFlight map[uint64]*tui.Composer
+	// sendsInFlight holds, by send id, the screen that each email whose send
+	// command has not reported back yet was sent from.
+	sendsInFlight map[uint64]tea.Model
 	nextSendID    uint64
 	// quitAfterSend is set when the user quit while emails were in flight;
 	// the program quits as soon as they have been handed off. quitWaitGen
@@ -883,10 +884,30 @@ func (m *Model) startComposerHooks(composer *tui.Composer) {
 // before they remove their home directory.
 var backgroundWrites sync.WaitGroup
 
-func (m *Model) saveDraftOnQuit(composer *tui.Composer) {
-	if err := config.SaveDraft(composer.ToDraft()); err != nil {
-		log.Printf("Error saving draft on quit: %v", err)
+// writing reports whether an email is being written, on screen or behind a
+// file picker. What was started before and ends then must not take the screen.
+func (m *Model) writing() bool {
+	return getCurrentComposer(m.current) != nil || getCurrentComposer(m.previousModel) != nil
+}
+
+// saveDraft keeps the email being written in view, if any, as a draft.
+func (m *Model) saveDraft(view tea.Model) error {
+	composer := getCurrentComposer(view)
+	if composer == nil || !composer.HasContent() {
+		return nil
 	}
+	err := config.SaveDraft(composer.ToDraft())
+	if err != nil {
+		log.Printf("Error saving draft: %v", err)
+	}
+	return err
+}
+
+// saveDrafts keeps the email being written, on screen or behind a file picker,
+// as a draft.
+func (m *Model) saveDrafts() {
+	_ = m.saveDraft(m.previousModel)
+	_ = m.saveDraft(m.current)
 }
 
 // sendWithDraft wraps sendCmd, which sends the email in draft: the draft is
@@ -1305,6 +1326,15 @@ func (m *Model) setChoiceMenu() tea.Cmd {
 	return m.current.Init()
 }
 
+// goHome shows the home screen once something in the background is done,
+// unless an email is being written by then.
+func (m *Model) goHome() tea.Cmd {
+	if m.writing() {
+		return nil
+	}
+	return m.setChoiceMenu()
+}
+
 // newHomeMenu builds the home screen with the signed-in accounts under its
 // logo. Every way to the home screen goes through it, so that line is never
 // missing.
@@ -1316,10 +1346,12 @@ func (m *Model) newHomeMenu() tui.Choice {
 	return home
 }
 
+// restoreView goes back from a file picker to the screen it covers. macOS has
+// pickers of its own, which cover none.
 func (m *Model) restoreView() {
-	if m.previousModel != nil {
-		m.current = m.previousModel
-		m.previousModel = nil
+	switch m.current.(type) {
+	case *tui.FilePicker, *tui.SaveFilePicker:
+		m.current, m.previousModel = m.previousModel, nil
 	}
 }
 
@@ -1471,14 +1503,32 @@ func (m *Model) quitCmd() tea.Cmd {
 }
 
 // trackSend records an email as in flight until sendCmd reports back.
-func (m *Model) trackSend(composer *tui.Composer, sendCmd tea.Cmd) tea.Cmd {
+func (m *Model) trackSend(screen tea.Model, sendCmd tea.Cmd) tea.Cmd {
 	m.nextSendID++
 	id := m.nextSendID
 	if m.sendsInFlight == nil {
-		m.sendsInFlight = make(map[uint64]*tui.Composer)
+		m.sendsInFlight = make(map[uint64]tea.Model)
 	}
-	m.sendsInFlight[id] = composer
+	m.sendsInFlight[id] = screen
 	return func() tea.Msg { return sendFinishedMsg{id: id, result: sendCmd()} }
+}
+
+// sendFailed says why an email did not go out and brings the screen it was
+// sent from back, so nothing typed is lost. If another email is being written
+// by now, that one stays: the failed one is in Drafts.
+func (m *Model) sendFailed(screen tea.Model, failed tui.EmailResultMsg) tea.Cmd {
+	log.Printf("Failed to send email: %v", failed.Err)
+	m.sendNotice = ""
+	notice := fmt.Sprintf("Failed to send: %v", failed.Err)
+	if failed.InDrafts {
+		notice = fmt.Sprintf("Failed to send, the email was kept in Drafts: %v", failed.Err)
+	}
+	if screen != nil && (!m.writing() || !failed.InDrafts) {
+		m.saveDrafts()
+		m.current = screen
+		m.updateCurrentWindowSize()
+	}
+	return m.showErrorCmd(notice)
 }
 
 // requestQuit quits, unless emails are still being handed to the mail
@@ -1489,9 +1539,7 @@ func (m *Model) requestQuit() tea.Cmd {
 		// Asked again while quitting (a pending delete/archive/move may be
 		// stuck talking to the server): exit now, keeping what is being
 		// written (draft ids are stable, so this updates the same draft).
-		if composer := getCurrentComposer(m.current); composer != nil && composer.HasContent() {
-			m.saveDraftOnQuit(composer)
-		}
+		m.saveDrafts()
 		return m.quitCmd()
 	}
 	if len(m.sendsInFlight) > 0 && !m.quitAfterSend {
@@ -1508,10 +1556,8 @@ func (m *Model) requestQuit() tea.Cmd {
 
 // saveUnsentDrafts keeps emails that are still in flight as drafts.
 func (m *Model) saveUnsentDrafts() {
-	for id, composer := range m.sendsInFlight {
-		if composer != nil && composer.HasContent() {
-			m.saveDraftOnQuit(composer)
-		}
+	for id, screen := range m.sendsInFlight {
+		_ = m.saveDraft(screen)
 		delete(m.sendsInFlight, id)
 	}
 }
@@ -1519,9 +1565,7 @@ func (m *Model) saveUnsentDrafts() {
 // quit saves the message being written, commits a delete/archive/move that
 // is still in its undo window, shuts the mail service down and quits.
 func (m *Model) quit() tea.Cmd {
-	if composer := getCurrentComposer(m.current); composer != nil && composer.HasContent() {
-		m.saveDraftOnQuit(composer)
-	}
+	m.saveDrafts()
 	flush := m.batchActionCmd()
 	m.shutdownService()
 	if flush != nil {
@@ -1561,23 +1605,27 @@ func selfRouted(msg tea.Msg) bool {
 }
 
 // updateParkedViews hands msg, the result of a remote image load, to the
-// views kept off screen to come back: the one behind a file picker or a
-// sent email's undo window (previousModel), and the folder screen, whose
-// split preview may be loading, behind another screen. Otherwise only the
-// current view gets it, and a view that missed the result of its load
-// would say its remote images are loading forever and refuse to load them
-// again. A view takes only the result of the load it started last, so the
-// others ignore it.
+// views kept off screen to come back: the one behind a file picker
+// (previousModel), those of emails that may still fail to send or be undone,
+// and the folder screen, whose split preview may be loading, behind another
+// screen. Otherwise only the current view gets it, and a view that missed the
+// result of its load would say its remote images are loading forever and
+// refuse to load them again. A view takes only the result of the load it
+// started last, so the others ignore it.
 func (m *Model) updateParkedViews(msg tea.Msg) tea.Cmd {
-	var cmds []tea.Cmd
-	if m.previousModel != nil && viewChanged(m.previousModel, m.current) {
-		var cmd tea.Cmd
-		m.previousModel, cmd = m.previousModel.Update(msg)
-		cmds = append(cmds, cmd)
+	parked := []tea.Model{m.previousModel, m.sentFrom}
+	for _, screen := range m.sendsInFlight {
+		parked = append(parked, screen)
 	}
-	if m.folderInbox != nil && viewChanged(m.folderInbox, m.current) && viewChanged(m.folderInbox, m.previousModel) {
-		_, cmd := m.folderInbox.Update(msg)
-		cmds = append(cmds, cmd)
+	if m.folderInbox != nil && viewChanged(m.folderInbox, m.previousModel) {
+		parked = append(parked, m.folderInbox)
+	}
+	var cmds []tea.Cmd
+	for _, view := range parked {
+		if view != nil && viewChanged(view, m.current) {
+			_, cmd := view.Update(msg)
+			cmds = append(cmds, cmd)
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -1687,6 +1735,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 	}
 
+	switch msg.(type) {
+	case tui.GoToInboxMsg, tui.GoToSendMsg, tui.GoToDraftsMsg, tui.GoToMarketplaceMsg, tui.GoToSettingsMsg, tui.GoToChoiceMenuMsg:
+		// The command palette goes there from the composer as well.
+		if err := m.saveDraft(m.current); err != nil {
+			return m, m.showErrorCmd(fmt.Sprintf("Could not save draft: %v", err))
+		}
+	}
+
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		typing := m.isTypingText()
@@ -1757,9 +1813,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.oauthCh = nil
 		if msg.Err != nil {
 			log.Printf("OAuth2 authorization failed: %v", msg.Err)
-			return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(fmt.Sprintf("Authorization failed: %v", msg.Err)))
+			return m, tea.Batch(m.goHome(), m.showErrorCmd(fmt.Sprintf("Authorization failed: %v", msg.Err)))
 		}
-		return m, m.setChoiceMenu()
+		return m, m.goHome()
 
 	case tui.Credentials:
 		m.updateConfigFromCredentials(msg)
@@ -2631,6 +2687,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.showErrorCmd(msg.Err.Error())
 
 	case tui.EmailBodyFetchedMsg:
+		if m.writing() {
+			return m, nil // an undone email has replaced the loading screen
+		}
 		if msg.Err != nil {
 			log.Printf("could not fetch email body: %v", msg.Err)
 			m.pendingBodyFetchUID = 0
@@ -2937,6 +2996,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
 		composer.SetForwarded(&msg.Forwarded)
+		if m.writing() {
+			if err := m.saveDraft(composer); err != nil {
+				return m, m.showErrorCmd(fmt.Sprintf("Could not save draft: %v", err))
+			}
+			return m, m.showInfoCmd("The email to forward is ready in Drafts")
+		}
 		m.applySpellcheckOptions(composer)
 		m.current = composer
 		m.updateCurrentWindowSize()
@@ -3066,8 +3131,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.plugins != nil {
 			m.plugins.CallSendHook(plugin.HookEmailSendBefore, msg.To, msg.Cc, msg.Subject, msg.AccountID)
 		}
-		m.previousModel = m.current
-		composer := getCurrentComposer(m.current)
+		screen := m.current
+		composer := getCurrentComposer(screen)
 		if composer != nil {
 			msg.DraftID = composer.GetDraftID()
 		}
@@ -3081,14 +3146,16 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.current = m.newHomeMenu()
 		m.updateCurrentWindowSize()
 		backgroundWrites.Go(func() { m.saveContactsAfterSend(msg) })
-		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(composer, sendCmd))
+		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(screen, sendCmd))
 
 	case sendFinishedMsg:
+		screen := m.sendsInFlight[msg.id]
 		delete(m.sendsInFlight, msg.id)
-		if failed, ok := msg.result.(tui.EmailResultMsg); ok && failed.Err != nil && m.quitAfterSend {
-			// Stay to show why it failed; the email is back in the composer.
-			m.quitAfterSend = false
+		if failed, ok := msg.result.(tui.EmailResultMsg); ok {
+			m.quitAfterSend = false // stay to show why it failed
+			return m, m.sendFailed(screen, failed)
 		}
+		m.sentFrom = screen
 		model, resultCmd := m.update(msg.result)
 		if m.quitAfterSend && len(m.sendsInFlight) == 0 && !m.quitting {
 			return model, tea.Batch(resultCmd, m.quit())
@@ -3114,7 +3181,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.pendingJobID == msg.JobID {
 			m.pendingJobID = ""
 			m.sendNotice = ""
-			m.previousModel = nil
+			m.sentFrom = nil
 			if m.plugins != nil {
 				m.plugins.CallHook(plugin.HookEmailSendAfter)
 			}
@@ -3125,14 +3192,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 
 	case undoFailedMsg:
 		m.sendNotice = ""
-		m.previousModel = nil
+		m.sentFrom = nil
 		return m, m.showErrorCmd("Could not undo: the email may have already been sent")
 
 	case tui.UndoSendMsg:
 		m.sendNotice = ""
-		if m.previousModel != nil {
-			m.current = m.previousModel
-			m.previousModel = nil
+		screen := m.sentFrom
+		m.sentFrom = nil
+		if m.writing() {
+			return m, m.showInfoCmd("The email was not sent and was kept in Drafts")
+		}
+		if screen != nil {
+			m.current = screen
 			m.updateCurrentWindowSize()
 			return m, m.current.Init()
 		}
@@ -3181,37 +3252,30 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		return m, m.showInfoCmd(status)
 
-	case tui.EmailResultMsg:
-		m.sendNotice = ""
+	case tui.EmailResultMsg: // of a patch; the composer's emails report in a sendFinishedMsg
+		form, ok := m.previousModel.(*tui.PatchSend)
+		if ok {
+			m.previousModel = nil
+		}
 		if msg.Err != nil {
 			log.Printf("Failed to send email: %v", msg.Err)
-			failure := fmt.Sprintf("Failed to send: %v", msg.Err)
-			if msg.InDrafts {
-				failure = fmt.Sprintf("Failed to send, the email was kept in Drafts: %v", msg.Err)
-			}
-			// Bring the message back so nothing typed is lost.
-			_, wasPatchForm := m.previousModel.(*tui.PatchSend)
-			if getCurrentComposer(m.previousModel) != nil || wasPatchForm {
-				m.current = m.previousModel
-				m.previousModel = nil
+			failure := m.showErrorCmd(fmt.Sprintf("Failed to send: %v", msg.Err))
+			if ok && !m.writing() {
+				// Bring the form back so nothing typed is lost.
+				m.current = form
 				m.updateCurrentWindowSize()
-				return m, m.showErrorCmd(failure)
+				return m, failure
 			}
-			m.previousModel = nil
-			return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(failure))
-		}
-		if m.pendingJobID == "" {
-			// Sent directly (no undo window).
-			m.previousModel = nil
+			return m, tea.Batch(m.goHome(), failure)
 		}
 		if msg.Warning != "" {
 			log.Printf("Email send warning: %s", msg.Warning)
-			return m, tea.Batch(m.setChoiceMenu(), m.showInfoCmd(msg.Warning))
+			return m, tea.Batch(m.goHome(), m.showInfoCmd(msg.Warning))
 		}
 		if m.plugins != nil {
 			m.plugins.CallHook(plugin.HookEmailSendAfter)
 		}
-		return m, m.setChoiceMenu()
+		return m, m.goHome()
 
 	case tui.ApplyPatchMsg:
 		// Apply patch to current directory by default; user can change via config.
@@ -3265,13 +3329,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 
 	case tui.PatchGeneratedMsg:
 		if msg.Err != nil {
-			errMsg := fmt.Sprintf("Patch generation failed: %v", msg.Err)
-			if m.previousModel != nil {
-				m.current = m.previousModel
-				m.previousModel = nil
-				m.updateCurrentWindowSize()
-			}
-			return m, tea.Batch(m.current.Init(), m.showErrorCmd(errMsg))
+			return m.update(tui.EmailResultMsg{Err: fmt.Errorf("patch generation failed: %w", msg.Err)})
 		}
 		// Patch generated — now send the raw patch email via SMTP.
 		// We need the original SendPatchMsg (with To/Cc) to inject the
