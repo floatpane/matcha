@@ -126,3 +126,7 @@ func parseSMIMEPayload(data []byte) (*pkcs7.PKCS7, []byte, error) {
 func isSMIMEMessage(p backend.Part) bool {
 	return p.Filename == "smime.p7m" || p.MIMEType == "application/pkcs7-mime"
 }
+
+func isSMIMESignature(p backend.Part) bool {
+	return p.Filename == "smime.p7s" || p.MIMEType == "application/pkcs7-signature"
+}

@@ -714,38 +714,52 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 
-	fetchWholeMessage := func() ([]byte, error) {
-		wholeSection := &imap.FetchItemBodySection{Peek: true}
-		fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
-			BodySection: []*imap.FetchItemBodySection{wholeSection},
-		})
-		msgs, err := fetchCmd.Collect()
-		if err != nil {
-			return nil, err
+	// fetched holds parts as they were sent, by their ID. The empty ID stands
+	// for the whole message.
+	fetched := make(map[string][]byte)
+	fetchParts := func(partIDs ...string) error {
+		sections := make([]*imap.FetchItemBodySection, len(partIDs))
+		for i, partID := range partIDs {
+			sections[i] = &imap.FetchItemBodySection{Part: parsePartID(partID), Peek: true}
 		}
-		if len(msgs) > 0 {
-			if data := msgs[0].FindBodySection(wholeSection); data != nil {
-				return data, nil
+		msgs, err := c.Fetch(uidSet, &imap.FetchOptions{BodySection: sections}).Collect()
+		if err != nil || len(msgs) == 0 {
+			return err
+		}
+		for i, partID := range partIDs {
+			if data := msgs[0].FindBodySection(sections[i]); data != nil {
+				fetched[partID] = data
 			}
 		}
-		return nil, fmt.Errorf("could not fetch whole message")
+		return nil
 	}
 
 	// fetchPart returns a part as it was sent, or nil if the server left it out.
 	fetchPart := func(partID string) ([]byte, error) {
-		section := &imap.FetchItemBodySection{
-			Part: parsePartID(partID),
-			Peek: true,
+		if _, ok := fetched[partID]; !ok {
+			if err := fetchParts(partID); err != nil {
+				return nil, err
+			}
 		}
+		return fetched[partID], nil
+	}
 
-		fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
-			BodySection: []*imap.FetchItemBodySection{section},
-		})
-		msgs, err := fetchCmd.Collect()
-		if err != nil || len(msgs) == 0 {
-			return nil, err
+	// fetchAhead fetches parts together. If the server refuses that or leaves
+	// some out, fetchPart gets them one by one.
+	fetchAhead := func(partIDs []string) {
+		for ids := range slices.Chunk(partIDs, maxPartsPerFetch) {
+			if err := fetchParts(ids...); err != nil {
+				loglevel.Debugf("fetcher: fetching %d parts together: %v", len(ids), err)
+			}
 		}
-		return msgs[0].FindBodySection(section), nil
+	}
+
+	fetchWholeMessage := func() ([]byte, error) {
+		raw, err := fetchPart("")
+		if err == nil && raw == nil {
+			err = errors.New("could not fetch whole message")
+		}
+		return raw, err
 	}
 
 	fetchInlinePart := func(partID, encoding string) ([]byte, error) {
@@ -824,9 +838,21 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	parts := backend.Parts(msg.BodyStructure)
 	hasText := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.Text })
 	isPGPMessage := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.MIMEType == "application/pgp-encrypted" })
+
+	fetchAhead(partsToOpen(parts))
+	body, bodyMIMEType, bodyErr := backend.Text(parts, func(p backend.Part) ([]byte, error) { return fetchPart(p.ID) })
+	shown := backend.ShownParts(parts, body)
+	var images []string
+	for _, p := range parts {
+		if _, ok := fetched[p.ID]; !ok && isImage(p) && shown[p.ID] {
+			images = append(images, p.ID)
+		}
+	}
+	fetchAhead(images)
+
 	checkPart := func(part backend.Part) {
 		partID, filename, mimeType, contentID := part.ID, part.Filename, part.MIMEType, part.ContentID
-		isInline := part.Inline || contentID != ""
+		isInline := part.Disposition == "inline" || shown[partID]
 
 		// === S/MIME ENCRYPTION AND OPAQUE VERIFICATION ===
 		if isSMIMEMessage(part) {
@@ -939,7 +965,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		}
 
 		// === S/MIME DETACHED SIGNATURE VERIFICATION ===
-		if filename == "smime.p7s" || mimeType == "application/pkcs7-signature" {
+		if isSMIMESignature(part) {
 			att := Attachment{
 				Filename:         filename,
 				PartID:           partID,
@@ -1012,16 +1038,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		// PGP encrypted messages have two parts: version info and encrypted data.
 		// We handle decryption when we find the encrypted data part (application/octet-stream).
 		// Skip the version info part (application/pgp-encrypted) and continue processing.
-
-		// Detect encrypted data part of PGP message.
-		// Match: filename ends with .asc, OR anonymous application/octet-stream (RFC 3156
-		// encrypted data part has no filename). The previous "7bit" encoding check was
-		// dropped because IMAP servers return "7BIT" (uppercase) while the default for
-		// nil encoding in go-imap is "7bit" (lowercase) — the mismatch silently blocked
-		// all decryption attempts.
-		isPossiblePGPData := strings.Contains(strings.ToLower(filename), ".asc") ||
-			(mimeType == "application/octet-stream" && filename == "")
-		if isPossiblePGPData {
+		if isPossiblePGPData(part) {
 			// This might be PGP encrypted data
 			loglevel.Debugf("pgp: fetching part %s (encoding=%s, mime=%s)", partID, part.Encoding, mimeType)
 			data, err := fetchInlinePart(partID, part.Encoding)
@@ -1061,7 +1078,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		}
 
 		// === PGP DETACHED SIGNATURE VERIFICATION ===
-		if filename == "signature.asc" || mimeType == "application/pgp-signature" { //nolint:gocritic
+		if isPGPSignature(part) { //nolint:gocritic
 			att := Attachment{
 				Filename:       filename,
 				PartID:         partID,
@@ -1111,7 +1128,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				}
 			}
 			attachments = append(attachments, att)
-		} else if mimeType == "text/calendar" || strings.HasSuffix(strings.ToLower(filename), ".ics") {
+		} else if isCalendarInvite(part) {
 			// === CALENDAR INVITE DETECTION ===
 			att := Attachment{
 				Filename:         part.Name(),
@@ -1136,7 +1153,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				ContentID: contentID,
 				Inline:    isInline,
 			}
-			if att.Inline && strings.HasPrefix(att.MIMEType, "image/") {
+			// Other images are only fetched on demand, like any file.
+			if isImage(part) && (fetched[partID] != nil || shown[partID]) {
 				if data, err := fetchInlinePart(partID, part.Encoding); err == nil {
 					att.Data = data
 				}
@@ -1170,11 +1188,67 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			}()
 		}
 	}
-	body, bodyMIMEType, err := backend.Text(parts, func(p backend.Part) ([]byte, error) { return fetchPart(p.ID) })
-	if err != nil {
-		return "", "", nil, err
+	if bodyErr != nil {
+		return "", "", nil, bodyErr
 	}
 	return body, bodyMIMEType, attachments, nil
+}
+
+const (
+	// maxPartsPerFetch keeps a FETCH below the 1000 bytes that RFC 2683
+	// recommends for a command.
+	maxPartsPerFetch = 50
+	// maxImagesAhead limits, in encoded bytes, the images that are fetched
+	// before it is known whether the text shows them.
+	maxImagesAhead = 1 << 20
+)
+
+// partsToOpen returns the IDs of the parts to fetch for opening a message.
+// Files that are only offered for download are not among them.
+func partsToOpen(parts []backend.Part) []string {
+	var ids []string
+	isHTML := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.Text && p.MIMEType == mimeTextHTML })
+	isSigned := false
+	imagesLeft := uint32(maxImagesAhead)
+	for _, p := range parts {
+		switch {
+		case isSMIMESignature(p), isPGPSignature(p):
+			isSigned = true
+		case p.Text, isSMIMEMessage(p), isPossiblePGPData(p), isCalendarInvite(p):
+		case isHTML && isImage(p) && p.ContentID != "" && p.Disposition != "attachment" && p.Size <= imagesLeft:
+			imagesLeft -= p.Size
+		default:
+			continue
+		}
+		ids = append(ids, p.ID)
+	}
+	if isSigned {
+		ids = append(ids, "") // the whole message, to check the signature
+	}
+	return ids
+}
+
+// isPossiblePGPData detects the encrypted data part of a PGP message.
+// Match: filename ends with .asc, OR anonymous application/octet-stream (RFC 3156
+// encrypted data part has no filename). The previous "7bit" encoding check was
+// dropped because IMAP servers return "7BIT" (uppercase) while the default for
+// nil encoding in go-imap is "7bit" (lowercase) — the mismatch silently blocked
+// all decryption attempts.
+func isPossiblePGPData(p backend.Part) bool {
+	return p.MIMEType != "application/pgp-keys" && // an attached public key
+		(strings.Contains(strings.ToLower(p.Filename), ".asc") || p.MIMEType == "application/octet-stream" && p.Filename == "")
+}
+
+func isPGPSignature(p backend.Part) bool {
+	return p.Filename == "signature.asc" || p.MIMEType == "application/pgp-signature"
+}
+
+func isCalendarInvite(p backend.Part) bool {
+	return p.MIMEType == "text/calendar" || strings.HasSuffix(strings.ToLower(p.Filename), ".ics")
+}
+
+func isImage(p backend.Part) bool {
+	return strings.HasPrefix(p.MIMEType, "image/")
 }
 
 func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uint32, partID string, encoding string) ([]byte, error) {
