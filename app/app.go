@@ -1942,8 +1942,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, nil
 
 	case tui.SwitchFolderMsg:
-		if m.config == nil {
-			return m, nil
+		if m.config == nil || m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {
+			return m, nil // the user has moved on: its mail must not be listed under another folder
 		}
 		watchCmd := m.watchFolder(msg.FolderName)
 		if m.plugins != nil {

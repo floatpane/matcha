@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -808,12 +809,11 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 // followAccountTab lists the folders of the newly selected account tab and,
 // when the current folder is not among them, opens the first one.
 func (m *FolderInbox) followAccountTab() tea.Cmd {
-	folder := m.currentFolder
 	m.showFolders()
-	if m.currentFolder == folder {
+	if m.activeFolderIdx >= 0 {
 		return nil
 	}
-	m.currentFolder = folder
+	m.activeFolderIdx = 0
 	return m.switchFolder()
 }
 
@@ -834,26 +834,16 @@ func (m *FolderInbox) SetAccountFolders(accountID string, folders []string) {
 }
 
 // showFolders lists the selected account tab's folders, or all accounts'
-// on the ALL tab and for an account whose folders are not known yet.
+// on the ALL tab and for an account whose folders are not known yet. A
+// current folder that is not among them stays open, with none marked in the
+// sidebar: its emails are still listed, and their UIDs mean others elsewhere.
 func (m *FolderInbox) showFolders() {
 	folders, ok := m.accountFolders[m.inbox.currentAccountID]
 	if !ok {
 		folders = m.allFolders
 	}
 	m.folders = sortFolders(folders)
-	// Keep current folder if it still exists (search sorted list)
-	found := false
-	for i, f := range m.folders {
-		if f == m.currentFolder {
-			m.activeFolderIdx = i
-			found = true
-			break
-		}
-	}
-	if !found && len(m.folders) > 0 {
-		m.activeFolderIdx = 0
-		m.currentFolder = m.folders[0]
-	}
+	m.activeFolderIdx = slices.Index(m.folders, m.currentFolder)
 	m.ensureActiveFolderVisible()
 }
 
