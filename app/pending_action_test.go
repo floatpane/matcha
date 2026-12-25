@@ -20,7 +20,8 @@ var (
 // serverFolderFetch is a folder fetch, begun after everything done so far,
 // landing with what the server reports.
 func serverFolderFetch(m *Model, folder string, emails ...fetcher.Email) {
-	m.fetchStarted = map[string]time.Time{folder: time.Now().Add(time.Second)} // later also on a coarse clock
+	m.fetchFolder(folder)
+	m.fetchStarted[folder] = time.Now().Add(time.Second) // later also on a coarse clock
 	m.Update(tui.FolderEmailsFetchedMsg{FolderName: folder, Emails: emails})
 }
 

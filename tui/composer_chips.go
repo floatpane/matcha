@@ -366,12 +366,15 @@ func (m *Composer) removeAttachment(i int) {
 	if i < 0 || i >= m.attachmentCount() {
 		return
 	}
+	// The lists are replaced, not changed: a draft being saved shares them.
 	if i < len(m.attachmentPaths) {
 		delete(m.attachmentNames, m.attachmentPaths[i])
-		m.attachmentPaths = slices.Delete(m.attachmentPaths, i, i+1)
+		m.attachmentPaths = slices.Concat(m.attachmentPaths[:i], m.attachmentPaths[i+1:])
 	} else {
 		j := i - len(m.attachmentPaths)
-		m.forwarded.Attachments = slices.Delete(m.forwarded.Attachments, j, j+1)
+		forwarded := *m.forwarded
+		forwarded.Attachments = slices.Concat(forwarded.Attachments[:j], forwarded.Attachments[j+1:])
+		m.forwarded = &forwarded
 	}
 	if i < m.attachmentCursor {
 		m.attachmentCursor--

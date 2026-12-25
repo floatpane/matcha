@@ -3,6 +3,7 @@ package emailstore
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -54,12 +55,22 @@ func TestSetFolderSortsLargeFoldersQuickly(t *testing.T) {
 	}
 }
 
-func TestNewEmailsMatchesAccountAndUID(t *testing.T) {
-	prev := []fetcher.Email{{UID: 1, AccountID: "a"}, {UID: 2, AccountID: "a"}}
-	fetched := []fetcher.Email{{UID: 1, AccountID: "a"}, {UID: 1, AccountID: "b"}, {UID: 3, AccountID: "a"}}
-	got := NewEmails(prev, fetched)
-	if len(got) != 2 || got[0].AccountID != "b" || got[1].UID != 3 {
-		t.Fatalf("NewEmails = %+v", got)
+func TestNewEmailsAreThoseThatJustArrived(t *testing.T) {
+	now := time.Now()
+	old := now.AddDate(0, -1, 0)
+	prev := []fetcher.Email{{UID: 5, AccountID: "imap"}, {UID: 7, AccountID: "imap"}, {UID: 7, AccountID: "jmap"}}
+	fetched := []fetcher.Email{
+		{UID: 5, AccountID: "imap", Subject: "known"},
+		{UID: 6, AccountID: "imap", Subject: "left out before", Date: now},
+		{UID: 8, AccountID: "imap", Subject: "new, sent long ago", Date: old},
+		{UID: 6, AccountID: "jmap", Subject: "new, in any order", Date: old},
+		{UID: 1, AccountID: "added", Subject: "from before the first fetch", Date: old},
+		{UID: 2, AccountID: "added", Subject: "first in an empty folder", Date: now},
+	}
+	want := []string{"new, sent long ago", "new, in any order", "first in an empty folder"}
+	got := NewEmails(prev, fetched, func(accountID string) bool { return accountID != "jmap" })
+	if !slices.EqualFunc(got, want, func(e fetcher.Email, subject string) bool { return e.Subject == subject }) {
+		t.Fatalf("NewEmails = %+v, want %q", got, want)
 	}
 }
 
@@ -95,7 +106,7 @@ func TestPruneFolderBodiesSkipsFailedAccounts(t *testing.T) {
 	_ = config.SaveEmailBody("INBOX", config.CachedEmailBody{UID: 2, AccountID: "a", Body: "deleted on server"}, th)
 
 	emails := []fetcher.Email{{UID: 1, AccountID: "a"}, {UID: 1, AccountID: "b"}}
-	PruneFolderBodies("INBOX", emails, map[string]error{"down": errors.New("offline")}, []string{"a", "b", "down"}, th)
+	PruneFolderBodies("INBOX", emails, map[string]error{"down": errors.New("offline")}, []string{"a", "b", "down"})
 	WaitForBackgroundWrites()
 	if config.GetCachedEmailBody("INBOX", 2, "a", th) != nil {
 		t.Error("stale body for a/2 was not pruned")
