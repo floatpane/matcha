@@ -29,7 +29,7 @@ func (m *Settings) buildGeneralOptions() []generalOption {
 		boolOption("settings_general.disable_images", m.cfg.DisableImages, "Start emails with images hidden. Remote images need per-message permission unless the option below is on."),
 		boolOption("settings_general.auto_load_remote_images", m.cfg.AutoLoadRemoteImages, "Load remote images without asking. Senders can see when you read their email."),
 		boolOption("settings_general.hide_tips", m.cfg.HideTips, "Hide helpful hints displayed at the bottom of the screen."),
-		boolOption("settings_general.disable_notifications", m.cfg.DisableNotifications, "Turn off desktop notifications for new mail."),
+		boolOption("settings_general.disable_notifications", m.cfg.DisableNotifications, "Turn off desktop notifications for new mail and emails that could not be sent."),
 		boolOption("settings_general.disable_daemon", !m.cfg.DisableDaemon, "Run a background daemon for push notifications and sync. Takes effect on restart."),
 		boolOption("settings_general.enable_split_pane", m.cfg.EnableSplitPane, "View inbox and email side-by-side."),
 		{labelKey: "settings_general.split_pane_orientation", value: getSplitPaneOrientationLabel(m.cfg.GetSplitPaneOrientation()), tip: "Lay the split pane out side-by-side or stacked."},
@@ -38,7 +38,7 @@ func (m *Settings) buildGeneralOptions() []generalOption {
 		boolOption("settings_general.spellcheck", !m.cfg.DisableSpellcheck, "Underline misspelled words while composing."),
 		boolOption("settings_general.spell_suggestions", !m.cfg.DisableSpellSuggestions, "Show suggestion popup for misspelled words."),
 		{labelKey: "settings_general.date_format", value: getDateFormatLabel(m.cfg.DateFormat), tip: "Change how dates and times are displayed."},
-		{labelKey: "settings_general.language", value: getLanguageLabel(m.cfg.GetLanguage()), tip: "Change the interface language. Changes apply instantly."},
+		{labelKey: "settings_general.language", value: getLanguageLabel(i18n.GetManager().GetLanguage()), tip: "Change the interface language. Changes apply instantly."},
 		{labelKey: "settings_general.signature", value: signatureStatus(m.hasSignature), tip: "Configure the global signature appended to your outgoing emails."},
 		boolOption("settings_general.mouse_support", config.MouseEnabled != nil && *config.MouseEnabled, "Enable mouse clicks and scroll wheel in the TUI. Takes effect immediately."),
 		boolOption("settings_general.show_original_on_reply", m.cfg.ShowOriginalOnReply, "Show the original email alongside the composer when replying."),
@@ -111,7 +111,7 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 			return m, nil
 		}
 		sort.Strings(langs)
-		currentLang := m.cfg.GetLanguage()
+		currentLang := i18n.GetManager().GetLanguage()
 		currentIdx := -1
 		for i, lang := range langs {
 			if lang == currentLang {

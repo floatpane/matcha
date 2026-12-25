@@ -50,9 +50,9 @@ func newPGPTestAccount(t *testing.T) (*config.Account, *openpgp.Entity) {
 }
 
 // bareArmoredMessage returns an ASCII-armored OpenPGP message encrypting
-// pgpTestPlaintext to entity. This is the shape stored in the
+// plaintext to entity. This is the shape stored in the
 // application/octet-stream part of a server-side encrypted message.
-func bareArmoredMessage(t *testing.T, entity *openpgp.Entity) []byte {
+func bareArmoredMessage(t *testing.T, entity *openpgp.Entity, plaintext string) []byte {
 	t.Helper()
 
 	var armored bytes.Buffer
@@ -64,7 +64,7 @@ func bareArmoredMessage(t *testing.T, entity *openpgp.Entity) []byte {
 	if err != nil {
 		t.Fatalf("openpgp.Encrypt() error: %v", err)
 	}
-	if _, err := pw.Write([]byte(pgpTestPlaintext)); err != nil {
+	if _, err := pw.Write([]byte(plaintext)); err != nil {
 		t.Fatalf("Write() error: %v", err)
 	}
 	if err := pw.Close(); err != nil {
@@ -81,7 +81,7 @@ func bareArmoredMessage(t *testing.T, entity *openpgp.Entity) []byte {
 // must be decrypted directly instead of being handed to a MIME parser.
 func TestDecryptPGPMessageBareArmor(t *testing.T) {
 	account, entity := newPGPTestAccount(t)
-	armored := bareArmoredMessage(t, entity)
+	armored := bareArmoredMessage(t, entity, pgpTestPlaintext)
 
 	if !bytes.HasPrefix(armored, []byte("-----BEGIN PGP MESSAGE-----")) {
 		t.Fatalf("test payload is not bare armor: %q", armored[:40])
@@ -129,7 +129,7 @@ func TestDecryptPGPMessageMIMEEntity(t *testing.T) {
 // mirroring what checkPart does for incoming mail.
 func TestDecryptPGPMessageServerSideEncryptedPart(t *testing.T) {
 	account, entity := newPGPTestAccount(t)
-	armored := bareArmoredMessage(t, entity)
+	armored := bareArmoredMessage(t, entity, pgpTestPlaintext)
 
 	var msg bytes.Buffer
 	msg.WriteString("Content-Type: multipart/encrypted;\r\n")

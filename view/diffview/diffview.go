@@ -9,12 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	mailpatch "github.com/floatpane/go-mailpatch"
+	"github.com/floatpane/matcha/internal/cells"
 	"github.com/floatpane/matcha/theme"
 	"golang.org/x/term"
 )
@@ -85,6 +89,12 @@ type DiffView struct {
 	afterDigits  int
 	numWidth     int
 	contentWidth int
+
+	// What codeLine needs for every line, set by String.
+	colors tokenCodes
+	marks  tokenCodes
+	lines  map[Style]lineCodes
+	breaks map[string][2]string
 }
 
 // New creates a DiffView with default settings.
@@ -187,28 +197,123 @@ type hlRule struct {
 	re    *regexp.Regexp
 	kind  tokenKind
 	group int
+	// first has the characters a match can start with: matching the regex
+	// is slow, and most code is not worth trying. A rule for single
+	// characters needs no more than first, and a rule for whole words has
+	// word to tell which ones.
+	first  [256]bool
+	single bool
+	word   func(string) bool
 }
 
+const capitalized = `\b[A-Z][A-Za-z0-9_]*\b`
+
+// wordList matches the patterns that only list words.
+var wordList = regexp.MustCompile(`^\\b\(([\w|]+)\)\\b$`)
+
 func mustRule(pattern string, kind tokenKind) hlRule {
-	return hlRule{re: regexp.MustCompile(pattern), kind: kind}
+	r := hlRule{re: regexp.MustCompile(pattern), kind: kind}
+	parsed, _ := syntax.Parse(pattern, syntax.Perl)
+	r.first = firstChars(parsed)
+	r.single = parsed.Op == syntax.OpCharClass
+	if pattern == capitalized {
+		r.word = func(w string) bool { return w[0] >= 'A' && w[0] <= 'Z' }
+	} else if list := wordList.FindStringSubmatch(pattern); list != nil {
+		words := make(map[string]bool)
+		for w := range strings.SplitSeq(list[1], "|") {
+			words[w] = true
+		}
+		r.word = func(w string) bool { return words[w] }
+	}
+	return r
 }
 
 func mustGroupRule(pattern string, kind tokenKind) hlRule {
-	return hlRule{re: regexp.MustCompile(pattern), kind: kind, group: 1}
+	r := mustRule(pattern, kind)
+	r.group = 1
+	return r
 }
 
+// firstChars returns the characters a match of re can start with.
+func firstChars(re *syntax.Regexp) (chars [256]bool) {
+	prog, _ := syntax.Compile(re.Simplify())
+	var follow func(pc uint32)
+	follow = func(pc uint32) {
+		switch in := &prog.Inst[pc]; in.Op {
+		case syntax.InstAlt, syntax.InstAltMatch:
+			follow(in.Out)
+			follow(in.Arg)
+		case syntax.InstCapture, syntax.InstEmptyWidth, syntax.InstNop:
+			follow(in.Out)
+		default:
+			for c := range chars {
+				chars[c] = chars[c] || in.MatchRune(rune(c))
+			}
+		}
+	}
+	follow(uint32(prog.Start))
+	return chars
+}
+
+func isWordChar(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// find calls found for every span of code that the rule highlights.
+func (r *hlRule) find(code string, found func(start, end int)) {
+	switch {
+	case r.word != nil:
+		for i := 0; i < len(code); i++ {
+			start := i
+			for i < len(code) && isWordChar(code[i]) {
+				i++
+			}
+			if i > start && r.word(code[start:i]) {
+				found(start, i)
+			}
+		}
+	case r.single:
+		for i := range len(code) {
+			if r.first[code[i]] {
+				found(i, i+1)
+			}
+		}
+	default:
+		start := 0
+		for start < len(code) && !r.first[code[start]] {
+			start++
+		}
+		if start == len(code) {
+			return
+		}
+		// Whether a word starts there depends on the character before.
+		start = max(0, start-1)
+		for _, m := range r.re.FindAllStringSubmatchIndex(code[start:], -1) {
+			found(start+m[2*r.group], start+m[2*r.group+1])
+		}
+	}
+}
+
+// funcRule matches an identifier followed by '(' and highlights only the
+// identifier (group 1), avoiding unsupported lookahead. A leading word
+// boundary prevents matching inside other identifiers.
 func funcRule() hlRule {
 	return mustGroupRule(`\b([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(`, tokFunction)
 }
 
+// goStringRule matches Go's three string forms: backtick raw strings,
+// double-quoted strings, and single-quoted runes.
 func goStringRule() hlRule {
 	return mustRule("`[^`]*`"+`|"(?:\\.|[^"\\])*"`+`|'(?:\\.|[^'\\])*'`, tokString)
 }
 
+// jsStringRule adds JavaScript template literals (backtick strings with
+// escapes) on top of the normal quote forms.
 func jsStringRule() hlRule {
 	return mustRule("`(?:\\.|[^`\\])*`"+`|"(?:\\.|[^"\\])*"`+`|'(?:\\.|[^'\\])*'`, tokString)
 }
 
+// pyStringRule handles Python triple-quoted, double-quoted, and single-quoted strings.
 func pyStringRule() hlRule {
 	return mustRule(`"""[\s\S]*?"""|'''[\s\S]*?'''`+`|"(?:\\.|[^"\\])*"`+`|'(?:\\.|[^'\\])*'`, tokString)
 }
@@ -370,6 +475,22 @@ func languageRules(lang string) []hlRule {
 	return nil
 }
 
+// rulesByLang holds the rules of the languages used so far.
+var rulesByLang sync.Map
+
+// rulesFor is languageRules, but compiles the rules of a language only once.
+func rulesFor(lang string) []hlRule {
+	lang = normalizeLang(lang)
+	if rules, ok := rulesByLang.Load(lang); ok {
+		return rules.([]hlRule)
+	}
+	rules := languageRules(lang)
+	if rules != nil {
+		rulesByLang.Store(lang, rules)
+	}
+	return rules
+}
+
 // normalizeLang lower-cases and trims the language hint and folds common
 // aliases onto canonical names so that "Python", "py", and "python" all
 // resolve to the same rule set.
@@ -400,47 +521,48 @@ func normalizeLang(lang string) string {
 	return l
 }
 
-// highlightCode returns code with ANSI color escapes applied for the given
+// tokenCodes holds what goes before and after a token of each kind.
+type tokenCodes [tokConstant + 1][2]string
+
+// themeCodes returns the escape sequences that color tokens in the active
+// theme, as lipgloss writes them.
+func themeCodes() (codes tokenCodes) {
+	for kind, style := range hlStyles() {
+		before, after, _ := strings.Cut(style.Render("x"), "x")
+		codes[kind] = [2]string{before, after}
+	}
+	return codes
+}
+
+// Highlight returns code with ANSI color escapes applied for the given
 // language. When the language is unknown or empty the original text is
-// returned unchanged. This is a local copy of view.highlightCode to avoid an
-// import cycle (view imports view/diffview).
-func highlightCode(code, lang string) string {
-	rules := languageRules(lang)
+// returned unchanged so plain <pre> blocks keep their whitespace intact.
+func Highlight(code, lang string) string {
+	codes := themeCodes()
+	return highlightCode(code, lang, &codes)
+}
+
+func highlightCode(code, lang string, codes *tokenCodes) string {
+	rules := rulesFor(lang)
 	if rules == nil || strings.TrimSpace(code) == "" {
 		return code
 	}
 
-	type span struct {
-		start, end int
-		ruleIdx    int
-	}
-	var spans []span
-	for ri, r := range rules {
-		for _, m := range r.re.FindAllStringSubmatchIndex(code, -1) {
-			start, end := m[0], m[1]
-			if r.group > 0 && r.group*2+1 < len(m) {
-				if m[r.group*2] >= 0 {
-					start, end = m[r.group*2], m[r.group*2+1]
-				}
-			}
-			spans = append(spans, span{start, end, ri})
-		}
-	}
-
+	// bestRule[i] is the first rule that matches byte i, or -1.
 	bestRule := make([]int, len(code))
 	for i := range bestRule {
 		bestRule[i] = -1
 	}
-	for _, s := range spans {
-		for i := s.start; i < s.end && i < len(code); i++ {
-			if bestRule[i] == -1 || s.ruleIdx < bestRule[i] {
-				bestRule[i] = s.ruleIdx
+	for ri := len(rules) - 1; ri >= 0; ri-- {
+		rules[ri].find(code, func(start, end int) {
+			for i := start; i < end; i++ {
+				bestRule[i] = ri
 			}
-		}
+		})
 	}
 
-	styles := hlStyles()
 	var b strings.Builder
+	b.Grow(4 * len(code))
 	i := 0
 	for i < len(code) {
 		ri := bestRule[i]
@@ -449,10 +571,17 @@ func highlightCode(code, lang string) string {
 			j++
 		}
 		segment := code[i:j]
-		if ri < 0 {
+		switch {
+		case ri < 0:
 			b.WriteString(segment)
-		} else {
-			b.WriteString(styles[rules[ri].kind].Render(segment))
+		case strings.Contains(segment, "\n"):
+			// lipgloss also pads the lines of the token.
+			b.WriteString(hlStyles()[rules[ri].kind].Render(segment))
+		default:
+			around := &codes[rules[ri].kind]
+			b.WriteString(around[0])
+			b.WriteString(strings.ReplaceAll(segment, "\t", "    "))
+			b.WriteString(around[1])
 		}
 		i = j
 	}
@@ -602,6 +731,11 @@ func (dv *DiffView) String() string {
 	dv.numWidth = (dv.beforeDigits + 2) + (dv.afterDigits + 2)
 	dv.contentWidth = max(totalWidth-dv.numWidth, 20)
 
+	dv.colors = themeCodes()
+	dv.marks = dv.colors.marks()
+	dv.lines = make(map[Style]lineCodes)
+	dv.breaks = make(map[string][2]string)
+
 	var b strings.Builder
 	printedLines := 0
 
@@ -698,21 +832,121 @@ func (dv *DiffView) lineNumbersStr(before, after int) string {
 	return " " + beforeStr + "  " + afterStr + " "
 }
 
+// layoutLine cuts or pads the content of a line to the content width and
+// puts the line numbers before it.
+func (dv *DiffView) layoutLine(before, after int, content string) string {
+	line := fillLine(content, dv.contentWidth)
+	if dv.lineNumbers {
+		line = dv.lineNumbersStr(before, after) + line
+	}
+	return line
+}
+
 // fullLine builds a single full-width styled line containing line numbers
 // and content, with the same background color throughout so it renders as a
 // solid block.
 func (dv *DiffView) fullLine(s Style, before, after int, prefix, text string) string {
-	var line string
-	if dv.lineNumbers {
-		nums := dv.lineNumbersStr(before, after)
-		content := ansi.Truncate(prefix+text, dv.contentWidth, "…")
-		content = fillLine(content, dv.contentWidth)
-		line = nums + content
-	} else {
-		line = ansi.Truncate(prefix+text, dv.contentWidth, "…")
-		line = fillLine(line, dv.contentWidth)
+	return styleFor(s, dv.width).Render(dv.layoutLine(before, after, prefix+text))
+}
+
+// marks returns stand-ins for the codes: the number of the kind of token
+// instead of its color, and a reset.
+func (codes tokenCodes) marks() tokenCodes {
+	for kind, code := range codes {
+		if code[0] != "" {
+			codes[kind] = [2]string{"\x1b[" + strconv.Itoa(kind) + "m", "\x1b[0m"}
+		}
 	}
-	return styleFor(s, dv.width).Render(line)
+	return codes
+}
+
+// lineCodes holds the escape sequences that lipgloss writes for a Style:
+// before the text of a line and before the blanks that fill it up. own goes
+// back to the line's own color after a token.
+type lineCodes struct {
+	text, blank, own string
+}
+
+func (dv *DiffView) codesFor(s Style) lineCodes {
+	codes, ok := dv.lines[s]
+	if !ok {
+		text, blank, _ := strings.Cut(styleFor(s, 2).Render("x"), "x"+ansi.ResetStyle)
+		blank, _, _ = strings.Cut(blank, " ")
+		codes = lineCodes{text, blank, outerSGR(s)}
+		dv.lines[s] = codes
+	}
+	return codes
+}
+
+// lineBreak returns what lipgloss writes before and after a line break in
+// text of the given color.
+func (dv *DiffView) lineBreak(color string) [2]string {
+	codes, ok := dv.breaks[color]
+	if !ok {
+		_, broken, _ := strings.Cut(lipgloss.Wrap(color+"xy", 1, ""), "x")
+		broken, _, _ = strings.Cut(broken, "y")
+		codes[0], codes[1], _ = strings.Cut(broken, "\n")
+		dv.breaks[color] = codes
+	}
+	return codes
+}
+
+// codeLine is fullLine for highlighted code. lipgloss reads all the escape
+// sequences of a line many times over, so codeLine lays the line out with
+// short marks in their place, and puts them in at the end.
+func (dv *DiffView) codeLine(s Style, before, after int, prefix, text, lang string) string {
+	if s.Foreground == "" || s.Background == "" || strings.Contains(text, "\x1b") || !utf8.ValidString(text) {
+		return dv.fullLine(s, before, after, prefix, rewriteResets(highlightCode(text, lang, &dv.colors), s))
+	}
+	line := dv.layoutLine(before, after, prefix+highlightCode(text, lang, &dv.marks))
+	// Tabs only get their width here, so the line may not fit any more.
+	line = ansi.Wrap(strings.ReplaceAll(line, "\t", "    "), dv.width, "")
+	rows := strings.Split(line, "\n")
+	widths := make([]int, len(rows))
+	widest := dv.width
+	for i, row := range rows {
+		widths[i], _ = cells.Measure(row)
+		widest = max(widest, widths[i])
+	}
+
+	codes := dv.codesFor(s)
+	var b strings.Builder
+	b.Grow(4 * len(line))
+	var own, token string // the codes in force
+	var brk [2]string
+	for i, row := range rows {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(codes.text)
+		b.WriteString(brk[1])
+		for {
+			text, mark, ok := strings.Cut(row, "\x1b[")
+			b.WriteString(text)
+			if !ok {
+				break
+			}
+			if kind := mark[0] - '0'; kind == 0 {
+				own, token = codes.own, ""
+				b.WriteString(own)
+			} else {
+				token = dv.colors[kind][0]
+				b.WriteString(token)
+			}
+			row = mark[len("0m"):]
+		}
+		if own+token != "" {
+			brk = dv.lineBreak(own + token)
+		}
+		b.WriteString(brk[0])
+		b.WriteString(ansi.ResetStyle)
+		if widths[i] < widest {
+			b.WriteString(codes.blank)
+			b.WriteString(strings.Repeat(" ", widest-widths[i]))
+			b.WriteString(ansi.ResetStyle)
+		}
+	}
+	return b.String()
 }
 
 func (dv *DiffView) renderFileHeader(fc mailpatch.FileChange) string {
@@ -751,14 +985,11 @@ func (dv *DiffView) renderLine(line mailpatch.Line, beforeLine, afterLine int, l
 	text := cleanLineText(line.Text)
 	switch line.Kind {
 	case mailpatch.Context:
-		hl := rewriteResets(highlightCode(text, lang), dv.styles.Context)
-		return dv.fullLine(dv.styles.Context, beforeLine, afterLine, "  ", hl)
+		return dv.codeLine(dv.styles.Context, beforeLine, afterLine, "  ", text, lang)
 	case mailpatch.Add:
-		hl := rewriteResets(highlightCode(text, lang), dv.styles.Add)
-		return dv.fullLine(dv.styles.Add, 0, afterLine, "+ ", hl)
+		return dv.codeLine(dv.styles.Add, 0, afterLine, "+ ", text, lang)
 	case mailpatch.Delete:
-		hl := rewriteResets(highlightCode(text, lang), dv.styles.Delete)
-		return dv.fullLine(dv.styles.Delete, beforeLine, 0, "- ", hl)
+		return dv.codeLine(dv.styles.Delete, beforeLine, 0, "- ", text, lang)
 	}
 	return ""
 }
@@ -770,9 +1001,13 @@ func (dv *DiffView) renderEllipsisRow() string {
 // fillLine pads text with trailing spaces so it is exactly width cells wide.
 // It also truncates if the text is too wide. ANSI escape codes are preserved.
 func fillLine(text string, width int) string {
-	w := ansi.StringWidth(text)
-	if w >= width {
-		return ansi.Truncate(text, width, "…")
+	w, _ := cells.Measure(text)
+	if w > width {
+		text = ansi.Truncate(text, width, "…")
+		// Truncate counts some emoji as less than they take up.
+		if w, _ = cells.Measure(text); w > width {
+			return ansi.Truncate(text, width, "…")
+		}
 	}
 	return text + strings.Repeat(" ", width-w)
 }

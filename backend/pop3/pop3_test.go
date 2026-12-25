@@ -119,6 +119,17 @@ func TestEntityToEmail_To(t *testing.T) {
 	}
 }
 
+func TestEntityToEmail_ToIncludesCc(t *testing.T) {
+	var header message.Header
+	header.Set("To", "me@example.com")
+	header.Set("Cc", "Bob <bob@example.com>, carol@example.com")
+
+	email := entityToEmail(&header, pop3client.MessageID{ID: 1, UID: "test-uid"}, "test-account")
+	if want := []string{"me@example.com", "bob@example.com", "carol@example.com"}; !slices.Equal(email.To, want) {
+		t.Errorf("To = %q, want %q", email.To, want)
+	}
+}
+
 func TestSearchNotSupported(t *testing.T) {
 	p := &Provider{}
 	_, err := p.Search(context.Background(), "INBOX", backend.SearchQuery{Raw: "subject:test"})
@@ -126,6 +137,20 @@ func TestSearchNotSupported(t *testing.T) {
 		t.Fatalf("Search error = %v, want ErrNotSupported", err)
 	}
 }
+
+// koi8Header is the header of a single-part message in koi8-r.
+const koi8Header = "From: =?koi8-r?B?8NLJ18XU?= <alice@example.com>\r\n" +
+	"To: =?koi8-r?B?8NLJ18XU?= <me@example.com>\r\n" +
+	"Subject: =?koi8-r?B?8NLJ18XU?=\r\n" +
+	"Date: 2026-12-24 12:00:00\r\n" +
+	"Content-Type: text/plain; charset=koi8-r\r\n" +
+	"Content-Transfer-Encoding: base64\r\n\r\n"
+
+// partsMessage has text on both sides of a file.
+const partsMessage = "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+	"--b\r\nContent-Type: text/plain\r\n\r\none\r\n" +
+	"--b\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nPDF\r\n" +
+	"--b\r\nContent-Type: text/plain\r\n\r\ntwo\r\n--b--\r\n"
 
 // fakePOP3 serves a single plain-TCP POP3 session holding the given UIDL
 // entries and records every command received until the connection closes.
@@ -181,6 +206,10 @@ func newFakePOP3(t *testing.T, uidls []string, deleResp string) *fakePOP3 {
 					send(strconv.Itoa(i+1) + " " + u)
 				}
 				send(".")
+			case "TOP":
+				send("+OK\r\n" + koi8Header + ".")
+			case "RETR":
+				send("+OK\r\n" + partsMessage + ".")
 			case "DELE":
 				send(deleResp)
 			case "QUIT":
@@ -268,5 +297,39 @@ func TestDeleteEmails_Success(t *testing.T) {
 	want := []string{"UIDL", "DELE 2", "DELE 1", "QUIT"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("commands = %v, want %v", got, want)
+	}
+}
+
+// TestFetchEmailsListsMailInAnyCharset: go-pop3 returns no message when
+// go-message does not know the charset of its text.
+func TestFetchEmailsListsMailInAnyCharset(t *testing.T) {
+	srv := newFakePOP3(t, []string{"a"}, "+OK")
+	p := newTestProvider(srv.port)
+
+	emails, err := p.FetchEmails(context.Background(), "INBOX", 0, 0)
+	if err != nil || len(emails) != 1 {
+		t.Fatalf("FetchEmails = %+v, %v; want one message", emails, err)
+	}
+	got := emails[0]
+	if got.Subject != "Привет" || got.From != "Привет <alice@example.com>" || !slices.Equal(got.To, []string{"me@example.com"}) {
+		t.Errorf("listed %q from %q to %q", got.Subject, got.From, got.To)
+	}
+	if want := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC); !got.Date.Equal(want) {
+		t.Errorf("date = %v, want %v", got.Date, want)
+	}
+}
+
+func TestOpenMessage(t *testing.T) {
+	ctx, uid := context.Background(), hashUID("a")
+	text, _, atts, err := newTestProvider(newFakePOP3(t, []string{"a"}, "+OK").port).FetchEmailBody(ctx, "INBOX", uid)
+	if err != nil || text != "one\n\ntwo" {
+		t.Errorf("text = %q, %v; want both parts", text, err)
+	}
+	if len(atts) != 1 || atts[0].Filename != "a.pdf" {
+		t.Fatalf("attachments = %+v, want a.pdf", atts)
+	}
+	data, err := newTestProvider(newFakePOP3(t, []string{"a"}, "+OK").port).FetchAttachment(ctx, "INBOX", uid, atts[0].PartID, "")
+	if err != nil || string(data) != "PDF" {
+		t.Errorf("FetchAttachment = %q, %v; want PDF", data, err)
 	}
 }

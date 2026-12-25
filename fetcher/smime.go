@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"fmt"
 
+	"github.com/floatpane/matcha/backend"
 	"go.mozilla.org/pkcs7"
 )
 
@@ -118,4 +119,10 @@ func parseSMIMEPayload(data []byte) (*pkcs7.PKCS7, []byte, error) {
 		return nil, nil, err
 	}
 	return p7, decoded, nil
+}
+
+// isSMIMEMessage reports whether a part is a message that S/MIME encrypted, or
+// put inside its signature.
+func isSMIMEMessage(p backend.Part) bool {
+	return p.Filename == "smime.p7m" || p.MIMEType == "application/pkcs7-mime"
 }
