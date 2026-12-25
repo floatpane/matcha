@@ -1318,6 +1318,12 @@ func (m *Inbox) IsFilterActive() bool {
 	return m != nil && (m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied)
 }
 
+// CancelCloses reports whether the cancel key closes or ends something in the
+// list, rather than leave it.
+func (m *Inbox) CancelCloses() bool {
+	return m.visualMode || m.IsSearchActive() || m.IsFilterActive()
+}
+
 // GetEmailAtIndex returns the email at the given index for the current view
 func (m *Inbox) GetEmailAtIndex(index int) *fetcher.Email {
 	displayEmails := m.displayEmails()

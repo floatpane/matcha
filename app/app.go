@@ -1560,9 +1560,6 @@ func (m *Model) updateParkedViews(msg tea.Msg) tea.Cmd {
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	var cmd tea.Cmd
 	var cmds []tea.Cmd
-	searchWasActive := false
-	filterWasActive := false
-	splitWasOpen := false
 
 	if _, ok := msg.(logEntryMsg); ok {
 		return m, waitForLogEntry(m.logCh)
@@ -1619,23 +1616,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 
 	// Judge the screen before it handles the key: Update may close an
 	// overlay or switch screens.
-	quitScreenOK, cancelScreenOK := true, true
+	quitScreenOK, cancelScreenOK, cancelCloses := true, true, false
 	if _, ok := msg.(tea.KeyPressMsg); ok {
 		quitScreenOK = quitKeyAllowed(m.current)
 		cancelScreenOK = cancelKeyAllowed(m.current)
-	}
-
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && keyMsg.String() == config.Keybinds.Global.Cancel {
-		switch current := m.current.(type) {
-		case *tui.Inbox:
-			searchWasActive = current.IsSearchActive()
-			filterWasActive = current.IsFilterActive()
-		case *tui.FolderInbox:
-			if inbox := current.GetInbox(); inbox != nil {
-				searchWasActive = inbox.IsSearchActive()
-				filterWasActive = inbox.IsFilterActive()
-			}
-			splitWasOpen = current.HasSplitPreview()
+		if screen, ok := m.current.(interface{ CancelCloses() bool }); ok {
+			cancelCloses = screen.CancelCloses()
 		}
 	}
 
@@ -1698,7 +1684,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 					m.current = m.folderInbox
 				}
 			case *tui.FolderInbox, *tui.Inbox, *tui.Login:
-				if searchWasActive || filterWasActive || splitWasOpen {
+				if cancelCloses {
 					return m, tea.Batch(cmds...)
 				}
 				m.shutdownService()
