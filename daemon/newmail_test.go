@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -148,6 +150,69 @@ func TestNewMailThatCannotBeFetchedIsAnnounced(t *testing.T) {
 	d := New(&config.Config{Accounts: []config.Account{testAccount}})
 	d.fetchAndCache("a", "INBOX")
 	expectNotification(t, sent, true)
+}
+
+// TestBurstOfMailIsSyncedTogether: every arriving email used to open its own
+// connection, which can exceed what the server allows.
+func TestBurstOfMailIsSyncedTogether(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	inbox := []fetcher.Email{{UID: 1, AccountID: "a"}}
+	sent := fakeMail(t, &inbox, nil)
+	d := New(&config.Config{Accounts: []config.Account{testAccount}})
+	d.syncAllAccounts(context.Background())
+
+	fake := syncFolderEmails
+	syncing, proceed := make(chan struct{}, 16), make(chan struct{})
+	syncFolderEmails = func(acct *config.Account, folder string) ([]fetcher.Email, error) {
+		syncing <- struct{}{}
+		<-proceed
+		return fake(acct, folder)
+	}
+	inbox = []fetcher.Email{inbox[0], {UID: 2, AccountID: "a"}, {UID: 3, AccountID: "a"}}
+	var arrivals sync.WaitGroup
+	returned := make(chan struct{}, 16)
+	arrive := func() {
+		arrivals.Go(func() {
+			d.fetchAndCache("a", "INBOX")
+			returned <- struct{}{}
+		})
+	}
+	arrive()
+	<-syncing
+	for range 8 {
+		arrive()
+	}
+	// While the first sync runs, one waits behind it and the others leave.
+	for range 7 {
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			t.Fatal("more than one sync waits for its turn")
+		}
+	}
+	close(proceed)
+	arrivals.Wait()
+	if n := 1 + len(syncing); n != 2 {
+		t.Fatalf("%d syncs for 9 emails that arrived together, want 2", n)
+	}
+	expectNotification(t, sent, true)
+	expectNotification(t, sent, false)
+}
+
+// TestGoneClientDoesNotSilenceNotifications: a client that left while its
+// subscription was handled used to stay subscribed for good.
+func TestGoneClientDoesNotSilenceNotifications(t *testing.T) {
+	d := New(&config.Config{Accounts: []config.Account{testAccount}})
+	params, _ := json.Marshal(daemonrpc.SubscribeParams{AccountID: "a", Folder: "INBOX"})
+	client, server := net.Pipe()
+	defer client.Close()
+	gone := daemonrpc.NewConn(server)
+	if _, err := d.handleSubscribe(context.Background(), gone, params); err != nil {
+		t.Fatal(err)
+	}
+	if d.hasSubscriber("a", "INBOX") || len(d.subscriptions) != 0 {
+		t.Fatalf("a client that is not connected is still subscribed: %v", d.subscriptions)
+	}
 }
 
 func TestSyncFolderCountsOnlyMailThatArrived(t *testing.T) {

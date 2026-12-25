@@ -5,7 +5,9 @@ import (
 	"hash/fnv"
 	"io"
 	"log"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
@@ -23,8 +25,9 @@ var (
 // folder's cache cannot tell what is new: the app writes it too, and leaves
 // out mail that is about to be deleted.
 type folderMail struct {
-	mu   sync.Mutex // held while syncing, so syncs of a folder never overlap
-	seen map[uint64]struct{}
+	mu     sync.Mutex  // held while syncing, so syncs of a folder never overlap
+	queued atomic.Bool // set while a sync for new mail waits for its turn
+	seen   map[uint64]struct{}
 }
 
 func (d *Daemon) folderMail(key string) *folderMail {
@@ -57,6 +60,7 @@ func (d *Daemon) syncFolder(acct *config.Account, folder string) (total, arrived
 	f := d.folderMail(subscriptionKey(acct.ID, folder))
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.queued.Store(false)
 
 	if f.seen == nil {
 		cached, _ := config.LoadFolderEmailCache(folder)
@@ -125,12 +129,11 @@ func subscriptionKey(accountID, folder string) string {
 
 func (d *Daemon) hasSubscriber(accountID, folder string) bool {
 	key := subscriptionKey(accountID, folder)
+	clients := d.server.Clients()
 	d.subMu.RLock()
 	defer d.subMu.RUnlock()
-	for _, folders := range d.subscriptions {
-		if _, ok := folders[key]; ok {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(clients, func(conn *daemonrpc.Conn) bool {
+		_, ok := d.subscriptions[conn][key]
+		return ok
+	})
 }

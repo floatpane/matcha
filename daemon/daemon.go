@@ -553,6 +553,11 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 		return
 	}
 
+	// A sync that is still waiting for its turn will find this mail too.
+	if !d.folderMail(subscriptionKey(accountID, folder)).queued.CompareAndSwap(false, true) {
+		return
+	}
+
 	// Syncs incrementally and updates the folder cache.
 	total, arrived, err := d.syncFolder(acct, folder)
 	if err != nil {
