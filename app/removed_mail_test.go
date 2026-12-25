@@ -131,14 +131,8 @@ func TestUndoKeepsWhatChangedMeanwhile(t *testing.T) {
 			}
 			typeText(m, "u")
 			requireListed(t, m, "after the undo", tc.want...)
-			emailstore.WaitForBackgroundWrites()
-			for place, emails := range map[string][]fetcher.Email{
-				"store": m.store.FolderEmails["Trash"],
-				"cache": emailstore.LoadFolderEmailsFromCache("Trash"),
-			} {
-				if len(emails) != len(tc.want) {
-					t.Errorf("the %s holds %d emails after the undo, want %v", place, len(emails), tc.want)
-				}
+			if emails := m.store.FolderEmails["Trash"]; len(emails) != len(tc.want) {
+				t.Errorf("the store holds %d emails after the undo, want %v", len(emails), tc.want)
 			}
 		})
 	}

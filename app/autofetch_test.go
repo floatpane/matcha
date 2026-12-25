@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/tui"
 )
@@ -188,4 +189,16 @@ func TestReturningToAFolderThatCouldNotBeFetched(t *testing.T) {
 		}
 		m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Work", Errors: map[string]error{"a": errors.New("timeout")}})
 	}
+}
+
+// What the daemon has just synced needs no fetch from here.
+func TestAutoFetchLeavesSyncedFoldersAlone(t *testing.T) {
+	m, clock := newAutoFetchModel(t, "INBOX")
+	m.config.Accounts = []config.Account{{ID: "a"}}
+	fake := newFakeService(true)
+	m.service = fake
+	expectAutoFetch(t, m, "idle", "INBOX", "folder list")
+	*clock = clock.Add(5 * time.Minute)
+	daemonSynced(t, m, fake, daemonrpc.SyncCompleteEvent{AccountID: "a", Folder: "INBOX", EmailCount: 1}, mailOf("a", 1, false))
+	expectAutoFetch(t, m, "right after the daemon's sync")
 }

@@ -373,6 +373,38 @@ func TestEnableWhileWritingThenDisableKeepsData(t *testing.T) {
 	}
 }
 
+// A list that was cached in plain text, by a daemon that had not noticed yet
+// that encryption is on, must not stay so because nothing in it has changed.
+func TestUnchangedListIsStillEncrypted(t *testing.T) {
+	freshVault(t)
+	path, err := folderEmailCacheFile("INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func() []byte {
+		t.Helper()
+		if err := SaveFolderEmailCache("INBOX", []CachedEmail{{UID: 1, AccountID: "a", Subject: "secret"}}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	save()
+	if err := getVault().Init("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	encrypted := save()
+	if json.Valid(encrypted) {
+		t.Fatalf("the list is in plain text while encryption is on: %s", encrypted)
+	}
+	if !bytes.Equal(save(), encrypted) { // it would differ, with another nonce
+		t.Error("an unchanged list was encrypted and written again")
+	}
+}
+
 const (
 	testPassword = "correct horse battery"
 	// dataMark is in every file that saveOneOfEach writes.

@@ -269,6 +269,8 @@ type SendFailedEvent struct {
 	Error     string `json:"error"`
 }
 
+// SyncCompleteEvent says that the daemon synced an account's folder and cached
+// its list. EmailCount is the number of emails in it.
 type SyncCompleteEvent struct {
 	AccountID  string `json:"account_id"`
 	Folder     string `json:"folder"`

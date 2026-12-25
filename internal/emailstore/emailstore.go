@@ -13,6 +13,7 @@ import (
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/tui"
 )
 
@@ -70,6 +71,20 @@ type Store struct {
 	// mirrorFolder is the folder Emails and EmailsByAcct mirror, as of the
 	// last SetFolder.
 	mirrorFolder string
+
+	// marks are the emails marked read or unread here, see ApplyMarks.
+	// ponytail: kept until the program ends, about 100 bytes for each email.
+	marks map[markedEmail]mark
+}
+
+type markedEmail struct {
+	folder, accountID string
+	uid               uint32
+}
+
+type mark struct {
+	read bool
+	at   time.Time
 }
 
 type accountFolder struct{ accountID, folder string }
@@ -79,6 +94,7 @@ func NewStore() *Store {
 		Emails:       []fetcher.Email{},
 		EmailsByAcct: make(map[string][]fetcher.Email),
 		FolderEmails: make(map[string][]fetcher.Email),
+		marks:        make(map[markedEmail]mark),
 		Unread:       make(map[string]map[string]int),
 		unreadAt:     make(map[accountFolder]time.Time),
 	}
@@ -259,6 +275,7 @@ func (s *Store) MarkEmailAsUnreadInStores(uid uint32, accountID, folder string) 
 }
 
 func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
+	s.marks[markedEmail{folder, accountID, uid}] = mark{read, time.Now()}
 	if s.mirrorFolder == folder {
 		for i := range s.Emails {
 			if s.Emails[i].UID == uid && s.Emails[i].AccountID == accountID {
@@ -281,7 +298,6 @@ func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
 				return
 			}
 			folderEmails[i].IsRead = read
-			SaveFolderEmailsAsync(folder, folderEmails)
 			if read {
 				s.AddUnread(accountID, folder, -1)
 			} else {
@@ -290,6 +306,40 @@ func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
 			return
 		}
 	}
+}
+
+// ApplyMarks keeps what was marked read or unread here in emails, a list of
+// folder that was asked for at asked, if the server may not have known it then.
+// A mark can be on its way there for as long as its command may run.
+func (s *Store) ApplyMarks(folder string, emails []fetcher.Email, asked time.Time) {
+	for id, m := range s.marks {
+		if id.folder != folder || asked.After(m.at.Add(httpclient.MailActionTimeout)) {
+			continue
+		}
+		for i := range emails {
+			if emails[i].UID == id.uid && emails[i].AccountID == id.accountID {
+				emails[i].IsRead = m.read
+			}
+		}
+	}
+}
+
+// Holds reports whether a folder's list has just these emails of an account,
+// with the same ones read. Nothing else about an email changes, but a server can
+// give its UID to another one.
+func (s *Store) Holds(folder, accountID string, emails []fetcher.Email) bool {
+	known := s.FolderEmails[folder]
+	n := 0
+	for i := range known {
+		if known[i].AccountID != accountID {
+			continue
+		}
+		if n == len(emails) || known[i].UID != emails[n].UID || known[i].IsRead != emails[n].IsRead || known[i].MessageID != emails[n].MessageID {
+			return false
+		}
+		n++
+	}
+	return n == len(emails)
 }
 
 // RemoveEmailsFromStores takes emails off the lists that mirror the folder
@@ -318,7 +368,6 @@ func (s *Store) RemoveFolderEmails(folderName, accountID string, uids []uint32) 
 		}
 	}
 	s.FolderEmails[folderName] = filtered
-	SaveFolderEmailsAsync(folderName, filtered)
 	s.AddUnread(accountID, folderName, -CountUnread(removed)[accountID])
 	return removed
 }
@@ -330,7 +379,6 @@ func (s *Store) RestoreFolderEmails(folderName, accountID string, emails []fetch
 	list := slices.Concat(s.FolderEmails[folderName], emails)
 	SortNewestFirst(list)
 	s.FolderEmails[folderName] = list
-	SaveFolderEmailsAsync(folderName, list)
 	s.AddUnread(accountID, folderName, CountUnread(emails)[accountID])
 	return list
 }
@@ -409,14 +457,11 @@ func MergeFolderFetch(previous, fetched []fetcher.Email, failed map[string]error
 	return merged
 }
 
-// CacheFolderSnapshot persists a folder's email list and prunes the folder's
-// body cache in the background. accountIDs are the configured accounts;
-// accounts in failed are left untouched (their fetch did not tell us which
-// emails still exist). The slice is copied before this returns, so the caller
-// may keep mutating it.
-func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string) {
-	SaveFolderEmailsAsync(folderName, emails)
-
+// PruneFolderBodies drops the cached bodies of emails that emails, a folder's
+// list, no longer holds, in the background. accountIDs are the configured
+// accounts; accounts in failed are left untouched (their fetch did not tell us
+// which emails still exist).
+func PruneFolderBodies(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string) {
 	valid := make(map[string]map[uint32]bool, len(accountIDs))
 	for _, id := range accountIDs {
 		if _, bad := failed[id]; !bad {
@@ -445,8 +490,7 @@ func WaitForBackgroundWrites() {
 	backgroundWrites.Wait()
 }
 
-// folderSaves orders background saves of the same folder list, or of the same
-// account's unread counts: each snapshot gets a sequence number and a save is
+// folderSaves orders background saves of the same account's unread counts: each snapshot gets a sequence number and a save is
 // skipped when a newer snapshot is queued, so a stale snapshot can never
 // overwrite a newer one. writeMu serializes the check-and-write so an older
 // save cannot land after a newer one.
@@ -472,18 +516,6 @@ func saveLatest(key accountFolder, save func()) {
 		folderSaves.Unlock()
 		if latest {
 			save()
-		}
-	})
-}
-
-// SaveFolderEmailsAsync converts emails to their cache form on the calling
-// goroutine (so the caller may keep mutating the slice) and writes them in
-// the background.
-func SaveFolderEmailsAsync(folderName string, emails []fetcher.Email) {
-	cached := EmailsToCache(emails)
-	saveLatest(accountFolder{folder: folderName}, func() {
-		if err := config.SaveFolderEmailCache(folderName, cached); err != nil {
-			log.Printf("Error saving folder email cache for %s: %v", folderName, err)
 		}
 	})
 }

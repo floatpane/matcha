@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -498,6 +499,7 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 		d.stopForEncryption()
 		return
 	}
+	defer debug.FreeOSMemory() // see fetchAndCache
 
 	d.mu.RLock()
 	accounts := make([]config.Account, len(d.config.Accounts))
@@ -613,6 +615,9 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 	if acct == nil {
 		return
 	}
+	// The runtime would keep what the list of a large folder took, 200 MB for
+	// 50,000 emails, for minutes: most of the time until the next sync.
+	defer debug.FreeOSMemory()
 
 	// A sync that is still waiting for its turn will find this mail too.
 	if !d.folderMail(subscriptionKey(accountID, folder)).queued.CompareAndSwap(false, true) {

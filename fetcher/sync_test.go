@@ -113,6 +113,37 @@ func TestSyncDoesNotCacheMailRemovedMeanwhile(t *testing.T) {
 	}
 }
 
+// TestCacheFollowsMarksTheServerTook: the app opens with the cached list next
+// time. A mark that did not reach the server must not get there: no sync would
+// take it back before the next full one.
+func TestCacheFollowsMarksTheServerTook(t *testing.T) {
+	for name, tc := range map[string]struct {
+		srv  *moveServer
+		took bool
+	}{
+		"taken": {&moveServer{}, true},
+		"lost":  {&moveServer{dropAt: "STORE"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testhome.Use(t, t.TempDir())
+			account := startMoveIMAPServer(t, tc.srv)
+			if err := config.SaveFolderEmailCache("INBOX", []config.CachedEmail{{UID: 5, AccountID: account.ID}, {UID: 6, AccountID: account.ID}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := MarkEmailsAsReadInMailbox(t.Context(), account, "INBOX", []uint32{5}); (err == nil) != tc.took {
+				t.Fatalf("setup: %v", err)
+			}
+			cached, err := config.LoadFolderEmailCache("INBOX")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cached[0].IsRead != tc.took || cached[1].IsRead {
+				t.Fatalf("the cache holds %+v, want UID 5 read = %v", cached, tc.took)
+			}
+		})
+	}
+}
+
 // A folder that is deleted and made again numbers its emails from the start,
 // under a new UIDVALIDITY. The cached body of an old email must not be shown
 // for the new one with its UID.

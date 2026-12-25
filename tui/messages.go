@@ -702,8 +702,10 @@ type InboxKeyMsg struct {
 // FolderEmailsFetchedMsg signals that emails from a folder have been fetched.
 type FolderEmailsFetchedMsg struct {
 	Emails     []fetcher.Email
-	AccountID  string
 	FolderName string
+	// AccountID is set if only this account was synced, by the daemon. Emails
+	// say nothing about the others then.
+	AccountID string
 	// Errors holds per-account fetch failures (offline, auth error, ...).
 	// Failed accounts contribute no emails, so callers must keep their
 	// previously known emails and must not persist or prune caches for them.
