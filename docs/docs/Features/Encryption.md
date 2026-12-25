@@ -18,7 +18,7 @@ flowchart TD
     end
 
     subgraph DATA["Protected Local Data"]
-        CFG["~/.config/matcha/config.json"]
+        CFG["~/.config/matcha/config.json, with account passwords"]
         CACHE["Per-folder email cache"]
         FCACHE["folder_cache.json"]
     end
@@ -30,7 +30,6 @@ flowchart TD
     META -->|"derive file keys"| CFG
     META -->|"derive file keys"| CACHE
     META -->|"derive file keys"| FCACHE
-    CFG -->|"account passwords"| KR[(OS Keyring)]
 ```
 
 Encryption is powered by [**go-secretbox**](https://github.com/floatpane/go-secretbox). Full specification and technical details are at [secretbox.floatpane.com](https://secretbox.floatpane.com).
@@ -42,7 +41,9 @@ Encryption is powered by [**go-secretbox**](https://github.com/floatpane/go-secr
 3. Enter a password and confirm it.
 4. Press **Enable Encryption**.
 
-All existing data files will be encrypted immediately. On next launch, matcha will prompt for your password before showing anything.
+All existing data files will be encrypted immediately, and your account passwords move from the OS keyring into the encrypted `config.json`. On next launch, matcha will prompt for your password before showing anything.
+
+If matcha is closed before it has finished, it encrypts the remaining files the next time you unlock it. If a file cannot be written, for example because the disk is full, matcha decrypts everything again and encryption stays off.
 
 ## Unlocking Matcha
 
@@ -57,6 +58,8 @@ Enter your password to decrypt and proceed. If the password is wrong, you'll see
 3. Confirm with **y** when asked **Disable encryption?**
 
 All files will be decrypted back to plain JSON, account passwords will be restored to the OS keyring, and the `secure.meta` file will be removed.
+
+If matcha is closed or cannot write a file before it has finished, encryption stays on. Unlock matcha as usual and disable it again.
 
 ## Important Notes
 
