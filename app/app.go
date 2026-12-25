@@ -107,8 +107,6 @@ const quitSendWait = 15 * time.Second
 // staleWatch marks a direct IDLE connection that must be restarted.
 const staleWatch = "\x00stale"
 
-const maxBodyFetchRetries = 3
-
 // fetchStaleAfter is how long a folder fetch may run before it is taken for
 // hung (a connection can stall without ever failing) and stops holding back
 // new ones.
@@ -223,9 +221,15 @@ type Model struct {
 	quitAfterSend bool
 	quitWaitGen   int
 
-	// Track body fetch retries to prevent infinite loops
-	pendingBodyFetchUID   uint32
-	pendingBodyFetchCount int
+	// opening is the email the loading screen waits for, empty on any other
+	// screen.
+	opening emailRef
+}
+
+// emailRef names an email: a UID is only unique within an account's folder.
+type emailRef struct {
+	uid               uint32
+	accountID, folder string
 }
 
 // idleWatching keeps direct IMAP IDLE connections (no daemon); a seam for
@@ -1399,6 +1403,9 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	previous, paletteOpen, onToast := m.current, m.palette.IsOpen(), m.pointerOnToast()
 	model, cmd := m.update(msg)
+	if _, loading := m.current.(tui.Status); !loading {
+		m.opening = emailRef{}
+	}
 
 	cmds := []tea.Cmd{pre, cmd}
 	switch {
@@ -1701,6 +1708,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		if isCancelKey(msg.String(), cancelScreenOK) {
 			switch m.current.(type) {
+			case tui.Status:
+				if m.opening != (emailRef{}) && m.folderInbox != nil {
+					m.current = m.folderInbox
+				}
 			case *tui.FolderInbox, *tui.Inbox, *tui.Login:
 				if searchWasActive || filterWasActive || splitWasOpen {
 					return m, tea.Batch(cmds...)
@@ -2089,20 +2100,16 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			fetchcmd.FetchPreviewBodyCmd(m.config, msg.UID, msg.AccountID, folderName))
 
 	case tui.PreviewBodyFetchedMsg:
+		previewFolder := cmp.Or(msg.Folder, m.folderName())
 		if msg.Err != nil {
 			log.Printf("preview body fetch error for UID %d: %v", msg.UID, msg.Err)
-			m.pendingBodyFetchUID = 0
-			m.pendingBodyFetchCount = 0
+			if m.folderInbox != nil && previewFolder == m.folderName() {
+				m.folderInbox.Update(msg)
+			}
 			return m, m.showErrorCmd(msg.Err.Error())
 		}
 		if m.folderInbox == nil {
-			m.pendingBodyFetchUID = 0
-			m.pendingBodyFetchCount = 0
 			return m, nil
-		}
-		previewFolder := msg.Folder
-		if previewFolder == "" {
-			previewFolder = m.folderName()
 		}
 		if previewFolder != m.folderName() {
 			// The user switched folders while this loaded: UIDs are per
@@ -2112,26 +2119,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			return m, nil
 		}
-		// If body is empty or whitespace-only, retry the fetch (up to max retries)
-		if strings.TrimSpace(msg.Body) == "" {
-			if m.pendingBodyFetchUID == msg.UID && m.pendingBodyFetchCount >= maxBodyFetchRetries {
-				log.Printf("preview body still empty after %d retries for UID %d, showing error", maxBodyFetchRetries, msg.UID)
-				m.pendingBodyFetchUID = 0
-				m.pendingBodyFetchCount = 0
-				return m, m.showErrorCmd("Email body could not be loaded after multiple attempts")
-			}
-			m.pendingBodyFetchUID = msg.UID
-			m.pendingBodyFetchCount++
-			log.Printf("preview body empty for UID %d, retrying fetch (%d/%d)", msg.UID, m.pendingBodyFetchCount, maxBodyFetchRetries)
-			return m, tea.Batch(
-				m.current.Init(),
-				fetchcmd.FetchPreviewBodyCmd(m.config, msg.UID, msg.AccountID, previewFolder),
-			)
-		}
-		// Reset retry counter on successful fetch
-		m.pendingBodyFetchUID = 0
-		m.pendingBodyFetchCount = 0
-		// Cache the valid body
 		m.cacheEmailBody(previewFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
 		m.current, cmd = m.current.Update(msg)
 		return m, cmd
@@ -2614,6 +2601,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			})...)
 		}
 		m.current = tui.NewStatus("Fetching email content...")
+		m.opening = emailRef{msg.UID, msg.AccountID, folderName}
 		m.updateCurrentWindowSize()
 		bodyCmd := m.cachedBodyCmd(folderName, msg.UID, msg.AccountID,
 			func(cached *config.CachedEmailBody, attachments []fetcher.Attachment) tea.Msg {
@@ -2641,44 +2629,24 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.showErrorCmd(msg.Err.Error())
 
 	case tui.EmailBodyFetchedMsg:
+		bodyFolder := cmp.Or(msg.Folder, m.folderName())
+		// The user may have left the loading screen, and opened another email.
+		awaited := m.opening == emailRef{msg.UID, msg.AccountID, bodyFolder}
 		if msg.Err != nil {
 			log.Printf("could not fetch email body: %v", msg.Err)
-			m.pendingBodyFetchUID = 0
-			m.pendingBodyFetchCount = 0
+			if !awaited {
+				return m, nil
+			}
 			if m.folderInbox != nil {
 				m.current = m.folderInbox
 			}
 			return m, m.showErrorCmd(msg.Err.Error())
 		}
-		bodyFolder := msg.Folder
-		if bodyFolder == "" {
-			bodyFolder = m.folderName()
-		}
-		// If body is empty or whitespace-only, retry the fetch instead of showing incomplete content
-		if strings.TrimSpace(msg.Body) == "" {
-			if m.pendingBodyFetchUID == msg.UID && m.pendingBodyFetchCount >= maxBodyFetchRetries {
-				log.Printf("email body still empty after %d retries for UID %d, showing error", maxBodyFetchRetries, msg.UID)
-				m.pendingBodyFetchUID = 0
-				m.pendingBodyFetchCount = 0
-				if m.folderInbox != nil {
-					m.current = m.folderInbox
-				}
-				return m, m.showErrorCmd("Email body could not be loaded after multiple attempts")
-			}
-			m.pendingBodyFetchUID = msg.UID
-			m.pendingBodyFetchCount++
-			log.Printf("email body empty for UID %d, retrying fetch (%d/%d)", msg.UID, m.pendingBodyFetchCount, maxBodyFetchRetries)
-			m.current = tui.NewStatus("Fetching email content...")
-			m.updateCurrentWindowSize()
-			return m, tea.Batch(
-				append(m.pluginFlagCmds(), m.current.Init(), fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, bodyFolder, msg.Mailbox), m.pluginNotifyCmd())...,
-			)
-		}
-		// Reset retry counter on successful fetch
-		m.pendingBodyFetchUID = 0
-		m.pendingBodyFetchCount = 0
-		m.store.UpdateEmailBodyByUID(msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
 		m.cacheEmailBody(bodyFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
+		if !awaited {
+			return m, nil
+		}
+		m.store.UpdateEmailBodyByUID(msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
 		email := m.store.GetEmailByUIDAndAccount(msg.UID, msg.AccountID)
 		if email == nil {
 			if m.folderInbox != nil {

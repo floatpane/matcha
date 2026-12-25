@@ -46,7 +46,7 @@ The email reader shows, from the top:
 
 - **Header**: the subject, the sender and the recipients, then the date and how long ago it was. Badges after the date show the [S/MIME](/Features/SMIME) or [PGP](/Features/PGP) status (such as `✅ PGP verified` or `⚠ PGP unverified`), a git patch (`📮 patch`) and the number of attachments (`📎 2`).
 - **Calendar invite**: a [calendar invite](/Features/CALENDAR) appears as a card with the event's details and the keys that answer it.
-- **Body**: the message itself, with a scrollbar at the right edge when it is longer than the screen.
+- **Body**: the message itself, with a scrollbar at the right edge when it is longer than the screen. An email without any text, such as a scan sent as a PDF, says `(no text)`.
 - **Attachments**: press `tab` to move into the list and `enter` to download one.
 - **Help bar**: the keys for this email, such as `r: reply` and `d: delete`, on up to two rows.
 

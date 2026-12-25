@@ -65,7 +65,7 @@ Visual mode allows you to select multiple emails and perform batch operations, s
 - `d` - Delete email
 - `a` - Archive email
 - `Tab` - Focus attachments
-- `Esc` - Back to inbox
+- `Esc` - Back to inbox (also while the email is loading)
 - `i` - Toggle images
 
 ### Attachment View (when focused)

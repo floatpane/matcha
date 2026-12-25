@@ -1059,6 +1059,7 @@ func TestOpenedEmailsLoadRemoteImagesWhenChosen(t *testing.T) {
 		_, cmd := m.Update(tui.OpenFullscreenFromSplitMsg{})
 		fullScreen("from the preview", cmd)
 		m.store.SetFolder("INBOX", []fetcher.Email{email})
+		m.Update(tui.ViewEmailMsg{UID: 1, AccountID: "a"})
 		_, cmd = m.Update(tui.EmailBodyFetchedMsg{UID: 1, AccountID: "a", Body: remoteImageTestBody, BodyMIMEType: "text/html", Folder: "INBOX"})
 		fullScreen("on its own", cmd)
 

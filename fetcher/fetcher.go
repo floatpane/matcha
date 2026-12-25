@@ -795,10 +795,15 @@ func FetchMailboxEmails(account *config.Account, mailbox string, limit, offset u
 	return fetchIMAPEmails(account, mailbox, limit, offset)
 }
 
+// errTextNotSent is returned when the server lists a text for an email but
+// does not send it.
+var errTextNotSent = errors.New("the server did not send the text of this email")
+
 // FetchEmailBodyFromMailbox returns the chosen body, its MIME type
 // (mimeTextHTML or mimeTextPlain; empty if it could not be resolved), the
 // parsed attachments, and any error. The MIME type lets the renderer
-// skip the markdown→HTML pre-pass for already-HTML bodies.
+// skip the markdown→HTML pre-pass for already-HTML bodies. A body that is
+// empty without an error means that the email has no text.
 //
 // Message parsing runs on untrusted input, so a panic anywhere below
 // (MIME, S/MIME, PGP decoders) is converted into an error instead of
@@ -810,7 +815,15 @@ func FetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			err = fmt.Errorf("could not parse message %d: %v", uid, r)
 		}
 	}()
-	return fetchEmailBodyFromMailbox(account, mailbox, uid)
+	// An email without a text is not suspicious, but one whose text is listed
+	// and does not come is: the server may send it when asked again.
+	for range 3 {
+		body, mimeType, atts, err = fetchEmailBodyFromMailbox(account, mailbox, uid)
+		if !errors.Is(err, errTextNotSent) {
+			break
+		}
+	}
+	return body, mimeType, atts, err
 }
 
 func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32) (string, string, []Attachment, error) { //nolint:gocyclo
@@ -1385,16 +1398,18 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	}
 
 	// Walk the body structure tree
+	partSizes := make(map[string]uint32)
 	msg.BodyStructure.Walk(func(path []int, part imap.BodyStructure) bool {
 		if sp, ok := part.(*imap.BodyStructureSinglePart); ok {
 			partID := formatPartPath(path)
+			partSizes[partID] = sp.Size
 			checkPart(sp, partID)
 		}
 		return true
 	})
 
 	// If we hijacked and decrypted the body, return it immediately
-	if extractedBody != "" {
+	if extractedBodyMIMEType != "" {
 		return extractedBody, extractedBodyMIMEType, attachments, nil
 	}
 
@@ -1443,6 +1458,10 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		msgs, err := fetchCmd.Collect()
 		if err != nil {
 			return "", "", nil, err
+		}
+		// The email would look as if it had no text.
+		if partSizes[textPartID] > 0 && (len(msgs) == 0 || len(msgs[0].FindBodySection(section)) == 0) {
+			return "", "", nil, errTextNotSent
 		}
 
 		if len(msgs) > 0 {
