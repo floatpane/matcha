@@ -118,6 +118,7 @@ func main() {
 	plugins.CallHook(plugin.HookShutdown)
 	plugins.Close()
 	config.FlushEmailBodyCache()
+	fetcher.CloseConnections()
 	fetcher.CloseDebugFiles()
 }
 

@@ -119,8 +119,8 @@ func TestWaitingActionReturnsWhenItsContextExpires(t *testing.T) {
 	srv.commands(t)
 
 	select {
-	case accountSlot(account) <- struct{}{}:
-		<-accountSlot(account)
+	case poolOf(account).actions <- struct{}{}:
+		<-poolOf(account).actions
 	default:
 		t.Fatal("lock not released after the holder returned")
 	}

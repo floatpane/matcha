@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
@@ -30,12 +31,28 @@ type moveServer struct {
 	// connections that were inside a SELECT at the same moment.
 	selectDelay time.Duration
 
+	// maxLogins, if set, is how many logged-in connections the server allows.
+	maxLogins int
+	// answer, if set, can replace the answer to a command, given the number of
+	// the connection, which counts from 1. TAG stands for the command's tag.
+	answer func(conn int, cmd string) string
+
 	mu      sync.Mutex
 	cmds    []string
+	connOf  []int // the connection of each command
 	conns   sync.WaitGroup
+	open    map[int]net.Conn
+	logins  int
 	busy    int
 	maxBusy int
 }
+
+// Results of moveServer.answer other than an answer.
+const (
+	usual   = ""
+	silence = "silence"
+	hangUp  = "hang up"
+)
 
 func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
 	t.Helper()
@@ -51,16 +68,23 @@ func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
 	})
 
 	cert := newTestTLSCertificate(t)
+	srv.open = map[int]net.Conn{}
 	go func() {
-		for {
+		for n := 1; ; n++ {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
 			srv.conns.Add(1)
+			srv.mu.Lock()
+			srv.open[n] = conn
+			srv.mu.Unlock()
 			go func() {
 				defer srv.conns.Done()
-				srv.serve(conn, cert)
+				srv.serve(conn, n, cert)
+				srv.mu.Lock()
+				delete(srv.open, n)
+				srv.mu.Unlock()
 			}()
 		}
 	}()
@@ -80,10 +104,12 @@ func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
 	}
 }
 
-// commands returns the commands received once every connection has closed,
-// so commands the client pipelined before closing are included.
+// commands closes the kept connections and returns the commands received once
+// every connection has closed, so commands the client pipelined before closing
+// are included.
 func (s *moveServer) commands(t *testing.T) []string {
 	t.Helper()
+	CloseConnections()
 	done := make(chan struct{})
 	go func() {
 		s.conns.Wait()
@@ -127,9 +153,17 @@ func (s *moveServer) mutations(t *testing.T) []string {
 	return out
 }
 
-func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
+func (s *moveServer) serve(conn net.Conn, n int, cert tls.Certificate) {
 	defer conn.Close()
 
+	loggedIn := false
+	defer func() {
+		if loggedIn {
+			s.mu.Lock()
+			s.logins--
+			s.mu.Unlock()
+		}
+	}()
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
 	write := func(format string, args ...any) {
@@ -151,6 +185,7 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 		}
 		s.mu.Lock()
 		s.cmds = append(s.cmds, cmd)
+		s.connOf = append(s.connOf, n)
 		s.mu.Unlock()
 
 		verb := fields[0]
@@ -161,7 +196,39 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 			(s.hangReads && (verb == "LIST" || verb == "SELECT")) {
 			continue
 		}
+		if verb == "APPEND" {
+			var size int
+			fmt.Sscanf(cmd[strings.LastIndex(cmd, "{"):], "{%d}", &size)
+			write("+ go ahead")
+			if _, err := io.CopyN(io.Discard, reader, int64(size)+2); err != nil {
+				return
+			}
+		}
+		if s.answer != nil {
+			switch answer := s.answer(n, cmd); answer {
+			case usual:
+			case silence:
+				continue
+			case hangUp:
+				return
+			default:
+				write("%s", strings.ReplaceAll(answer, "TAG", tag))
+				continue
+			}
+		}
 		switch verb {
+		case "LOGIN":
+			s.mu.Lock()
+			loggedIn = s.maxLogins == 0 || s.logins < s.maxLogins
+			if loggedIn {
+				s.logins++
+			}
+			s.mu.Unlock()
+			if !loggedIn {
+				write("%s NO [LIMIT] too many connections", tag)
+				continue
+			}
+			write("%s OK LOGIN completed", tag)
 		case "CAPABILITY":
 			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS %s", s.caps)
 			write("%s OK CAPABILITY completed", tag)

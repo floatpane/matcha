@@ -72,23 +72,13 @@ func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
 }
 
 func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev config.FolderSyncState, hasPrev bool) ([]Email, config.FolderSyncState, error) {
-	c, err := connect(account)
+	c, sel, err := openMailbox(account, mailbox, &imap.SelectOptions{CondStore: true})
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
 	}
-	defer func() { _ = c.Close() }()
+	defer c.Close() //nolint:errcheck
 
 	caps := c.Caps()
-	condStore := caps.Has(imap.CapCondStore)
-	var selectOpts *imap.SelectOptions
-	if condStore {
-		selectOpts = &imap.SelectOptions{CondStore: true}
-	}
-	sel, err := c.Select(mailbox, selectOpts).Wait()
-	if err != nil {
-		return nil, config.FolderSyncState{}, err
-	}
-
 	now := syncNow()
 	state := config.FolderSyncState{
 		UIDValidity:   sel.UIDValidity,
@@ -97,11 +87,12 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 		FullAt:        prev.FullAt,
 	}
 
-	if needsFullSync(prev, hasPrev, sel, condStore, state.Filter, now) {
-		emails, skipped, err := fetchSelectedEmails(&c, account, mailbox, sel.NumMessages, 0, 0)
+	if needsFullSync(prev, hasPrev, sel, caps.Has(imap.CapCondStore), state.Filter, now) {
+		emails, skipped, err := fetchSelectedEmails(c, account, mailbox, sel.NumMessages, 0, 0)
 		if err != nil {
 			return nil, config.FolderSyncState{}, err
 		}
+		c.keep()
 		state.Skipped = skipped
 		state.FullAt = now
 		return emails, state, nil
@@ -145,16 +136,17 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 	// connection that has no CONDSTORE select.
 	var readFlags map[uint32]bool
 	if sel.HighestModSeq > prev.HighestModSeq {
-		readFlags, err = fetchChangedReadFlags(c, prev.HighestModSeq)
+		readFlags, err = fetchChangedReadFlags(c.Client, prev.HighestModSeq)
 		if err != nil {
 			return nil, config.FolderSyncState{}, err
 		}
 	}
 
-	fresh, skipped, err := fetchEmailsByUID(&c, account, mailbox, newUIDs)
+	fresh, skipped, err := fetchEmailsByUID(c, account, mailbox, newUIDs)
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
 	}
+	c.keep()
 	state.Skipped = append(state.Skipped, skipped...)
 
 	return mergeSync(known, present, readFlags, fresh), state, nil
@@ -179,16 +171,16 @@ func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectDa
 }
 
 // fetchEmailsByUID fetches headers of the given UIDs in chunks.
-func fetchEmailsByUID(c **imapclient.Client, account *config.Account, mailbox string, uids []uint32) ([]Email, []uint32, error) {
+func fetchEmailsByUID(c *imapConn, account *config.Account, mailbox string, uids []uint32) ([]Email, []uint32, error) {
 	if len(uids) == 0 {
 		return nil, nil, nil
 	}
-	filter := newHeaderFilter(*c, account, mailbox)
+	filter := newHeaderFilter(c.Client, account, mailbox)
 	var emails []Email
 	var skipped []uint32
 	for start := 0; start < len(uids); start += syncChunkSize {
 		chunk := uids[start:min(start+syncChunkSize, len(uids))]
-		msgs, err := fetchEnvelopes(c, account, mailbox, uidsToUIDSet(chunk), filter.fetchOptions())
+		msgs, err := fetchEnvelopes(c, mailbox, uidsToUIDSet(chunk), filter.fetchOptions())
 		if err != nil {
 			return nil, nil, err
 		}

@@ -234,6 +234,7 @@ func (d *Daemon) ReloadConfig() error {
 			log.Printf("daemon: error closing provider %s: %v", id, err)
 		}
 	}
+	fetcher.CloseConnections()
 
 	// Reinitialize providers for new/changed accounts.
 	d.initProviders()

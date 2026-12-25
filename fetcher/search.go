@@ -25,15 +25,11 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		return backendEmailsToFetcher(emails), nil
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, folder, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
-
-	if _, err := c.Select(folder, nil).Wait(); err != nil {
-		return nil, err
-	}
+	defer c.Close() //nolint:errcheck
 
 	criteria := buildSearchCriteria(query)
 	options := (*imap.SearchOptions)(nil)
@@ -51,6 +47,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 
 	uids := searchData.AllUIDs()
 	if len(uids) == 0 {
+		c.keep()
 		return []Email{}, nil
 	}
 
@@ -66,7 +63,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		uidSet.AddNum(uid)
 	}
 
-	msgs, err := fetchEnvelopes(&c, account, folder, uidSet, &imap.FetchOptions{
+	msgs, err := fetchEnvelopes(c, folder, uidSet, &imap.FetchOptions{
 		Envelope: true,
 		UID:      true,
 		Flags:    true,
@@ -74,6 +71,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 	if err != nil {
 		return nil, fmt.Errorf("imap search fetch: %w", err)
 	}
+	c.keep()
 
 	emails := make([]Email, 0, len(msgs))
 	for _, msg := range msgs {
