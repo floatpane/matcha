@@ -782,6 +782,7 @@ func TestEmailViewRedrawsWhenTheImageProtocolChanges(t *testing.T) {
 	t.Setenv("TERM", "xterm-kitty")
 	email := fetcher.Email{Body: `<p>hi</p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==">`, BodyMIMEType: "text/html"}
 	ev := NewEmailView(email, 0, 80, 24, MailboxInbox, false)
+	ev.Update(ev.Init()())
 	if !ev.showImages || len(ev.imagePlacements) != 1 {
 		t.Fatalf("setup: showImages=%v placements=%d", ev.showImages, len(ev.imagePlacements))
 	}

@@ -1,24 +1,26 @@
 package tui
 
 import (
-	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	calendar "github.com/floatpane/go-icalendar"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/cells"
 	"github.com/floatpane/matcha/view"
 )
 
-// remoteImageRequestID numbers remote image loads, so a view only takes the
-// result of the load it asked for last.
-var remoteImageRequestID atomic.Uint64
+// imageRequestID numbers image loads, so a view only takes the result of the
+// load it asked for last.
+var imageRequestID atomic.Uint64
 
 type remoteImagesLoadedMsg struct {
 	requestID uint64
@@ -30,13 +32,23 @@ type remoteImagesLoadedMsg struct {
 	userRequested bool
 }
 
-// IsRemoteImagesResult reports whether msg is the result of a remote image
-// load. A view takes only the result of the load it started last, so the
-// app can hand it to the views it keeps off screen as well (one behind a
-// file picker): one that missed it would wait for it forever.
-func IsRemoteImagesResult(msg tea.Msg) bool {
-	_, ok := msg.(remoteImagesLoadedMsg)
-	return ok
+// inlineImagesDrawnMsg brings the body with its embedded images (see
+// EmailView.drawInlineImagesCmd).
+type inlineImagesDrawnMsg struct {
+	requestID uint64
+	body      *view.RenderedBody
+}
+
+// IsImagesResult reports whether msg is the result of an image load. A view
+// takes only the result of the load it started last, so the app can hand it to
+// the views it keeps off screen as well (one behind a file picker): one that
+// missed it would wait for it forever.
+func IsImagesResult(msg tea.Msg) bool {
+	switch msg.(type) {
+	case remoteImagesLoadedMsg, inlineImagesDrawnMsg:
+		return true
+	}
+	return false
 }
 
 // LoadRemoteImagesMsg asks the email on screen (full screen or in the split
@@ -80,6 +92,14 @@ type EmailView struct {
 	remoteBody          *view.RenderedBody
 	remoteFailed        []string // remote image URLs the last load could not show
 	remoteImageCount    int      // remote images the body refers to
+	// inlineBody is the body as the load numbered inlineLoadID last drew it
+	// with its embedded images; inlineLoading is set while one runs, and
+	// inlineMissing while the body on screen has images that inlineBody lacks
+	// in their size.
+	inlineBody          *view.RenderedBody
+	inlineLoadID        uint64
+	inlineLoading       bool
+	inlineMissing       bool
 	links               []string // the body's web links (see bodyLinks)
 	renderedProtocol    view.ImageProtocol
 	resizedWhileLoading bool // the loading images were sized for an old viewport
@@ -95,6 +115,7 @@ type EmailView struct {
 	hasCalendarInvite   bool
 	calendarEvent       *calendar.Event
 	originalICSData     []byte
+	calendarFiles       []fetcher.Attachment // the .ics files, which email.Attachments leaves out
 	isPreviewMode       bool
 	columnOffset        int // screen column of the view's left edge (split panes)
 	rowOffset           int // screen row of the view's top edge (split panes)
@@ -151,7 +172,7 @@ func newEmailView(email fetcher.Email, emailIndex int, mailbox MailboxKind, disa
 	isPGP := false
 	pgpTrusted := false
 	isPGPEncrypted := false
-	var filteredAtts []fetcher.Attachment
+	var filteredAtts, calendarFiles []fetcher.Attachment
 	var calendarEvent *calendar.Event
 	var originalICSData []byte
 
@@ -187,6 +208,7 @@ func newEmailView(email fetcher.Email, emailIndex int, mailbox MailboxKind, disa
 				}
 			}
 			// Don't show .ics in regular attachment list
+			calendarFiles = append(calendarFiles, att)
 		} else {
 			filteredAtts = append(filteredAtts, att)
 		}
@@ -213,8 +235,10 @@ func newEmailView(email fetcher.Email, emailIndex int, mailbox MailboxKind, disa
 		hasCalendarInvite: calendarEvent != nil,
 		calendarEvent:     calendarEvent,
 		originalICSData:   originalICSData,
+		calendarFiles:     calendarFiles,
 		isPatch:           patchInfo != nil,
 		patchInfo:         patchInfo,
+		inlineBody:        &view.RenderedBody{},
 	}
 	return m
 }
@@ -291,11 +315,36 @@ func (m *EmailView) SetSize(width, height int) {
 	m.setSize(width, height)
 }
 
-// Init starts loading the email's remote images when the user chose to
-// load them without asking (see SetAutoLoadRemoteImages).
+// Init starts drawing the email's embedded images, and loading its remote
+// images when the user chose to load them without asking (see
+// SetAutoLoadRemoteImages).
 func (m *EmailView) Init() tea.Cmd {
-	return m.autoLoadRemoteImagesCmd()
+	return tea.Batch(m.drawInlineImagesCmd(), m.autoLoadRemoteImagesCmd())
 }
+
+// drawInlineImagesCmd renders the body with its embedded images in the
+// background if some are missing on screen: a photo takes a good part of a
+// second. One render runs at a time, so a resize does not start one for each
+// of its steps: the next starts when its result comes in (see Update).
+func (m *EmailView) drawInlineImagesCmd() tea.Cmd {
+	if !m.inlineMissing || m.inlineLoading {
+		return nil
+	}
+	m.inlineLoading = true
+	m.inlineLoadID = imageRequestID.Add(1)
+	body, mimeType, inline := m.email.Body, m.email.BodyMIMEType, inlineImagesFromAttachments(m.email.Attachments)
+	id, bounds := m.inlineLoadID, m.imageBounds()
+	return func() tea.Msg {
+		rendered, err := view.RenderBody(body, mimeType, inline, H1Style, H2Style, BodyStyle, view.RenderOptions{Bounds: bounds})
+		if err != nil {
+			return nil // unreachable: the body on screen came from the same HTML
+		}
+		return inlineImagesDrawnMsg{requestID: id, body: rendered}
+	}
+}
+
+// TakesText implements TextTaker.
+func (m *EmailView) TakesText() bool { return false }
 
 // handleComposeAction checks if the key matches reply, reply-all, or forward
 // and returns the corresponding message. Returns false if no match.
@@ -303,16 +352,24 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	kb := config.Keybinds
 	switch key {
 	case kb.Email.Reply:
-		return ReplyToEmailMsg{Email: m.email}, true
+		return ReplyToEmailMsg{Email: m.email, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	case kb.Email.ReplyAll:
-		return ReplyAllEmailMsg{Email: m.email}, true
+		return ReplyAllEmailMsg{Email: m.email, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	case kb.Email.Forward:
-		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
+		email := m.email
+		email.Attachments = slices.Concat(email.Attachments, m.calendarFiles)
+		return ForwardEmailMsg{Email: email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	}
 	return nil, false
 }
 
+// Update handles msg, and draws the embedded images that are missing after it.
 func (m *EmailView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	model, cmd := m.update(msg)
+	return model, tea.Batch(cmd, m.drawInlineImagesCmd())
+}
+
+func (m *EmailView) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 
 	switch msg := msg.(type) {
@@ -352,6 +409,13 @@ func (m *EmailView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.redrawForImageProtocol(), m.autoLoadRemoteImagesCmd())
 	case remoteImagesLoadedMsg:
 		return m, m.remoteImagesLoaded(msg)
+	case inlineImagesDrawnMsg:
+		if msg.requestID == m.inlineLoadID {
+			m.inlineLoading, m.inlineBody = false, msg.body
+			m.regenerateBody()
+			m.syncLayout()
+		}
+		return m, nil
 	}
 
 	m.viewport, cmd = m.viewport.Update(msg)
@@ -487,7 +551,7 @@ func (m *EmailView) autoLoadRemoteImagesCmd() tea.Cmd {
 func (m *EmailView) loadRemoteImagesCmd(userRequested bool) tea.Cmd {
 	m.remoteImagesLoading = true
 	m.resizedWhileLoading = false
-	m.remoteLoadID = remoteImageRequestID.Add(1)
+	m.remoteLoadID = imageRequestID.Add(1)
 	body, mimeType := m.email.Body, m.email.BodyMIMEType
 	inline := inlineImagesFromAttachments(m.email.Attachments)
 	requestID := m.remoteLoadID
@@ -716,7 +780,8 @@ func (m *EmailView) imageBounds() view.ImageBounds {
 }
 
 // renderedBody returns the processed body, using the downloaded remote images
-// when the user opted in. Ordinary updates never touch the network.
+// when the user opted in. Ordinary updates never touch the network, nor decode
+// images: the embedded ones come from inlineBody.
 func (m *EmailView) renderedBody() *view.RenderedBody {
 	if m.showImages && m.showRemoteImages && m.remoteBody != nil {
 		return m.remoteBody
@@ -725,6 +790,7 @@ func (m *EmailView) renderedBody() *view.RenderedBody {
 	rendered, err := view.RenderBody(m.email.Body, m.email.BodyMIMEType, inlineImages, H1Style, H2Style, BodyStyle, view.RenderOptions{
 		DisableImages: !m.showImages,
 		Bounds:        m.imageBounds(),
+		Drawn:         m.inlineBody,
 	})
 	if err != nil {
 		return &view.RenderedBody{Text: fmt.Sprintf("Error rendering body: %v", err)}
@@ -737,6 +803,7 @@ func (m *EmailView) renderedBody() *view.RenderedBody {
 // the final line layout.
 func (m *EmailView) regenerateBody() {
 	width := m.viewport.Width()
+	m.inlineMissing = false
 	if m.isPatch {
 		if patchBody, ok := view.RenderPatchBody(m.email.Body, m.email.BodyMIMEType, m.email.Subject, m.email.From, width); ok {
 			m.imagePlacements = nil
@@ -749,7 +816,11 @@ func (m *EmailView) regenerateBody() {
 	rendered := m.renderedBody()
 	m.renderedProtocol = view.ActiveImageProtocol()
 	m.remoteImageCount = rendered.RemoteImages
+	m.inlineMissing = rendered.ImagesMissing
 	body := applyBodyTransform(rendered.Text, m.email)
+	if strings.TrimSpace(body) == "" {
+		body = emailViewStyles.faint.Render(t("email_view.no_text"))
+	}
 	m.links = bodyLinks(body)
 	wrapped := wrapBodyToWidth(body, width)
 	text, placements := rendered.Finalize(wrapped)
@@ -895,16 +966,37 @@ func inlineImagesFromAttachments(atts []fetcher.Attachment) []view.InlineImage {
 		if !att.Inline || len(att.Data) == 0 || att.ContentID == "" {
 			continue
 		}
-		imgs = append(imgs, view.InlineImage{
-			CID:    att.ContentID,
-			Base64: base64.StdEncoding.EncodeToString(att.Data),
-		})
+		imgs = append(imgs, view.InlineImage{CID: att.ContentID, Data: att.Data})
 	}
 	return imgs
 }
 
+// wrapBodyToWidth renders the body with BodyStyle in the given width. Only
+// the lines that are too long go through lipgloss: it reads the whole text
+// many times over, which takes long for a long body.
 func wrapBodyToWidth(body string, width int) string {
-	return BodyStyle.Width(width).Render(body)
+	var rows []string
+	var widths []int
+	widest := width
+	for line := range strings.SplitSeq(strings.ReplaceAll(body, "\t", "    "), "\n") {
+		w, plain := cells.Measure(line)
+		if !plain {
+			return BodyStyle.Width(width).Render(body)
+		}
+		if w <= width {
+			rows, widths = append(rows, line), append(widths, w)
+			continue
+		}
+		for row := range strings.SplitSeq(lipgloss.Wrap(line, width, ""), "\n") {
+			w, _ := cells.Measure(row)
+			widest = max(widest, w)
+			rows, widths = append(rows, row), append(widths, w)
+		}
+	}
+	for i, w := range widths {
+		rows[i] += strings.Repeat(" ", widest-w)
+	}
+	return strings.Join(rows, "\n")
 }
 
 // GetEmail returns the email being viewed

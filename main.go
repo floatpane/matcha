@@ -1,20 +1,26 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	matchaCli "github.com/floatpane/matcha/cli"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/i18n"
 	_ "github.com/floatpane/matcha/i18n/languages" // register locale metadata (plural rules, names)
@@ -44,6 +50,7 @@ func main() {
 	termimage.MaybeRunWorker()
 
 	updater.SetVersion(version)
+	daemonrpc.Build = build()
 
 	args, level, showLogPanel := cliutil.ParseGlobalFlags(os.Args)
 	os.Args = args
@@ -68,10 +75,9 @@ func main() {
 	if err := config.MigrateCacheFiles(); err != nil {
 		log.Printf("warning: cache migration failed: %v", err)
 	}
+	go config.RemoveOldCacheFiles() // they can be large
 
-	if err := i18n.Init("en"); err != nil {
-		log.Printf("Failed to initialize i18n: %v", err)
-	}
+	initLanguage()
 
 	mailtoURL := parseMailto(os.Args)
 	cfg := loadConfigAndSetup()
@@ -101,14 +107,19 @@ func main() {
 	// UI goroutine, rather than on the first email with images.
 	go view.PrimeImageDetection()
 
-	p := tea.NewProgram(initialModel)
-	if _, err := p.Run(); err != nil {
+	// Closing the terminal window sends SIGHUP, which would kill matcha on the
+	// spot. Bubble Tea handles SIGINT and SIGTERM itself.
+	hangup, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
+	defer stop()
+	_, err := tea.NewProgram(initialModel, tea.WithContext(hangup)).Run()
+	initialModel.Finish()
+	if err != nil && hangup.Err() == nil {
 		plugins.Close()
 		if errors.Is(err, tea.ErrProgramPanic) {
 			// Bubble Tea may still be printing the panic report from the
 			// goroutine that panicked; let it finish.
 			time.Sleep(200 * time.Millisecond)
-			fmt.Fprintf(os.Stderr, "\nmatcha crashed. The details are in %s; please include them in a bug report.\n", logFilePath())
+			fmt.Fprintf(os.Stderr, "\nmatcha crashed. The details are in %s; please include them in a bug report.\n", logging.FilePath(logFileName))
 		} else {
 			fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v\n", err)
 		}
@@ -117,7 +128,7 @@ func main() {
 
 	plugins.CallHook(plugin.HookShutdown)
 	plugins.Close()
-	config.FlushEmailBodyCache()
+	fetcher.CloseConnections()
 	fetcher.CloseDebugFiles()
 }
 
@@ -134,6 +145,7 @@ func runSubcommand(args []string) {
 		printVersion()
 		cliutil.Exit(0)
 	case "update":
+		refuseArguments(args)
 		if err := updater.RunUpdateCLI(); err != nil {
 			fmt.Fprintf(os.Stderr, "update failed: %v\n", err)
 			cliutil.Exit(1)
@@ -181,12 +193,14 @@ func runSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	case "setup-mailto":
+		refuseArguments(args)
 		if err := matchaCli.SetupMailto(); err != nil {
 			fmt.Fprintf(os.Stderr, "setup-mailto failed: %v\n", err)
 			cliutil.Exit(1)
 		}
 		cliutil.Exit(0)
 	case "setup-protocol":
+		refuseArguments(args)
 		if err := matchaCli.SetupProtocolHandler(); err != nil {
 			fmt.Fprintf(os.Stderr, "setup-protocol failed: %v\n", err)
 			cliutil.Exit(1)
@@ -199,8 +213,9 @@ func runSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	case "marketplace":
+		refuseArguments(args)
 		_, _ = setupLogging(false)
-		if cfg, err := config.LoadConfig(); err == nil {
+		if cfg, err := config.LoadConfigWithoutPasswords(); err == nil {
 			config.MouseEnabled = cfg.MouseEnabled
 			if cfg.Theme != "" {
 				theme.SetTheme(cfg.Theme)
@@ -217,6 +232,15 @@ func runSubcommand(args []string) {
 		cliutil.Exit(0)
 	default:
 		runMailSubcommand(args)
+	}
+}
+
+// refuseArguments exits if a command that takes no arguments got some, so that
+// `matcha update --help` does not start an update.
+func refuseArguments(args []string) {
+	if len(args) > 2 {
+		fmt.Fprintf(os.Stderr, "matcha %s takes no arguments\n", args[1])
+		cliutil.Exit(1)
 	}
 }
 
@@ -242,6 +266,10 @@ func runMailSubcommand(args []string) {
 		}
 		cliutil.Exit(0)
 	}
+	if !strings.HasPrefix(strings.ToLower(args[1]), "mailto:") {
+		fmt.Fprintf(os.Stderr, "unknown command %q, see matcha help\n", args[1])
+		cliutil.Exit(1)
+	}
 }
 
 func handleContactsSubcommand(args []string) {
@@ -261,6 +289,8 @@ func handleContactsSubcommand(args []string) {
 			cliutil.Exit(0)
 		}
 	}
+	fmt.Fprintln(os.Stderr, "usage: matcha contacts <export|sync>")
+	cliutil.Exit(1)
 }
 
 func parseMailto(args []string) *url.URL {
@@ -289,6 +319,18 @@ func parseMatchaInstallURL(args []string) string {
 	return slug
 }
 
+// initLanguage loads the translations and picks the language of the system,
+// for the screens before there is a config that can be read.
+func initLanguage() {
+	if err := i18n.Init("en"); err != nil {
+		log.Printf("Failed to initialize i18n: %v", err)
+		return
+	}
+	if err := i18n.GetManager().SetLanguage(i18n.DetectLanguage(nil)); err != nil {
+		log.Printf("Failed to set language: %v", err)
+	}
+}
+
 func loadConfigAndSetup() *config.Config {
 	if config.IsSecureModeEnabled() {
 		tui.RebuildStyles()
@@ -296,6 +338,11 @@ func loadConfigAndSetup() *config.Config {
 	}
 
 	cfg, err := config.LoadConfig()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// The sign-in form would replace the file with a new one.
+		fmt.Fprintf(os.Stderr, "matcha: %v\n", err)
+		cliutil.Exit(1)
+	}
 	if err == nil {
 		loglevel.Verbosef("matcha: loaded config with %d account(s)", len(cfg.GetAccountIDs()))
 		if migrateErr := config.MigrateContactsCacheUsage(cfg.GetAccountIDs()); migrateErr != nil {
@@ -315,15 +362,14 @@ func loadConfigAndSetup() *config.Config {
 	return cfg
 }
 
-// maxLogFileSize is the size at which matcha.log is rotated at startup.
-const maxLogFileSize = 5 << 20
+const logFileName = "matcha.log"
 
 // setupLogging sends the standard logger to the matcha log file and, with
 // --logs, to the in-app log panel. Nothing is written to stdout/stderr while
 // the TUI runs, because that output would corrupt the screen.
 func setupLogging(showLogPanel bool) (<-chan logging.Entry, *tui.LogPanel) {
 	var writers []io.Writer
-	if f := openLogFile(); f != nil {
+	if f := logging.OpenFile(logFileName); f != nil {
 		writers = append(writers, f)
 	}
 
@@ -347,36 +393,6 @@ func setupLogging(showLogPanel bool) (<-chan logging.Entry, *tui.LogPanel) {
 		log.SetOutput(io.MultiWriter(writers...))
 	}
 	return logCh, logPanel
-}
-
-// logFilePath returns where the matcha log is written.
-func logFilePath() string {
-	dir, err := config.GetCacheDir()
-	if err != nil {
-		return "matcha.log"
-	}
-	return filepath.Join(dir, "matcha.log")
-}
-
-// openLogFile opens (creating and rotating as needed) the matcha log file in
-// the cache directory. It returns nil when the file cannot be opened.
-func openLogFile() *os.File {
-	dir, err := config.GetCacheDir()
-	if err != nil {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil
-	}
-	path := logFilePath()
-	if info, err := os.Stat(path); err == nil && info.Size() > maxLogFileSize {
-		_ = os.Rename(path, path+".1")
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil
-	}
-	return f
 }
 
 func setupPlugins(cfg *config.Config) *plugin.Manager {
@@ -523,6 +539,19 @@ func printVersion() {
 		fmt.Printf(" built on %s", date)
 	}
 	fmt.Println()
+}
+
+// build names this binary by its version and commit. Binaries built without
+// the release flags carry the commit in the module version Go gives them.
+func build() string {
+	id := commit
+	if info, ok := debug.ReadBuildInfo(); ok && id == "" && info.Main.Version != "(devel)" {
+		id = info.Main.Version
+	}
+	if id == "" {
+		return version
+	}
+	return fmt.Sprintf("%s (%s)", version, id)
 }
 
 // fullscreenModel runs a standalone TUI screen in the alternate screen with

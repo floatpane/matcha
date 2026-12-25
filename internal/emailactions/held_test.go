@@ -33,7 +33,6 @@ func fakeClock(t *testing.T) *time.Time {
 func later() time.Time { return now().Add(time.Second) }
 
 func TestHeldMailStaysOutOfFetchesUntilServerCaughtUp(t *testing.T) {
-	stubUnreadCache(t)
 	fakeClock(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a", IsRead: true}, {UID: 2, AccountID: "acct-a", IsRead: true}}
 	mgr, _ := newCounterManager(emails, 0)
@@ -62,7 +61,6 @@ func TestHeldMailStaysOutOfFetchesUntilServerCaughtUp(t *testing.T) {
 }
 
 func TestFetchWithoutTheAccountDoesNotReleaseHeldMail(t *testing.T) {
-	stubUnreadCache(t)
 	fakeClock(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a", IsRead: true}}
 	mgr, _ := newCounterManager(emails, 0)
@@ -78,7 +76,6 @@ func TestFetchWithoutTheAccountDoesNotReleaseHeldMail(t *testing.T) {
 // TestOldAnswersNeitherReleaseNorShowHeldMail: what was asked for before the
 // server call ended may still list the mail, however late it lands.
 func TestOldAnswersNeitherReleaseNorShowHeldMail(t *testing.T) {
-	stubUnreadCache(t)
 	clock := fakeClock(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a", IsRead: true}}
 	mgr, _ := newCounterManager(emails, 0)
@@ -110,7 +107,6 @@ func TestOldAnswersNeitherReleaseNorShowHeldMail(t *testing.T) {
 }
 
 func TestPageFilterNeverReleases(t *testing.T) {
-	stubUnreadCache(t)
 	fakeClock(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a", IsRead: true}}
 	mgr, _ := newCounterManager(emails, 0)
@@ -129,7 +125,6 @@ func TestPageFilterNeverReleases(t *testing.T) {
 }
 
 func TestHeldMailIsReleasedAfterTheSafetyTimeout(t *testing.T) {
-	stubUnreadCache(t)
 	clock := fakeClock(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a", IsRead: true}}
 	mgr, _ := newCounterManager(emails, 0)
@@ -151,7 +146,6 @@ func TestHeldMailIsReleasedAfterTheSafetyTimeout(t *testing.T) {
 }
 
 func TestUndoReleasesHeldMail(t *testing.T) {
-	stubUnreadCache(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a", IsRead: true}}
 	mgr, _ := newCounterManager(emails, 0)
 	pa, notice := mgr.HandleDeleteEmailMsg(tui.DeleteEmailMsg{UID: 1, AccountID: "acct-a"}, emailstore.FolderInbox)
@@ -163,11 +157,10 @@ func TestUndoReleasesHeldMail(t *testing.T) {
 }
 
 func TestFailedActionRestoresUnreadCountsAndReleasesMail(t *testing.T) {
-	deltas := stubUnreadCache(t)
 	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a"}, {UID: 2, AccountID: "acct-a"}, {UID: 3, AccountID: "acct-a", IsRead: true}}
 	mgr, fake := newCounterManager(emails, 5)
 	pa, _ := mgr.HandleBatchDeleteEmailsMsg(tui.BatchDeleteEmailsMsg{UIDs: []uint32{1, 2, 3}, AccountID: "acct-a"}, emailstore.FolderInbox)
-	if got := fake.GetUnreadCountsCopy()[emailstore.FolderInbox]; got != 3 {
+	if got := mgr.store.Unread["acct-a"][emailstore.FolderInbox]; got != 3 {
 		t.Fatalf("precondition: unread count = %d, want 3", got)
 	}
 
@@ -178,18 +171,15 @@ func TestFailedActionRestoresUnreadCountsAndReleasesMail(t *testing.T) {
 	if got := mgr.store.FolderEmails[emailstore.FolderInbox]; len(got) != 3 || len(fake.emails) != 3 {
 		t.Fatalf("after the failure the store holds %d emails and the list %d, want 3", len(got), len(fake.emails))
 	}
-	if got := fake.GetUnreadCountsCopy()[emailstore.FolderInbox]; got != 5 {
+	if got := mgr.store.Unread["acct-a"][emailstore.FolderInbox]; got != 5 {
 		t.Fatalf("unread count after the failure = %d, want 5", got)
-	}
-	want := []unreadDelta{{"acct-a", emailstore.FolderInbox, -2}, {"acct-a", emailstore.FolderInbox, 2}}
-	if len(*deltas) != 2 || (*deltas)[0] != want[0] || (*deltas)[1] != want[1] {
-		t.Fatalf("cached unread deltas = %+v, want %+v", *deltas, want)
 	}
 	if got := mgr.FilterFetched(emailstore.FolderInbox, emails, later(), nil); len(got) != 3 {
 		t.Fatalf("a failed action still hides mail: %+v", got)
 	}
-	if again, _ := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID, Err: errors.New("boom")}); again != "" || len(*deltas) != 2 {
-		t.Fatalf("a settled action was rolled back twice: %q, %+v", again, *deltas)
+	again, _ := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID, Err: errors.New("boom")})
+	if got := mgr.store.Unread["acct-a"][emailstore.FolderInbox]; again != "" || got != 5 {
+		t.Fatalf("a settled action was rolled back twice: %q, %d unread", again, got)
 	}
 }
 

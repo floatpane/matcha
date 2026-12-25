@@ -31,7 +31,7 @@ Colors used for highlighting:
 
 ## Supported Languages
 
-The highlighter is a lightweight pure-Go regex tokenizer (no external dependencies) in `view/highlight.go`. It recognizes the following languages and common aliases:
+The highlighter is a lightweight pure-Go regex tokenizer (no external dependencies) in `view/diffview/diffview.go`, shared with the [patch view](./patch-email.md). It recognizes the following languages and common aliases:
 
 | Language   | Aliases                                  |
 |------------|------------------------------------------|
@@ -67,24 +67,24 @@ A new element type `HELEM_CODE` (value `7`) was added to the parser. When the pa
 
 The pure-Go fallback parser (`clib/htmlconv_nocgo.go`) was updated to emit `HELEM_CODE` for `<pre>` blocks via goquery.
 
-### 3. Syntax Highlighter (`view/highlight.go`)
+### 3. Syntax Highlighter (`view/diffview/diffview.go`)
 
 A self-contained regex-based tokenizer that:
 
-1. Looks up rules for the language via `languageRules()` — each rule is a compiled regex paired with a `TokenKind`.
+1. Looks up rules for the language via `languageRules()` — each rule is a regex paired with a `tokenKind`. They are compiled once, when the language is first used.
 2. Finds all matches across all rules and resolves overlaps so earlier (higher-priority) rules win byte-by-byte.
-3. Renders each contiguous run with a lipgloss style derived from the active theme.
+3. Puts the escape sequences of a lipgloss style, derived from the active theme, around each contiguous run.
 
-Go's `regexp` package uses RE2, which does **not** support lookaheads (`(?=`). Function-call detection (e.g. highlighting `main` in `main()`) is handled with a capturing-group rule that matches `name(` and highlights only group 1 (the name), via the `rule.group` field.
+Go's `regexp` package uses RE2, which does **not** support lookaheads (`(?=`). Function-call detection (e.g. highlighting `main` in `main()`) is handled with a capturing-group rule that matches `name(` and highlights only group 1 (the name), via the `hlRule.group` field.
 
 ### 4. Rendering (`view/html.go`)
 
 The `renderHTMLToText` function handles `clib.HElemCode` by calling `renderCodeBlock()`, which:
 
 - Trims leading/trailing blank lines (preserving internal indentation).
-- Calls `highlightCode()` for colorization.
+- Calls `diffview.Highlight()` for colorization.
 - Renders the language as an uppercase label with `codeLangStyle()`.
-- Wraps everything in a rounded box via `codeBoxStyle()`.
+- Wraps everything in a rounded box via `codeBox()`.
 
 ## Markdown Fenced Code Blocks
 
@@ -102,11 +102,11 @@ into `<pre><code class="language-go">…</code></pre>`, which then flows through
 
 ## Adding a New Language
 
-To add support for a new language, add a `case` to the `switch` in `languageRules()` in `view/highlight.go`:
+To add support for a new language, add a `case` to the `switch` in `languageRules()` in `view/diffview/diffview.go`:
 
 ```go
 case "php":
-    return []rule{
+    return []hlRule{
         mustRule(`\/\/[^\n]*|\/\*[\s\S]*?\*\/`, tokComment),
         mustRule(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`, tokString),
         mustRule(`\b(abstract|and|array|as|break|callable|case|catch|class|clone|const|continue|declare|default|do|echo|else|elseif|empty|enddeclare|endfor|endforeach|endif|endswitch|endwhile|extends|final|finally|fn|for|foreach|function|global|if|implements|include|include_once|instanceof|insteadof|interface|isset|list|match|namespace|new|or|print|private|protected|public|readonly|require|require_once|return|static|switch|throw|trait|try|unset|use|var|while|xor|yield)\b`, tokKeyword),
@@ -118,11 +118,13 @@ case "php":
     }
 ```
 
-If the language has a common alias, also add it to `normalizeLang()`.
+Matching a regex is slow in long patches, so rules that only list words (`\b(true|false)\b`) or only have one set of characters (`[{}()]`) are looked up instead. Keep them in that form.
+
+If the language has a common alias, also add it to `normalizeLang()`. Add the language to `TestCodeAsLipglossDrawsIt` as well.
 
 ## Testing
 
-Tests live in `view/highlight_test.go` and cover:
+Tests live in `view/highlight_test.go` and `view/diffview/diffview_test.go` and cover:
 
 - Per-language highlighting (all 15 supported languages).
 - Unknown language and empty language fallbacks.
@@ -134,5 +136,5 @@ Tests live in `view/highlight_test.go` and cover:
 Run them with:
 
 ```bash
-go test ./view/ -run 'TestHighlight|TestRenderCodeBlock|TestProcessBody.*Code|TestNormalizeLang' -v
+go test ./view/... -run 'TestHighlight|TestRenderCodeBlock|TestCode|TestProcessBody.*Code|TestNormalizeLang' -v
 ```

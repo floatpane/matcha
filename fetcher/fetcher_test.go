@@ -1,93 +1,10 @@
 package fetcher
 
 import (
-	"bytes"
-	"strings"
 	"testing"
 
 	"github.com/floatpane/matcha/config"
 )
-
-type testPartHeader map[string]string
-
-func (h testPartHeader) Add(key, value string) {
-	h[key] = value
-}
-
-func (h testPartHeader) Del(key string) {
-	delete(h, key)
-}
-
-func (h testPartHeader) Get(key string) string {
-	return h[key]
-}
-
-func (h testPartHeader) Set(key, value string) {
-	h[key] = value
-}
-
-func TestDecodePartUsesCharsetWhenContentTypeIsMalformed(t *testing.T) {
-	header := testPartHeader{}
-	header.Set("Content-Type", "text/plain; charset=iso-8859-1; broken")
-
-	decoded, err := decodePart(bytes.NewReader([]byte{0x63, 0x61, 0x66, 0xe9}), header)
-	if err != nil {
-		t.Fatalf("decodePart() returned error: %v", err)
-	}
-
-	if decoded != "café" {
-		t.Fatalf("decodePart() = %q, want %q", decoded, "café")
-	}
-}
-
-func TestDecodePartFallsBackToUTF8WhenMalformedContentTypeHasNoCharset(t *testing.T) {
-	header := testPartHeader{}
-	header.Set("Content-Type", "text/plain; broken")
-
-	decoded, err := decodePart(strings.NewReader("hello"), header)
-	if err != nil {
-		t.Fatalf("decodePart() returned error: %v", err)
-	}
-
-	if decoded != "hello" {
-		t.Fatalf("decodePart() = %q, want %q", decoded, "hello")
-	}
-}
-
-func TestDecodeReaderWithCharsetSurvivesUnknownCharset(t *testing.T) {
-	decoded, err := decodeReaderWithCharset(strings.NewReader("hello"), "bogus-charset-name")
-	if err != nil {
-		t.Fatalf("decodeReaderWithCharset() returned error: %v", err)
-	}
-	if string(decoded) != "hello" {
-		t.Fatalf("decodeReaderWithCharset() = %q, want %q", string(decoded), "hello")
-	}
-}
-
-func TestLookupCharsetEncodingAlwaysReturnsNonNil(t *testing.T) {
-	cases := []string{"", "utf-8", "iso-8859-1", "bogus-charset-name", "this/is/not/real"}
-	for _, name := range cases {
-		t.Run(name, func(t *testing.T) {
-			if enc := lookupCharsetEncoding(name); enc == nil {
-				t.Fatalf("lookupCharsetEncoding(%q) returned nil", name)
-			}
-		})
-	}
-}
-
-func TestFormatPartPathEmptyPath(t *testing.T) {
-	cases := map[string][]int{
-		"nil":   nil,
-		"empty": {},
-	}
-	for name, path := range cases {
-		t.Run(name, func(t *testing.T) {
-			if got := formatPartPath(path); got != "" {
-				t.Fatalf("formatPartPath(%v) = %q, want empty string", path, got)
-			}
-		})
-	}
-}
 
 // TestFetchEmails is an integration test that requires a live IMAP server and valid credentials.
 // NOTE: This test will be skipped if it cannot load a configuration file,

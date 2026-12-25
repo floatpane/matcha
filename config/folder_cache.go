@@ -2,8 +2,10 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -115,57 +117,38 @@ func updateFolderCache(fn func(cache *FolderCache) bool) error {
 	return saveFolderCacheLocked(path, cache)
 }
 
-// SaveAccountFolders saves folder names for a specific account, merging into the existing cache.
+// SaveAccountFolders saves folder names for a specific account, merging into
+// the existing cache. The unread counts saved so far stay when unread is nil.
 func SaveAccountFolders(accountID string, folders []string, unread map[string]int) error {
 	return updateFolderCache(func(cache *FolderCache) bool {
-		saveAccountFoldersLocked(cache, accountID, folders, unread)
+		account := cachedAccount(cache, accountID)
+		account.Folders, account.UpdatedAt = folders, time.Now()
+		if unread != nil {
+			account.Unread = unread
+		}
 		return true
 	})
 }
 
-// AdjustCachedUnread adds delta to the cached unread count of one folder of
-// one account (clamped at zero). Unlike SaveAccountFolders it never touches
-// other accounts' entries or the folder list, so it is safe to call with the
-// per-account effect of a local action (delete, archive, undo).
-func AdjustCachedUnread(accountID, folder string, delta int) error {
-	if delta == 0 {
-		return nil
-	}
+// SaveUnreadCounts saves the unread counts of an account's folders. Unlike
+// SaveAccountFolders it leaves the folder list alone, which another window may
+// know better.
+func SaveUnreadCounts(accountID string, unread map[string]int) error {
 	return updateFolderCache(func(cache *FolderCache) bool {
-		for i := range cache.Accounts {
-			if cache.Accounts[i].AccountID != accountID {
-				continue
-			}
-			if cache.Accounts[i].Unread == nil {
-				cache.Accounts[i].Unread = make(map[string]int)
-			}
-			cache.Accounts[i].Unread[folder] = max(0, cache.Accounts[i].Unread[folder]+delta)
-			return true
-		}
-		return false
+		cachedAccount(cache, accountID).Unread = unread
+		return true
 	})
 }
 
-func saveAccountFoldersLocked(cache *FolderCache, accountID string, folders []string, unread map[string]int) {
-	found := false
-	for i, acc := range cache.Accounts {
-		if acc.AccountID == accountID {
-			cache.Accounts[i].Folders = folders
-			cache.Accounts[i].Unread = unread
-			cache.Accounts[i].UpdatedAt = time.Now()
-			found = true
-			break
-		}
+// cachedAccount returns the account's entry of the cache, a new one if there
+// is none.
+func cachedAccount(cache *FolderCache, accountID string) *CachedFolders {
+	i := slices.IndexFunc(cache.Accounts, func(account CachedFolders) bool { return account.AccountID == accountID })
+	if i < 0 {
+		i = len(cache.Accounts)
+		cache.Accounts = append(cache.Accounts, CachedFolders{AccountID: accountID})
 	}
-
-	if !found {
-		cache.Accounts = append(cache.Accounts, CachedFolders{
-			AccountID: accountID,
-			Folders:   folders,
-			Unread:    unread,
-			UpdatedAt: time.Now(),
-		})
-	}
+	return &cache.Accounts[i]
 }
 
 func removeAccountFromFolderCache(accountID string) error {
@@ -202,21 +185,20 @@ func folderEmailCacheDir() (string, error) {
 }
 
 // folderEmailCacheFile returns the file path for a folder's email cache.
-// Uses a sanitized folder name to avoid filesystem issues.
 func folderEmailCacheFile(folderName string) (string, error) {
 	dir, err := folderEmailCacheDir()
 	if err != nil {
 		return "", err
 	}
-	// Sanitize folder name for use as filename
-	safe := sanitizeFolderName(folderName)
-	return filepath.Join(dir, safe+".json"), nil
+	return filepath.Join(dir, cacheFileName(folderName)+".json"), nil
 }
 
-func sanitizeFolderName(name string) string {
-	// Replace path separators and other problematic chars
-	replacer := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_")
-	return replacer.Replace(name)
+// cacheFileName returns the name under which data of a folder or an account is
+// cached. It is a hash because two folders must never share a file, but their
+// names may differ only in characters a file name cannot have or, on macOS and
+// Windows, in upper and lower case.
+func cacheFileName(name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
 }
 
 // SaveFolderEmailCache saves emails for a folder to disk.

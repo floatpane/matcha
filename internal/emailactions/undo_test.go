@@ -1,7 +1,6 @@
 package emailactions
 
 import (
-	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -12,39 +11,17 @@ import (
 	"github.com/floatpane/matcha/tui"
 )
 
-type unreadDelta struct {
-	account, folder string
-	delta           int
-}
-
-// stubUnreadCache records per-account unread adjustments instead of writing
-// the folder cache.
-func stubUnreadCache(t *testing.T) *[]unreadDelta {
-	t.Helper()
-	var mu sync.Mutex
-	var got []unreadDelta
-	orig := adjustCachedUnread
-	t.Cleanup(func() { adjustCachedUnread = orig })
-	adjustCachedUnread = func(account, folder string, delta int) {
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, unreadDelta{account, folder, delta})
-	}
-	return &got
-}
-
 // Delete in INBOX, switch to Archive within the undo window, press undo: the
 // Archive view must keep showing Archive's emails (later actions there use
 // the Archive folder with whatever UIDs are displayed).
 func TestUndoAfterFolderSwitchKeepsCurrentFolder(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Cleanup(emailstore.WaitForBackgroundWrites) // runs before the home goes
-	stubUnreadCache(t)
 	cfg := &config.Config{Accounts: []config.Account{{ID: "a", Email: "a@example.com"}}}
 	store := emailstore.NewStore()
 	inbox := []fetcher.Email{{UID: 7, AccountID: "a", Subject: "inbox-7"}, {UID: 8, AccountID: "a", Subject: "inbox-8"}}
 	store.SetFolder("INBOX", inbox)
-	fake := &fakeFolderInbox{unread: map[string]int{}, folders: []string{"INBOX", "Archive"}, current: "INBOX"}
+	fake := &fakeFolderInbox{folders: []string{"INBOX", "Archive"}, current: "INBOX"}
 	m := NewManager(Dependencies{Config: cfg}, store, fake)
 
 	pa, notice := m.HandleDeleteEmailMsg(tui.DeleteEmailMsg{UID: 7, AccountID: "a"}, "INBOX")
@@ -76,19 +53,6 @@ func TestUndoAfterFolderSwitchKeepsCurrentFolder(t *testing.T) {
 	m.RestorePendingAction()
 	if len(store.Emails) != 1 || store.Emails[0].Subject != "archive-7" || len(fake.emails) != 1 {
 		t.Fatalf("undo in the same folder: store=%+v view=%+v", store.Emails, fake.emails)
-	}
-}
-
-// Deleting an unread email must persist only this account's delta, not the
-// folder inbox's merged folder list and summed counts.
-func TestDeletePersistsPerAccountUnreadDelta(t *testing.T) {
-	deltas := stubUnreadCache(t)
-	emails := []fetcher.Email{{UID: 1, AccountID: "acct-a"}, {UID: 2, AccountID: "acct-a"}}
-	mgr, _ := newCounterManager(emails, 5)
-
-	mgr.HandleBatchDeleteEmailsMsg(tui.BatchDeleteEmailsMsg{UIDs: []uint32{1, 2}, AccountID: "acct-a"}, emailstore.FolderInbox)
-	if len(*deltas) != 1 || (*deltas)[0] != (unreadDelta{"acct-a", emailstore.FolderInbox, -2}) {
-		t.Fatalf("deltas = %+v", *deltas)
 	}
 }
 

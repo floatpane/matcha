@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -59,6 +60,14 @@ type Store struct {
 	EmailsByAcct map[string][]fetcher.Email
 	FolderEmails map[string][]fetcher.Email
 
+	// Unread is the number of unread emails, by account and folder. The sidebar
+	// draws this very map. The methods that change a folder's list change its
+	// number as well, so no caller counts on its own.
+	Unread map[string]map[string]int
+	// unreadAt is when SetUnread was last called for a folder: what the mail
+	// server was asked for before that is older than the number.
+	unreadAt map[accountFolder]time.Time
+
 	// mirrorFolder is the folder Emails and EmailsByAcct mirror, as of the
 	// last SetFolder.
 	mirrorFolder string
@@ -78,13 +87,72 @@ type mark struct {
 	at   time.Time
 }
 
+type accountFolder struct{ accountID, folder string }
+
 func NewStore() *Store {
 	return &Store{
 		Emails:       []fetcher.Email{},
 		EmailsByAcct: make(map[string][]fetcher.Email),
 		FolderEmails: make(map[string][]fetcher.Email),
 		marks:        make(map[markedEmail]mark),
+		Unread:       make(map[string]map[string]int),
+		unreadAt:     make(map[accountFolder]time.Time),
 	}
+}
+
+// SetUnread sets the number of unread emails in an account's folder.
+func (s *Store) SetUnread(accountID, folder string, count int) {
+	s.unreadAt[accountFolder{accountID, folder}] = time.Now()
+	if s.Unread[accountID] == nil {
+		s.Unread[accountID] = make(map[string]int)
+	}
+	if count = max(0, count); count != s.Unread[accountID][folder] {
+		s.Unread[accountID][folder] = count
+		s.saveUnread(accountID)
+	}
+}
+
+// AddUnread adds count, which may be negative, to the number of unread emails
+// in an account's folder.
+func (s *Store) AddUnread(accountID, folder string, count int) {
+	if count != 0 {
+		s.SetUnread(accountID, folder, s.Unread[accountID][folder]+count)
+	}
+}
+
+// SetAccountUnread takes the numbers of an account's folders from the mail
+// server, except where the one here is newer than the question.
+func (s *Store) SetAccountUnread(accountID string, counts map[string]int, asked time.Time) {
+	for folder := range counts {
+		if s.unreadAt[accountFolder{accountID, folder}].After(asked) {
+			counts[folder] = s.Unread[accountID][folder]
+		}
+	}
+	s.Unread[accountID] = counts
+	s.saveUnread(accountID)
+}
+
+func (s *Store) saveUnread(accountID string) {
+	counts := maps.Clone(s.Unread[accountID])
+	saveLatest(accountFolder{accountID: accountID}, func() {
+		if err := config.SaveUnreadCounts(accountID, counts); err != nil {
+			log.Printf("Error saving unread counts for %s: %v", accountID, err)
+		}
+	})
+}
+
+// CountUnread returns the number of unread emails of every account in emails,
+// also of those that have none.
+func CountUnread(emails []fetcher.Email) map[string]int {
+	counts := make(map[string]int)
+	for _, e := range emails {
+		unread := 0
+		if !e.IsRead {
+			unread = 1
+		}
+		counts[e.AccountID] += unread
+	}
+	return counts
 }
 
 func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
@@ -97,7 +165,9 @@ func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
 	for _, e := range emails {
 		s.EmailsByAcct[e.AccountID] = append(s.EmailsByAcct[e.AccountID], e)
 	}
-	s.Emails = FlattenAndSort(s.EmailsByAcct)
+	// Not from EmailsByAcct: emails are mostly sorted already, which is quick.
+	s.Emails = slices.Clone(emails)
+	SortNewestFirst(s.Emails)
 }
 
 func (s *Store) AppendToFolder(folderName string, emails []fetcher.Email) {
@@ -131,6 +201,7 @@ func (s *Store) MergeRefreshed(refreshed map[string][]fetcher.Email) {
 
 func (s *Store) RemoveAccount(accountID string) {
 	delete(s.EmailsByAcct, accountID)
+	delete(s.Unread, accountID)
 	s.Emails = FlattenAndSort(s.EmailsByAcct)
 }
 
@@ -223,8 +294,16 @@ func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
 	folderEmails := s.FolderEmails[folder]
 	for i := range folderEmails {
 		if folderEmails[i].UID == uid && folderEmails[i].AccountID == accountID {
+			if folderEmails[i].IsRead == read {
+				return
+			}
 			folderEmails[i].IsRead = read
-			break
+			if read {
+				s.AddUnread(accountID, folder, -1)
+			} else {
+				s.AddUnread(accountID, folder, 1)
+			}
+			return
 		}
 	}
 }
@@ -234,7 +313,7 @@ func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
 // A mark can be on its way there for as long as its command may run.
 func (s *Store) ApplyMarks(folder string, emails []fetcher.Email, asked time.Time) {
 	for id, m := range s.marks {
-		if id.folder != folder || asked.After(m.at.Add(httpclient.IMAPBatchActionTimeout)) {
+		if id.folder != folder || asked.After(m.at.Add(httpclient.MailActionTimeout)) {
 			continue
 		}
 		for i := range emails {
@@ -263,22 +342,13 @@ func (s *Store) Holds(folder, accountID string, emails []fetcher.Email) bool {
 	return n == len(emails)
 }
 
-func (s *Store) RemoveEmailFromStores(uid uint32, accountID string) {
-	var filtered []fetcher.Email
-	for _, e := range s.Emails {
-		if e.UID != uid || e.AccountID != accountID {
-			filtered = append(filtered, e)
-		}
-	}
-	s.Emails = filtered
+// RemoveEmailsFromStores takes emails off the lists that mirror the folder
+// shown.
+func (s *Store) RemoveEmailsFromStores(uids []uint32, accountID string) {
+	removed := fetcher.WithUIDs(accountID, uids)
+	s.Emails = slices.DeleteFunc(slices.Clone(s.Emails), removed)
 	if emails, ok := s.EmailsByAcct[accountID]; ok {
-		var filteredAcct []fetcher.Email
-		for _, e := range emails {
-			if e.UID != uid {
-				filteredAcct = append(filteredAcct, e)
-			}
-		}
-		s.EmailsByAcct[accountID] = filteredAcct
+		s.EmailsByAcct[accountID] = slices.DeleteFunc(slices.Clone(emails), removed)
 	}
 }
 
@@ -288,16 +358,29 @@ func (s *Store) RemoveFolderEmails(folderName, accountID string, uids []uint32) 
 	if !ok {
 		return nil
 	}
+	isRemoved := fetcher.WithUIDs(accountID, uids)
 	var filtered, removed []fetcher.Email
 	for _, e := range emails {
-		if e.AccountID != accountID || !slices.Contains(uids, e.UID) {
+		if !isRemoved(e) {
 			filtered = append(filtered, e)
 		} else {
 			removed = append(removed, e)
 		}
 	}
 	s.FolderEmails[folderName] = filtered
+	s.AddUnread(accountID, folderName, -CountUnread(removed)[accountID])
 	return removed
+}
+
+// RestoreFolderEmails puts emails that RemoveFolderEmails returned back into a
+// folder's list and returns the list. Only they go back, into the list as it is
+// now: a fetch may have changed the rest of it meanwhile.
+func (s *Store) RestoreFolderEmails(folderName, accountID string, emails []fetcher.Email) []fetcher.Email {
+	list := slices.Concat(s.FolderEmails[folderName], emails)
+	SortNewestFirst(list)
+	s.FolderEmails[folderName] = list
+	s.AddUnread(accountID, folderName, CountUnread(emails)[accountID])
+	return list
 }
 
 // FlattenAndSort merges per-account lists into one list sorted newest first.
@@ -327,19 +410,31 @@ func emailKey(e fetcher.Email) string {
 	return e.AccountID + ":" + strconv.FormatUint(uint64(e.UID), 10)
 }
 
-// NewEmails returns the emails of fetched that are not in previous (matched
-// by account and UID). Use it to fire "email received" plugin hooks only for
-// mail that actually arrived instead of for every email on every refresh.
-func NewEmails(previous, fetched []fetcher.Email) []fetcher.Email {
+// NewEmails returns the emails of fetched that arrived after previous was
+// fetched. Use it to fire "email received" plugin hooks only for those instead
+// of for every email on every refresh.
+//
+// Not every unknown email is a new one. The UIDs of an IMAP account only grow,
+// so one below the highest known was left out before, as the account's
+// settings said. An account with no emails in previous may be listed for the
+// first time: then only those of the last day count.
+func NewEmails(previous, fetched []fetcher.Email, isIMAP func(accountID string) bool) []fetcher.Email {
 	known := make(map[string]struct{}, len(previous))
+	highest := make(map[string]uint32)
 	for _, e := range previous {
 		known[emailKey(e)] = struct{}{}
+		highest[e.AccountID] = max(highest[e.AccountID], e.UID)
 	}
 	var fresh []fetcher.Email
 	for _, e := range fetched {
-		if _, ok := known[emailKey(e)]; !ok {
-			fresh = append(fresh, e)
+		if _, ok := known[emailKey(e)]; ok {
+			continue
 		}
+		last, listed := highest[e.AccountID]
+		if !listed && time.Since(e.Date) > 24*time.Hour || listed && e.UID < last && isIMAP(e.AccountID) {
+			continue
+		}
+		fresh = append(fresh, e)
 	}
 	return fresh
 }
@@ -366,7 +461,7 @@ func MergeFolderFetch(previous, fetched []fetcher.Email, failed map[string]error
 // list, no longer holds, in the background. accountIDs are the configured
 // accounts; accounts in failed are left untouched (their fetch did not tell us
 // which emails still exist).
-func PruneFolderBodies(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string, bodyCacheThreshold int) {
+func PruneFolderBodies(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string) {
 	valid := make(map[string]map[uint32]bool, len(accountIDs))
 	for _, id := range accountIDs {
 		if _, bad := failed[id]; !bad {
@@ -379,7 +474,7 @@ func PruneFolderBodies(folderName string, emails []fetcher.Email, failed map[str
 		}
 	}
 	backgroundWrites.Go(func() {
-		if err := config.PruneEmailBodyCacheByAccount(folderName, valid, bodyCacheThreshold); err != nil {
+		if err := config.PruneEmailBodyCacheByAccount(folderName, valid); err != nil {
 			log.Printf("Error pruning body cache for %s: %v", folderName, err)
 		}
 	})
@@ -393,6 +488,36 @@ var backgroundWrites sync.WaitGroup
 // directory afterwards.
 func WaitForBackgroundWrites() {
 	backgroundWrites.Wait()
+}
+
+// folderSaves orders background saves of the same account's unread counts: each snapshot gets a sequence number and a save is
+// skipped when a newer snapshot is queued, so a stale snapshot can never
+// overwrite a newer one. writeMu serializes the check-and-write so an older
+// save cannot land after a newer one.
+var folderSaves = struct {
+	sync.Mutex
+	writeMu sync.Mutex
+	seq     map[accountFolder]uint64
+}{seq: make(map[accountFolder]uint64)}
+
+// saveLatest runs save in the background, unless a newer one for key is queued
+// by then.
+func saveLatest(key accountFolder, save func()) {
+	folderSaves.Lock()
+	folderSaves.seq[key]++
+	n := folderSaves.seq[key]
+	folderSaves.Unlock()
+
+	backgroundWrites.Go(func() {
+		folderSaves.writeMu.Lock()
+		defer folderSaves.writeMu.Unlock()
+		folderSaves.Lock()
+		latest := folderSaves.seq[key] == n
+		folderSaves.Unlock()
+		if latest {
+			save()
+		}
+	})
 }
 
 func FilterUnique(existing, incoming []fetcher.Email) []fetcher.Email {

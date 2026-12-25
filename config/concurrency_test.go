@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func isolateHome(t *testing.T) string {
@@ -16,7 +15,6 @@ func isolateHome(t *testing.T) string {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	resetLRU()
 	return dir
 }
 
@@ -200,10 +198,11 @@ func TestPruneEmailBodyCacheByAccount(t *testing.T) {
 		_ = SaveEmailBody("INBOX", CachedEmailBody{UID: 1, AccountID: acct, Body: acct + " body"}, th)
 		_ = SaveEmailBody("INBOX", CachedEmailBody{UID: 2, AccountID: acct, Body: acct + " old"}, th)
 	}
+	_ = SaveEmailBody("Sent", CachedEmailBody{UID: 2, AccountID: "a1", Body: "sent"}, th)
 	err := PruneEmailBodyCacheByAccount("INBOX", map[string]map[uint32]bool{
 		"a1": {1: true},
 		"a2": {1: true},
-	}, th)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,44 +218,8 @@ func TestPruneEmailBodyCacheByAccount(t *testing.T) {
 	check("a2", 2, false)
 	check("down", 1, true) // account not covered (e.g. its fetch failed)
 	check("down", 2, true)
-
-	// The disk copy agrees after a reload.
-	resetLRU()
-	check("a1", 2, false)
-	check("down", 2, true)
-}
-
-// A cache hit runs on the UI goroutine and must not rewrite the folder file.
-func TestGetCachedEmailBodyDoesNotWrite(t *testing.T) {
-	isolateHome(t)
-	const th = 100 * 1024 * 1024
-	_ = SaveEmailBody("INBOX", CachedEmailBody{UID: 1, AccountID: "a", Body: "hello"}, th)
-	path, err := bodyCacheFile("INBOX")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(20 * time.Millisecond)
-	for range 5 {
-		if GetCachedEmailBody("INBOX", 1, "a", th) == nil {
-			t.Fatal("miss")
-		}
-	}
-	after, _ := os.Stat(path)
-	if !after.ModTime().Equal(before.ModTime()) {
-		t.Fatal("cache hit rewrote the body cache file")
-	}
-
-	FlushEmailBodyCache()
-	cache, err := LoadEmailBodyCache("INBOX")
-	if err != nil || len(cache.Bodies) != 1 {
-		t.Fatalf("after flush: %v %+v", err, cache)
-	}
-	if !cache.Bodies[0].LastAccessedAt.After(cache.Bodies[0].CachedAt) {
-		t.Fatal("flush did not persist the access time")
+	if GetCachedEmailBody("Sent", 2, "a1", th) == nil {
+		t.Error("a body in another folder is gone")
 	}
 }
 
@@ -273,35 +236,47 @@ func TestConcurrentBodyCacheUse(t *testing.T) {
 				_ = SaveEmailBody("INBOX", CachedEmailBody{UID: uid, AccountID: "a", Body: "b"}, th)
 				_ = GetCachedEmailBody("INBOX", uid, "a", th)
 				if i%5 == 0 {
-					_ = PruneEmailBodyCacheByAccount("INBOX", map[string]map[uint32]bool{"other": {}}, th)
+					_ = PruneEmailBodyCacheByAccount("INBOX", map[string]map[uint32]bool{"other": {}})
 				}
 			}
 		}(g)
 	}
 	wg.Wait()
-	cache, err := LoadEmailBodyCache("INBOX")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cache.Bodies) != 80 {
-		t.Fatalf("bodies on disk = %d, want 80", len(cache.Bodies))
+	for g := range 4 {
+		for i := range 20 {
+			if GetCachedEmailBody("INBOX", uint32(g*100+i), "a", th) == nil {
+				t.Errorf("body %d of writer %d is gone", i, g)
+			}
+		}
 	}
 }
 
-func TestAdjustCachedUnread(t *testing.T) {
+// TestSaveUnreadCounts: the folder names and the numbers of unread emails are
+// saved on their own, so that neither overwrites the other with an older one.
+func TestSaveUnreadCounts(t *testing.T) {
 	isolateHome(t)
-	if err := SaveAccountFolders("a", []string{"INBOX"}, map[string]int{"INBOX": 2}); err != nil {
+	if err := SaveAccountFolders("b", []string{"INBOX"}, map[string]int{"INBOX": 5}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveAccountFolders("b", []string{"INBOX", "Work"}, map[string]int{"INBOX": 5}); err != nil {
+	for _, save := range []func() error{
+		func() error { return SaveUnreadCounts("a", map[string]int{"INBOX": 2}) }, // before the first folder list
+		func() error { return SaveAccountFolders("a", []string{"INBOX", "Work"}, nil) },
+		func() error { return SaveUnreadCounts("a", map[string]int{"INBOX": 1, "Work": 3}) },
+	} {
+		if err := save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folders, a := GetCachedFolders("a")
+	_, b := GetCachedFolders("b")
+	if len(folders) != 2 || a["INBOX"] != 1 || a["Work"] != 3 || b["INBOX"] != 5 {
+		t.Fatalf("account a holds %q with %v, account b %v", folders, a, b)
+	}
+
+	if err := SaveAccountFolders("a", []string{"INBOX"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := AdjustCachedUnread("a", "INBOX", -3); err != nil {
-		t.Fatal(err)
-	}
-	_, a := GetCachedFolders("a")
-	folders, b := GetCachedFolders("b")
-	if a["INBOX"] != 0 || b["INBOX"] != 5 || len(folders) != 2 {
-		t.Fatalf("a=%v b=%v folders(b)=%v", a, b, folders)
+	if _, a = GetCachedFolders("a"); a["INBOX"] != 1 {
+		t.Fatalf("saving the folder list changed the numbers to %v", a)
 	}
 }

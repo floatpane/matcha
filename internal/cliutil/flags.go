@@ -39,8 +39,10 @@ func ParseGlobalFlags(args []string) ([]string, loglevel.Level, bool) {
 	return filtered, level, showLogPanel
 }
 
-// Exit flushes any debug output and exits with the given code.
+// Exit closes connections, flushes any debug output and exits with the given
+// code.
 func Exit(code int) {
+	fetcher.CloseConnections()
 	fetcher.CloseDebugFiles()
 	os.Exit(code)
 }

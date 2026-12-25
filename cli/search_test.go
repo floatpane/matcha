@@ -73,9 +73,8 @@ func TestRunSearch(t *testing.T) {
 		if mockSvc.LastFolder != "INBOX" {
 			t.Errorf("folder = %q, want INBOX", mockSvc.LastFolder)
 		}
-		// A bare term with no operators is parsed into the Body field.
-		if mockSvc.LastQuery.Body != "important" {
-			t.Errorf("query body = %q, want important", mockSvc.LastQuery.Body)
+		if got := mockSvc.LastQuery.Text; len(got) != 1 || got[0] != "important" {
+			t.Errorf("query text = %q, want important", got)
 		}
 		if !strings.Contains(buf.String(), "Test Subject 1") {
 			t.Errorf("output missing expected result: %q", buf.String())
