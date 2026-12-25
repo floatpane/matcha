@@ -73,7 +73,9 @@ func (d *Daemon) syncFolder(acct *config.Account, folder string) (total int, arr
 			}
 		}
 	}
-	first := f.seen == nil
+	// A folder that was empty has nothing cached either, but was synced.
+	_, synced := config.LoadFolderSyncState(folder, acct.ID)
+	first := f.seen == nil && !synced
 
 	emails, err := syncFolderEmails(acct, folder)
 	if err != nil {
