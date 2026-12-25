@@ -412,6 +412,29 @@ func TestSearchContactsForAccountFiltersAndSortsByUsage(t *testing.T) {
 	}
 }
 
+// A search runs for every letter typed into To, so it must not run the
+// accounts' pass_cmd, which can take long or ask the user for something.
+func TestSearchContactsAsksForNoPassword(t *testing.T) {
+	isolateHome(t)
+	t.Chdir(t.TempDir())
+	err := SaveConfig(&Config{
+		Accounts:     []Account{{ID: "a1", Email: "me@example.com", PassCmd: "echo secret | tee asked"}},
+		MailingLists: []MailingList{{Name: "Team", Addresses: []string{"ann@example.com"}}},
+	})
+	if err == nil {
+		err = AddContactForAccount("Tea Shop", "tea@example.com", "a1")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches := SearchContactsForAccount("tea", "a1"); len(matches) != 2 || matches[0].Name != "Team" {
+		t.Fatalf("matches = %+v, want the mailing list and the contact", matches)
+	}
+	if _, err := os.Stat("asked"); err == nil {
+		t.Error("the search ran pass_cmd")
+	}
+}
+
 func TestCleanupAccountCacheRemovesOnlyTargetAccountData(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
