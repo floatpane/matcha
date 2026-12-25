@@ -26,6 +26,7 @@ import (
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/charset"
 	"github.com/floatpane/matcha/sender"
 )
 
@@ -348,8 +349,8 @@ var _ backend.Provider = (*Provider)(nil)
 
 // entityToEmail converts message headers to a backend.Email.
 func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, accountID string) backend.Email {
-	from := header.Get("From")
-	subject := header.Get("Subject")
+	from := charset.DecodeHeader(header.Get("From"))
+	subject := charset.DecodeHeader(header.Get("Subject"))
 	dateStr := header.Get("Date")
 	messageID := header.Get("Message-ID")
 	inReplyTo := firstMessageID(header.Get("In-Reply-To"))
@@ -357,7 +358,7 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 
 	var to []string
 	if toHeader := header.Get("To"); toHeader != "" {
-		if addrs, err := mail.ParseAddressList(toHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(toHeader); err == nil {
 			for _, addr := range addrs {
 				to = append(to, addr.Address)
 			}
@@ -366,7 +367,7 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 
 	var replyTo []string
 	if replyToHeader := header.Get("Reply-To"); replyToHeader != "" {
-		if addrs, err := mail.ParseAddressList(replyToHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(replyToHeader); err == nil {
 			for _, addr := range addrs {
 				replyTo = append(replyTo, addr.Address)
 			}
@@ -378,15 +379,6 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 		if parsed, err := mail.ParseDate(dateStr); err == nil {
 			date = parsed
 		}
-	}
-
-	// Decode MIME-encoded headers
-	dec := new(mime.WordDecoder)
-	if decoded, err := dec.DecodeHeader(subject); err == nil {
-		subject = decoded
-	}
-	if decoded, err := dec.DecodeHeader(from); err == nil {
-		from = decoded
 	}
 
 	uidStr := msgInfo.UID
@@ -454,7 +446,10 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 		}
 		partIdx++
 
-		contentType, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		contentType, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if contentType == "" {
+			contentType = "text/plain" // RFC 2045, section 5.2
+		}
 		disposition, dParams, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 
 		data, readErr := io.ReadAll(part.Body)
@@ -470,7 +465,7 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 				filename = cp["name"]
 			}
 			att := backend.Attachment{
-				Filename: filename,
+				Filename: charset.DecodeHeader(filename),
 				PartID:   fmt.Sprintf("%d", partIdx),
 				Data:     data,
 				MIMEType: contentType,
@@ -481,9 +476,9 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 			}
 			attachments = append(attachments, att)
 		case contentType == "text/html":
-			htmlBody = string(data)
+			htmlBody = charset.Decode(data, params["charset"])
 		case contentType == "text/plain" && bodyText == "":
-			bodyText = string(data)
+			bodyText = charset.Decode(data, params["charset"])
 		}
 	}
 

@@ -30,6 +30,9 @@ type moveServer struct {
 	// connections that were inside a SELECT at the same moment.
 	selectDelay time.Duration
 
+	// fetch returns the untagged replies to a FETCH.
+	fetch func(cmd string) []string
+
 	mu      sync.Mutex
 	cmds    []string
 	conns   sync.WaitGroup
@@ -201,6 +204,13 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 				continue
 			}
 			write("%s OK COPY completed", tag)
+		case "FETCH":
+			if s.fetch != nil {
+				for _, reply := range s.fetch(cmd) {
+					write("%s", reply)
+				}
+			}
+			write("%s OK FETCH completed", tag)
 		case "LOGOUT":
 			write("* BYE logging out")
 			write("%s OK LOGOUT completed", tag)

@@ -21,6 +21,7 @@ Matcha supports rendering various email formats:
 - Markdown support for plain-text emails.
 - Styled headers and body text.
 - Proper handling of quoted-printable encoding.
+- Mail in any character set, such as Windows-1252, GB2312 or ISO-2022-JP.
 
 ## Actions
 

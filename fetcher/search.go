@@ -82,7 +82,7 @@ func SearchMailbox(account *config.Account, folder string, query backend.SearchQ
 		}
 		email := Email{
 			UID:       uint32(msg.UID),
-			Subject:   decodeHeader(msg.Envelope.Subject),
+			Subject:   envelopeText(msg.Envelope.Subject),
 			Date:      msg.Envelope.Date,
 			IsRead:    hasSeenFlag(msg.Flags),
 			MessageID: msg.Envelope.MessageID,
