@@ -77,7 +77,14 @@ func TestPIDFile_DeadProcess(t *testing.T) {
 // connected client. The server and connection are torn down via t.Cleanup.
 func serveDaemon(t *testing.T, d *Daemon) *daemonrpc.Conn {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "d.sock")
+	// Not t.TempDir: with the test's name in it, the path can exceed the
+	// length limit of socket paths.
+	dir, err := os.MkdirTemp("", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
