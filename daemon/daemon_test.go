@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,6 +138,39 @@ func TestDaemon_StatusHandler(t *testing.T) {
 	}
 	if result.Uptime < 120 {
 		t.Errorf("uptime = %d, want >= 120", result.Uptime)
+	}
+}
+
+func TestDaemon_ShutdownRequest(t *testing.T) {
+	d := New(&config.Config{})
+	conn := serveDaemon(t, d)
+
+	msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: daemonrpc.MethodShutdown})
+	if msg.Response == nil || msg.Response.Error != nil {
+		t.Fatalf("Shutdown = %+v, want success", msg)
+	}
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("the daemon keeps running")
+	}
+}
+
+// A request and a signal may come at once: closing the channel twice would
+// crash the daemon.
+func TestDaemon_ConcurrentShutdown(t *testing.T) {
+	for range 10000 {
+		d := &Daemon{shutdown: make(chan struct{})}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				<-start
+				d.Shutdown()
+			})
+		}
+		close(start)
+		wg.Wait()
 	}
 }
 

@@ -57,7 +57,13 @@ func (d *Daemon) handleGetStatus(_ context.Context, _ *daemonrpc.Conn, _ json.Ra
 		Uptime:   int64(time.Since(d.startTime).Seconds()),
 		Accounts: accounts,
 		PID:      os.Getpid(),
+		Build:    daemonrpc.Build,
 	}, nil
+}
+
+func (d *Daemon) handleShutdown(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
+	d.Shutdown()
+	return true, nil
 }
 
 func (d *Daemon) handleGetAccounts(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {

@@ -43,8 +43,9 @@ type Daemon struct {
 	// Background sync cancellation.
 	syncCancel context.CancelFunc
 
-	shutdown chan struct{}
-	done     chan struct{}
+	shutdown     chan struct{}
+	shutdownOnce sync.Once
+	done         chan struct{}
 
 	outbox   map[string]*OutboxEntry
 	outboxMu sync.Mutex
@@ -104,6 +105,7 @@ func (d *Daemon) registerHandlers() {
 	d.server.Handle(daemonrpc.MethodQueueEmail, d.handleQueueEmail)
 	d.server.Handle(daemonrpc.MethodCancelEmail, d.handleCancelEmail)
 	d.server.Handle(daemonrpc.MethodSearch, d.handleSearch)
+	d.server.Handle(daemonrpc.MethodShutdown, d.handleShutdown)
 }
 
 // Run starts the daemon: creates providers, starts the socket listener,
@@ -203,12 +205,7 @@ func (d *Daemon) Run() error {
 
 // Shutdown triggers a graceful shutdown.
 func (d *Daemon) Shutdown() {
-	select {
-	case <-d.shutdown:
-		// Already shutting down.
-	default:
-		close(d.shutdown)
-	}
+	d.shutdownOnce.Do(func() { close(d.shutdown) })
 }
 
 // ReloadConfig reloads the configuration from disk.
