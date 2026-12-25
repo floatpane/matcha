@@ -46,8 +46,8 @@ func TestHeldMailStaysOutOfFetchesUntilServerCaughtUp(t *testing.T) {
 		t.Fatalf("a fetch without the mail released it before the action ran: %+v", got)
 	}
 
-	if folder := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID}); folder != "" {
-		t.Fatalf("a successful action asked to refetch %q", folder)
+	if folder, notice := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID}); folder != "" || notice != "" {
+		t.Fatalf("a successful action asked to refetch %q and told the user %q", folder, notice)
 	}
 	if got := mgr.FilterFetched(emailstore.FolderInbox, emails, later(), nil); listsUID(got, 1) {
 		t.Fatalf("after the action the server still lists the mail and the fetch shows %+v", got)
@@ -171,9 +171,12 @@ func TestFailedActionRestoresUnreadCountsAndReleasesMail(t *testing.T) {
 		t.Fatalf("precondition: unread count = %d, want 3", got)
 	}
 
-	folder := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID, Err: errors.New("boom")})
-	if folder != emailstore.FolderInbox {
-		t.Fatalf("refetch folder = %q, want INBOX", folder)
+	folder, notice := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID, Err: errors.New("boom")})
+	if folder != emailstore.FolderInbox || notice != "Could not delete 3 emails: boom" {
+		t.Fatalf("refetch folder = %q, notice = %q, want INBOX and the error", folder, notice)
+	}
+	if got := mgr.store.FolderEmails[emailstore.FolderInbox]; len(got) != 3 || len(fake.emails) != 3 {
+		t.Fatalf("after the failure the store holds %d emails and the list %d, want 3", len(got), len(fake.emails))
 	}
 	if got := fake.GetUnreadCountsCopy()[emailstore.FolderInbox]; got != 5 {
 		t.Fatalf("unread count after the failure = %d, want 5", got)
@@ -185,7 +188,7 @@ func TestFailedActionRestoresUnreadCountsAndReleasesMail(t *testing.T) {
 	if got := mgr.FilterFetched(emailstore.FolderInbox, emails, later(), nil); len(got) != 3 {
 		t.Fatalf("a failed action still hides mail: %+v", got)
 	}
-	if again := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID, Err: errors.New("boom")}); again != "" || len(*deltas) != 2 {
+	if again, _ := mgr.ActionDone(tui.BatchEmailActionDoneMsg{JobID: pa.JobID, Err: errors.New("boom")}); again != "" || len(*deltas) != 2 {
 		t.Fatalf("a settled action was rolled back twice: %q, %+v", again, *deltas)
 	}
 }

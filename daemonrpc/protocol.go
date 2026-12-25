@@ -27,6 +27,10 @@ const (
 	ErrCodeInternal      = udsrpc.ErrCodeInternal
 )
 
+// ErrCodeUnreachable says that the mail server could not be reached, see
+// backend.IsUnreachable: of an error only its code and text reach the client.
+const ErrCodeUnreachable = -32000
+
 // RPC method names.
 const (
 	MethodPing            = "Ping"

@@ -1,8 +1,11 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,4 +172,88 @@ func TestLateAnswersDoNotBringRemovedMailBack(t *testing.T) {
 	requireListed(t, m, "after an old page", 6)
 	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Trash", Emails: []fetcher.Email{trashMail5, trashMail6}})
 	requireListed(t, m, "after a fetch that hung", 6)
+}
+
+var errOffline = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("network is unreachable")}
+
+// newOfflineRemoval is a model that shows Trash and could not delete its UID 5,
+// as the mail server is out of reach.
+func newOfflineRemoval(t *testing.T) (*Model, *actionService) {
+	t.Helper()
+	useFetchRecorder(t)
+	m, svc := newTrashShownModel(t)
+	svc.err = errOffline
+	m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "Trash"})
+	finishAction(t, m)
+	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Trash", Errors: map[string]error{"a": errOffline}})
+	m.Update(tui.FolderEmailsPageFailedMsg{FolderName: "Trash", Err: errOffline})
+	requireListed(t, m, "while offline", 6)
+	return m, svc
+}
+
+// backOnline lands a fetch of Trash that still lists UID 5 and runs what the
+// model asks for then.
+func backOnline(m *Model, svc *actionService) {
+	svc.err = nil
+	_, cmd := m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Trash", Emails: []fetcher.Email{trashMail5, trashMail6}})
+	for _, msg := range runBatch(cmd) {
+		m.Update(msg)
+	}
+}
+
+// TestRemovalIsTriedAgainAfterBeingOffline: it used to be dropped, so the
+// email came back with the next fetch, and what the user was told was replaced
+// at once by the fetches that failed for the same reason.
+func TestRemovalIsTriedAgainAfterBeingOffline(t *testing.T) {
+	m, svc := newOfflineRemoval(t)
+	if !m.showErrorNotif || !strings.Contains(m.errorToast.Message, "Matcha will delete the email") {
+		t.Fatalf("toast = %q, want that the removal is tried again", m.errorToast.Message)
+	}
+	backOnline(m, svc)
+	requireListed(t, m, "back online", 6)
+	if !slices.Equal(svc.calls, []string{"delete a/Trash", "delete a/Trash"}) {
+		t.Fatalf("service calls = %q, want the delete twice", svc.calls)
+	}
+}
+
+func TestUndoTakesBackARemovalThatWaits(t *testing.T) {
+	m, svc := newOfflineRemoval(t)
+	typeText(m, "u")
+	requireListed(t, m, "after the undo", 6, 5)
+	backOnline(m, svc)
+	requireListed(t, m, "back online", 5, 6)
+	if len(svc.calls) != 1 {
+		t.Fatalf("service calls = %q, want none after the undo", svc.calls)
+	}
+}
+
+func TestQuitTriesARemovalThatWaitsOnceMore(t *testing.T) {
+	m, svc := newOfflineRemoval(t)
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	msgs := runBatch(cmd)
+	if len(svc.calls) != 2 {
+		t.Fatalf("service calls = %q, want another try before the end", svc.calls)
+	}
+	if _, quit := msgs[len(msgs)-1].(tea.QuitMsg); !quit {
+		t.Fatalf("the last message is %T, want the end of the program", msgs[len(msgs)-1])
+	}
+}
+
+// TestRefusedRemovalComesBackWithTheReason, also when the fetch that follows is
+// refused as well.
+func TestRefusedRemovalComesBackWithTheReason(t *testing.T) {
+	useFetchRecorder(t)
+	m, svc := newTrashShownModel(t)
+	svc.err = errors.New("read-only mailbox")
+	m.Update(tui.DeleteEmailMsg{UID: 5, AccountID: "a", Folder: "Trash"})
+	finishAction(t, m)
+	requireListed(t, m, "right after the refusal", 6, 5)
+	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "Trash", Errors: map[string]error{"a": svc.err}})
+	if m.errorToast.Message != "Could not delete the email: read-only mailbox" {
+		t.Fatalf("toast = %q, want the reason", m.errorToast.Message)
+	}
+	backOnline(m, svc)
+	if len(svc.calls) != 1 {
+		t.Fatalf("service calls = %q, want no other try", svc.calls)
+	}
 }

@@ -56,15 +56,26 @@ var heldTimeout = 2 * time.Minute
 // now is time.Now, replaceable in tests.
 var now = time.Now
 
+// maxAttempts is how often an action is tried while the mail server cannot be
+// reached before its emails come back.
+const maxAttempts = 3
+
 // heldAction is an action whose emails fetches must not bring back: from the
 // moment it is taken until a fetch shows the server caught up.
 type heldAction struct {
-	accountID string
-	folder    string
-	uids      []uint32
-	unread    int       // unread emails it took off the folder's counter
-	doneAt    time.Time // zero until the server call has finished
-	gone      bool      // a fetch that started after doneAt did not list them
+	*emailstore.PendingAction
+	unread   int       // unread emails it took off the folder's counter
+	attempts int       // server calls that did not reach the mail server
+	waiting  time.Time // since when it waits to be tried again, zero if it does not
+	doneAt   time.Time // zero until the server call has finished
+	gone     bool      // a fetch that started after doneAt did not list them
+}
+
+// listedIn reports whether emails holds one of the action's.
+func (h *heldAction) listedIn(emails []fetcher.Email) bool {
+	return slices.ContainsFunc(emails, func(e fetcher.Email) bool {
+		return e.AccountID == h.AccountID && slices.Contains(h.UIDs, e.UID)
+	})
 }
 
 // Manager handles delete, archive, and move actions with an undo grace period.
@@ -89,32 +100,62 @@ func NewManager(deps Dependencies, store *emailstore.Store, folderInbox FolderIn
 // hold starts keeping the emails of pa out of fetched folder lists. unread
 // is the number of unread emails the action took off the folder's counter.
 func (m *Manager) hold(pa *emailstore.PendingAction, unread int) *emailstore.PendingAction {
-	m.held[pa.JobID] = &heldAction{accountID: pa.AccountID, folder: pa.FolderName, uids: pa.UIDs, unread: unread}
+	m.held[pa.JobID] = &heldAction{PendingAction: pa, unread: unread}
 	return pa
 }
 
-// ActionDone settles the held action a finished server call belongs to. A
-// failed one is released and the unread counts it took off are put back; the
-// returned folder is the one to refetch so its emails come back from the
-// server. After a success the action keeps hiding its emails until a fetch
-// no longer lists them.
-func (m *Manager) ActionDone(msg tui.BatchEmailActionDoneMsg) (refetchFolder string) {
+// ActionDone settles the held action a finished server call belongs to. After
+// a success the action keeps hiding its emails until a fetch no longer lists
+// them. If the mail server could not be reached it goes on hiding them and
+// waits for Retry, up to maxAttempts. Any other failure puts them back. After
+// a failure it returns the folder to refetch and what to tell the user, if
+// anything.
+func (m *Manager) ActionDone(msg tui.BatchEmailActionDoneMsg) (refetchFolder, notice string) {
 	h, ok := m.held[msg.JobID]
 	if !ok {
-		return ""
+		return "", ""
 	}
 	if msg.Err == nil {
 		h.doneAt = now()
-		return ""
+		return "", ""
 	}
-	delete(m.held, msg.JobID)
-	if m.folderInbox != nil && h.unread > 0 {
-		for range h.unread {
-			m.folderInbox.IncrementUnreadCount(h.folder)
+	what := "the email"
+	if len(h.UIDs) > 1 {
+		what = fmt.Sprintf("%d emails", len(h.UIDs))
+	}
+	if daemonclient.IsUnreachable(msg.Err) {
+		h.attempts++
+		if h.attempts < maxAttempts {
+			h.waiting = now()
+			if h.attempts == 1 {
+				notice = fmt.Sprintf("The mail server does not answer. Matcha will %s %s when it does (%s to undo)", h.Kind, what, config.Keybinds.Composer.UndoSend)
+			}
+			return h.FolderName, notice
 		}
-		adjustCachedUnread(h.accountID, h.folder, h.unread)
+		what += fmt.Sprintf(" in %d tries", maxAttempts)
 	}
-	return h.folder
+	m.restore(h.PendingAction)
+	return h.FolderName, fmt.Sprintf("Could not %s %s: %v", h.Kind, what, msg.Err)
+}
+
+// Retry runs the actions in folder again that wait for the mail server, now
+// that a fetch of it got an answer. Emails that the folder listed before and
+// that are missing from the fetch need no other attempt: the last one reached
+// the server, and only its answer was lost.
+func (m *Manager) Retry(folder string, emails []fetcher.Email, failed map[string]error) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, h := range m.held {
+		if h.waiting.IsZero() || h.FolderName != folder || failed[h.AccountID] != nil {
+			continue
+		}
+		h.waiting = time.Time{}
+		if len(h.Emails) > 0 && !h.listedIn(emails) {
+			h.doneAt = now()
+			continue
+		}
+		cmds = append(cmds, m.ExecutePendingAction(h.PendingAction))
+	}
+	return tea.Batch(cmds...)
 }
 
 // FilterFetched removes from a complete fetch of folder the emails of held
@@ -137,7 +178,7 @@ func (m *Manager) FilterPage(folder string, emails []fetcher.Email) []fetcher.Em
 func (m *Manager) filter(folder string, emails []fetcher.Email, started time.Time, failed map[string]error) []fetcher.Email {
 	hidden := make(map[string]map[uint32]bool)
 	for id, h := range m.held {
-		if h.folder != folder {
+		if h.FolderName != folder {
 			continue
 		}
 		if !h.doneAt.IsZero() && started.After(h.doneAt) {
@@ -145,20 +186,18 @@ func (m *Manager) filter(folder string, emails []fetcher.Email, started time.Tim
 				delete(m.held, id)
 				continue
 			}
-			if failed[h.accountID] == nil && !slices.ContainsFunc(emails, func(e fetcher.Email) bool {
-				return e.AccountID == h.accountID && slices.Contains(h.uids, e.UID)
-			}) {
+			if failed[h.AccountID] == nil && !h.listedIn(emails) {
 				h.gone = true
 			}
 			if h.gone {
 				continue
 			}
 		}
-		if hidden[h.accountID] == nil {
-			hidden[h.accountID] = make(map[uint32]bool)
+		if hidden[h.AccountID] == nil {
+			hidden[h.AccountID] = make(map[uint32]bool)
 		}
-		for _, uid := range h.uids {
-			hidden[h.accountID][uid] = true
+		for _, uid := range h.UIDs {
+			hidden[h.AccountID][uid] = true
 		}
 	}
 	if len(hidden) == 0 {
@@ -196,6 +235,19 @@ func (m *Manager) FlushPendingAction() tea.Cmd {
 	return m.ExecutePendingAction(pa)
 }
 
+// Flush runs the pending action and, one last time, those that wait for the
+// mail server, before the program ends.
+func (m *Manager) Flush() tea.Cmd {
+	cmds := []tea.Cmd{m.FlushPendingAction()}
+	for _, h := range m.held {
+		if !h.waiting.IsZero() {
+			h.waiting = time.Time{}
+			cmds = append(cmds, m.ExecutePendingAction(h.PendingAction))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
 func (m *Manager) ExecutePendingAction(pa *emailstore.PendingAction) tea.Cmd {
 	switch pa.Kind {
 	case actionKindDelete:
@@ -215,6 +267,27 @@ func (m *Manager) RestorePendingAction() {
 	pa := m.pendingAction
 	m.pendingAction = nil
 	m.ActionNotice = ""
+	m.restore(pa)
+}
+
+// RestoreWaiting takes back the action that began to wait for the mail server
+// last, and reports whether there was one.
+func (m *Manager) RestoreWaiting() bool {
+	var last *heldAction
+	for _, h := range m.held {
+		if !h.waiting.IsZero() && (last == nil || h.waiting.After(last.waiting)) {
+			last = h
+		}
+	}
+	if last == nil {
+		return false
+	}
+	m.restore(last.PendingAction)
+	return true
+}
+
+// restore puts the emails of an action back where take took them from.
+func (m *Manager) restore(pa *emailstore.PendingAction) {
 	h := m.held[pa.JobID]
 	delete(m.held, pa.JobID)
 

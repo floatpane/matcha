@@ -105,6 +105,7 @@ Errors, confirmations and plugin messages appear as small boxes in the top-right
 
 - Most of them show an `x: close` hint: press `x` or click the hint to close one sooner.
 - After you send, delete, archive or move email, a notice such as **Message sent** offers `u: undo` for a few seconds (see `undo_delay_seconds` in [Configuration](/Configuration)). Press `u` or click the hint to undo.
+- If the mail server does not answer when an email is to be deleted, archived or moved, a notice says that Matcha will do it later. The email stays off the list, and Matcha tries again when it next fetches the folder, three times in all, and once more when you quit. Press `u` to put the email back instead. If the last try fails too, or if the server refuses, the email comes back and a notice gives the reason.
 
 The two keys are `global.dismiss_notification` and `composer.undo_send` in [`keybinds.json`](/Features/Keybinds). They do nothing while you write an email, fill in the account form or the password prompt, or type in the inbox's search box or filter.
 

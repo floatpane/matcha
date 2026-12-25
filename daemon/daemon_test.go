@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -372,5 +374,47 @@ func TestMarkReadMakesOneProviderCall(t *testing.T) {
 				t.Errorf("call started with %s of its time limit left", p.budget[0])
 			}
 		})
+	}
+}
+
+// removalProvider fails every removal with err.
+type removalProvider struct {
+	backend.Provider
+	err error
+}
+
+func (p removalProvider) DeleteEmails(context.Context, string, []uint32) error  { return p.err }
+func (p removalProvider) ArchiveEmails(context.Context, string, []uint32) error { return p.err }
+func (p removalProvider) MoveEmails(context.Context, []uint32, string, string) error {
+	return p.err
+}
+
+// TestDaemon_RemovalsTellAnUnreachableServerFromARefusal: the client only gets
+// the code and the text of an error, and tries again only without a refusal.
+func TestDaemon_RemovalsTellAnUnreachableServerFromARefusal(t *testing.T) {
+	d := New(&config.Config{})
+	d.providers["offline"] = removalProvider{err: fmt.Errorf("authentication error: %w", io.ErrUnexpectedEOF)}
+	d.providers["refused"] = removalProvider{err: errors.New("imap: NO read-only")}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = d.server.Serve(ctx, l) }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := daemonrpc.NewConn(c)
+	defer conn.Close()
+
+	for account, want := range map[string]int{"offline": daemonrpc.ErrCodeUnreachable, "refused": daemonrpc.ErrCodeInternal} {
+		for _, method := range []string{daemonrpc.MethodDeleteEmails, daemonrpc.MethodArchiveEmails, daemonrpc.MethodMoveEmails} {
+			msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: json.RawMessage(`{"account_id":"` + account + `"}`)})
+			if e := msg.Response.Error; e == nil || e.Code != want {
+				t.Errorf("%s %s: error %+v, want code %d", account, method, e, want)
+			}
+		}
 	}
 }
