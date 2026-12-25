@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/zalando/go-keyring"
@@ -171,6 +172,10 @@ type Config struct {
 	// composer, not only those used with the sending account. Off by default to
 	// keep accounts (for example work and personal) separate.
 	SuggestContactsFromAllAccounts bool `json:"suggest_contacts_from_all_accounts,omitempty"`
+
+	// onDisk is what the file said about this config when it was last read or
+	// written, to tell the changes made here from those made in the file.
+	onDisk []byte
 }
 
 // GetSplitPaneOrientation returns the configured split pane orientation,
@@ -692,8 +697,39 @@ func SaveConfig(config *Config) error {
 		return err
 	}
 
-	var data []byte
-	if passwordsInFile {
+	data, err := encodeConfig(config, accounts, passwordsInFile)
+	if err != nil {
+		return err
+	}
+	if err := writeConfig(path, config, data); err != nil {
+		return err
+	}
+	return secretErr
+}
+
+// writeConfig writes data, the encoded config, over what config was read from.
+// Changes made to the file by another Matcha or by hand since then are kept.
+func writeConfig(path string, config *Config, data []byte) error {
+	defer lockFile(path)()
+	merged := data
+	// While encryption is being turned on or off, the file is not in the form
+	// that is expected: it cannot be read, or it is not text.
+	if theirs, err := SecureReadFile(path); err == nil && utf8.Valid(theirs) && config.onDisk != nil {
+		if merged, err = mergeConfig(config.onDisk, data, theirs); err != nil {
+			return fmt.Errorf("%s has an error, please correct it first: %w", path, err)
+		}
+	}
+	if err := SecureWriteFile(path, merged, 0600); err != nil {
+		return err
+	}
+	config.onDisk = data
+	return nil
+}
+
+// encodeConfig returns config as it is written to the file, with accounts for
+// its accounts, and with their passwords if withPasswords is set.
+func encodeConfig(config *Config, accounts []Account, withPasswords bool) ([]byte, error) {
+	if withPasswords {
 		// In secure mode, include passwords in the JSON (they'll be encrypted
 		// on disk). Otherwise accounts has only those the file has already.
 		sdc := secureDiskConfig{
@@ -761,17 +797,9 @@ func SaveConfig(config *Config) error {
 				Signature:          acc.Signature,
 			})
 		}
-		data, err = json.MarshalIndent(sdc, "", "  ")
-	} else {
-		data, err = json.MarshalIndent(config, "", "  ")
+		return json.MarshalIndent(sdc, "", "  ")
 	}
-	if err != nil {
-		return err
-	}
-	if err := SecureWriteFile(path, data, 0600); err != nil {
-		return err
-	}
-	return secretErr
+	return json.MarshalIndent(config, "", "  ")
 }
 
 // LoadConfig loads the configuration from the config file and passwords from the keyring.
@@ -989,6 +1017,9 @@ func LoadConfig() (*Config, error) {
 		config.Accounts = append(config.Accounts, acc)
 	}
 
+	if config.onDisk, err = encodeConfig(&config, config.Accounts, secureMode || needsMigration); err != nil {
+		return nil, err
+	}
 	if needsMigration {
 		migrateConfig(&config)
 	}
