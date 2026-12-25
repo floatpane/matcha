@@ -177,15 +177,8 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 		} else {
 			attachments = make(map[string][]byte)
 		}
-		for _, attachPath := range msg.AttachmentPaths {
-			fileData, err := os.ReadFile(attachPath)
-			if err != nil {
-				// Fail the send rather than silently delivering the email
-				// without the attachment the user added.
-				return tui.EmailResultMsg{Err: fmt.Errorf("could not read attachment %s: %w", filepath.Base(attachPath), err)}
-			}
-			_, filename := filepath.Split(attachPath)
-			attachments[uniqueAttachmentName(attachments, filename)] = fileData
+		if err := readAttachments(attachments, msg.AttachmentPaths); err != nil {
+			return tui.EmailResultMsg{Err: err}
 		}
 
 		delaySeconds := deps.Config.GetUndoDelaySeconds()
@@ -364,14 +357,10 @@ func RunSendCLI(args []string, exitFn func(int)) {
 	htmlBody := MarkdownToHTML([]byte(emailBody))
 
 	attachMap := make(map[string][]byte)
-	for _, attachPath := range attachments {
-		fileData, err := os.ReadFile(attachPath)
-		if err != nil {
-			log.Printf("Error reading attachment %s: %v", attachPath, err)
-			exitFn(1)
-			return
-		}
-		attachMap[filepath.Base(attachPath)] = fileData
+	if err := readAttachments(attachMap, attachments); err != nil {
+		log.Printf("Error: %v", err)
+		exitFn(1)
+		return
 	}
 
 	recipients := SplitEmails(*to)

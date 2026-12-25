@@ -338,6 +338,31 @@ func writeQuotedPrintable(w io.Writer, body string) error {
 	return nil
 }
 
+// fileHeader returns the header of a base64 encoded part that holds the named
+// file. Like Thunderbird and Apple Mail it writes a name that is not ASCII
+// twice: as RFC 2231 has it and, for programs that cannot read that (go-imap
+// is one), as an encoded word in the Content-Type.
+func fileHeader(mimeType, disposition, name string) textproto.MIMEHeader {
+	mediaType, params, err := mime.ParseMediaType(mimeType)
+	// RFC 2045 section 6.4 forbids base64 for messages and multiparts.
+	if err != nil || strings.HasPrefix(mediaType, "message/") || strings.HasPrefix(mediaType, "multipart/") {
+		mediaType, params = "application/octet-stream", map[string]string{}
+	}
+	params["name"] = mime.BEncoding.Encode("utf-8", name)
+
+	filename := mime.FormatMediaType(disposition, map[string]string{"filename": name})
+	if len(filename) > 900 {
+		// Servers refuse lines of over 998 characters. Encoded words can be
+		// folded, so such a name is only written as those.
+		filename = disposition
+	}
+	return textproto.MIMEHeader{
+		"Content-Type":              {strings.ReplaceAll(mime.FormatMediaType(mediaType, params), "?= =?", "?=\r\n =?")},
+		"Content-Transfer-Encoding": {"base64"},
+		"Content-Disposition":       {filename},
+	}
+}
+
 // SendEmail constructs a multipart message with plain text, HTML, embedded images, and attachments.
 // BuildEmail builds a complete MIME email message (including any PGP/S/MIME
 // signing and encryption) without connecting to SMTP. The returned bytes can
@@ -559,11 +584,8 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 				mimeType = http.DetectContentType(data)
 			}
 
-			imgHeader := textproto.MIMEHeader{}
-			imgHeader.Set("Content-Type", mimeType)
-			imgHeader.Set("Content-Transfer-Encoding", "base64")
-			imgHeader.Set("Content-ID", "<"+cid+">")
-			imgHeader.Set("Content-Disposition", "inline; filename=\""+cid+"\"")
+			imgHeader := fileHeader(mimeType, "inline", cid)
+			imgHeader.Set("Content-ID", "<"+headerNewlineReplacer.Replace(cid)+">")
 
 			imgPart, err := relatedWriter.CreatePart(imgHeader)
 			if err != nil {
@@ -578,16 +600,7 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 		// --- Attachments ---
 		for filename, data := range attachments {
-			mimeType := mime.TypeByExtension(filepath.Ext(filename))
-			if mimeType == "" {
-				mimeType = "application/octet-stream"
-			}
-
-			partHeader := textproto.MIMEHeader{}
-			partHeader.Set("Content-Type", mimeType)
-			partHeader.Set("Content-Transfer-Encoding", "base64")
-			partHeader.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
-
+			partHeader := fileHeader(mime.TypeByExtension(filepath.Ext(filename)), "attachment", filename)
 			attachmentPart, err := innerWriter.CreatePart(partHeader)
 			if err != nil {
 				return nil, err
