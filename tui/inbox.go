@@ -907,8 +907,7 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleMouseClick(msg)
 
 	case tea.MouseMotionMsg:
-		// Pointer motion never reaches the list: every message it handles
-		// ends in a fetch-more check, and a move must not request mail.
+		// Pointer motion never reaches the list, which has no use for it.
 		m.handleMouseMotion(msg)
 		return m, nil
 
@@ -979,7 +978,7 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // updateListModel passes msg on to the list model (keys it navigates or
 // filters with, its own messages), keeps the cursor in the window, and asks
-// for more mail when the window reaches the end of what is loaded.
+// for more mail when a key brings the window to the end of what is loaded.
 func (m *Inbox) updateListModel(msg tea.Msg) tea.Cmd {
 	index, count := m.list.Index(), len(m.list.VisibleItems())
 	var cmd tea.Cmd
@@ -987,6 +986,9 @@ func (m *Inbox) updateListModel(msg tea.Msg) tea.Cmd {
 	if m.list.Index() != index || len(m.list.VisibleItems()) != count {
 		m.followCursor(index)
 		m.updateVisualSelection()
+	}
+	if _, isKey := msg.(tea.KeyPressMsg); !isKey {
+		return cmd // the app runs no command for many of its own messages
 	}
 	return tea.Batch(cmd, m.fetchMoreIfNeeded())
 }
@@ -1239,7 +1241,9 @@ func (m *Inbox) fetchMoreIfNeeded() tea.Cmd {
 	if !m.shouldFetchMore() {
 		return nil
 	}
-	return tea.Batch(m.fetchMoreCmds()...)
+	cmds := m.fetchMoreCmds()
+	m.pendingPages, m.isFetching = len(cmds), len(cmds) > 0
+	return tea.Batch(cmds...)
 }
 
 // shouldFetchMore reports whether more mail should be requested: the window
@@ -1528,6 +1532,11 @@ func (m *Inbox) SetEmails(emails []fetcher.Email, accounts []config.Account) {
 	m.accounts = accounts
 	m.allEmails = dedupeEmailsForAccounts(emails, accounts)
 	m.noMoreByAccount = make(map[string]bool)
+	for _, acc := range accounts {
+		// The app syncs whole folders. Only a JMAP server may list fewer
+		// emails than there are.
+		m.noMoreByAccount[acc.ID] = acc.Protocol != "jmap"
+	}
 	m.pendingPages = 0
 
 	// Rebuild tabs: empty for single account, "ALL" + accounts for multiple

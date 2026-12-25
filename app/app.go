@@ -1855,6 +1855,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		// ensureService below would not hand the new inbox to the managers.
 		m.updateSubordinates()
 		m.loadFolderInboxCache(emailstore.FolderInbox)
+		m.folderInbox.SetLoadingEmails(len(m.store.FolderEmails[emailstore.FolderInbox]) == 0)
 		m.current = m.folderInbox
 		m.updateCurrentWindowSize()
 		m.inboxOpen = true
@@ -2096,7 +2097,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {
 			return m, nil
 		}
-		msg.Emails = m.actionManager.FilterPage(msg.FolderName, msg.Emails)
+		// Until the server has removed an email too, the page after the list
+		// begins with emails that are listed already, and would count twice.
+		msg.Emails = filterUnique(m.store.EmailsByAcct[msg.AccountID], m.actionManager.FilterPage(msg.FolderName, msg.Emails))
 		_, fetchCmd := m.folderInbox.Update(msg)
 		m.store.AppendToFolder(msg.FolderName, msg.Emails)
 		m.syncUnreadBadge()

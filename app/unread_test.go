@@ -13,7 +13,7 @@ import (
 // filter on.
 func newUnreadFolderModel(t *testing.T, emails ...fetcher.Email) (*Model, *tui.FolderInbox) {
 	t.Helper()
-	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}}
+	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com", Protocol: "jmap"}} // which lists page by page
 	m := newTestModel(t)
 	m.config = &config.Config{Accounts: accounts}
 	folders := tui.NewFolderInbox([]string{"INBOX"}, accounts)

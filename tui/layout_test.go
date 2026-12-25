@@ -274,7 +274,7 @@ func TestFolderInboxMouseCmdsAreRunnable(t *testing.T) {
 }
 
 func TestFolderInboxFetchMoreKeepsFolderOfTheScroll(t *testing.T) {
-	one := []config.Account{{ID: "a1", Email: "me@example.com"}}
+	one := []config.Account{{ID: "a1", Email: "me@example.com", Protocol: "jmap"}}
 	fi := newLayoutFolderInbox(t, []string{"INBOX", "Archive"}, one, layoutTestEmails(3, "a1"), 120, 30)
 	row := rowOf(fi.View().Content, "Subject number 1")
 	var cmd tea.Cmd
@@ -303,8 +303,8 @@ func TestFolderInboxFetchMoreKeepsFolderOfTheScroll(t *testing.T) {
 
 func TestFolderInboxFetchMoreForEveryAccountKeepsFolder(t *testing.T) {
 	two := []config.Account{
-		{ID: "a1", Email: "me@example.com"},
-		{ID: "a2", Email: "you@example.com"},
+		{ID: "a1", Email: "me@example.com", Protocol: "jmap"},
+		{ID: "a2", Email: "you@example.com", Protocol: "jmap"},
 	}
 	fi := newLayoutFolderInbox(t, []string{"INBOX", "Archive"}, two, append(layoutTestEmails(2, "a1"), layoutTestEmails(2, "a2")...), 120, 30)
 	row := rowOf(fi.View().Content, "Subject number 1")
@@ -358,7 +358,9 @@ func TestInboxWheelFetchesMoreAtBottom(t *testing.T) {
 	inbox.SetSize(100, 30)
 	var cmd tea.Cmd
 	for range 5 {
-		_, cmd = inbox.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+		if _, c := inbox.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown}); c != nil {
+			cmd = c
+		}
 	}
 	if cmd == nil {
 		t.Fatal("scrolling to the end with the wheel did not request more emails")
