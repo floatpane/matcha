@@ -36,7 +36,9 @@ func fprint(w io.Writer, a ...any) {
 }
 
 // resolveAccount centralizes the logic for loading the config and selecting an account.
-// It returns the loaded config and the selected account, or an error.
+// It returns the loaded config and the selected account, or an error. Passwords
+// are left to the mail service; a command that does without it has to call the
+// account's LoadPasswords.
 func resolveAccount(fromEmail string) (*config.Config, *config.Account, error) {
 	cfg, err := configLoadConfig()
 	if err != nil {

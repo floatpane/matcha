@@ -2,6 +2,7 @@ package fetcher
 
 import (
 	"cmp"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -108,12 +109,13 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 		return emails, state, nil
 	}
 
-	// Every UID in the folder: what is gone and what is new.
+	// Every UID in the folder: what is gone and what is new. Mail another
+	// program flagged \Deleted counts as gone until it removes the flag.
 	var searchOpts *imap.SearchOptions
 	if caps.Has(imap.CapESearch) {
 		searchOpts = &imap.SearchOptions{ReturnAll: true}
 	}
-	search, err := c.UIDSearch(&imap.SearchCriteria{}, searchOpts).Wait()
+	search, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}}, searchOpts).Wait()
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
 	}
@@ -164,10 +166,10 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 // syncFilter names the account settings that decide which mail is skipped,
 // so a change to them refetches the folder.
 func syncFilter(account *config.Account) string {
-	if account.CatchAll {
+	if account.CatchAll || account.SharesMailbox == "" {
 		return "*"
 	}
-	return determineFetchEmail(account)
+	return fmt.Sprintf("%s|%s|%s|%t", determineFetchEmail(account), account.GetSendAsEmail(), account.SharesMailbox, account.ListsRest)
 }
 
 // listedUnread returns how many of the unread emails the server counts in a
@@ -185,7 +187,7 @@ func listedUnread(c *imapclient.Client, account *config.Account, folder string, 
 	if err != nil || sel.UIDValidity != state.UIDValidity {
 		return unread
 	}
-	unseen, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen}}, nil).Wait()
+	unseen, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen, imap.FlagDeleted}}, nil).Wait()
 	if err != nil {
 		return unread
 	}

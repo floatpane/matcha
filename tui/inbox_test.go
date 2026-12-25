@@ -328,6 +328,21 @@ func TestInboxAccountLabelUsesMatchingRecipient(t *testing.T) {
 	}
 }
 
+func TestInboxCatchAllLabelIsAnAddressOfTheAccount(t *testing.T) {
+	accounts := []config.Account{{ID: "account-1", Email: "me@mine.example", CatchAll: true}}
+	emails := []fetcher.Email{
+		{UID: 1, From: "a@example.com", To: []string{"bob@elsewhere.example", "sales@mine.example"}, Subject: "Alias", AccountID: "account-1"},
+		{UID: 2, From: "b@example.com", To: []string{"list@lists.example"}, Subject: "Mailing list", AccountID: "account-1"},
+	}
+
+	inbox := NewInbox(emails, accounts)
+	for i, want := range []string{"sales@mine.example", "me@mine.example"} {
+		if row := inbox.list.Items()[i].(item); row.accountEmail != want {
+			t.Errorf("%s: the row names %q, want %q", row.title, row.accountEmail, want)
+		}
+	}
+}
+
 func TestInboxOpenSearchResultEmbedsEmailInViewMsg(t *testing.T) {
 	accounts := []config.Account{
 		{ID: "account-1", Email: "mail.example.com", FetchEmail: "first@example.com"},
@@ -1644,7 +1659,11 @@ func TestInboxSetEmailsAllocations(t *testing.T) {
 
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	allocs := testing.AllocsPerRun(3, func() { inbox.SetEmails(emails, accounts) })
+	run := 0
+	allocs := testing.AllocsPerRun(3, func() {
+		run++
+		inbox.SetEmails(emails[run%2:], accounts) // other emails than it lists
+	})
 	runtime.ReadMemStats(&after)
 	bytesPerRun := (after.TotalAlloc - before.TotalAlloc) / 4
 

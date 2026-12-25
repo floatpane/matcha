@@ -3,10 +3,10 @@ package fetchcmd
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,8 +111,9 @@ func RefreshEmails(cfg *config.Config, mailbox tui.MailboxKind, counts map[strin
 }
 
 // SearchEmailsCmd searches backend providers across all matching accounts and
-// returns the merged results. resolveProvider is the caller-supplied callback
-// used to obtain a backend.Provider for each account.
+// returns the merged results, with an error that names the accounts it could
+// not search. resolveProvider is the caller-supplied callback used to obtain a
+// backend.Provider for each account.
 func SearchEmailsCmd(cfg *config.Config, resolveProvider ProviderResolver, query backend.SearchQuery, folderName, accountID string) tea.Cmd {
 	var accounts []config.Account
 	for _, acc := range snapshotAccounts(cfg) {
@@ -125,36 +126,31 @@ func SearchEmailsCmd(cfg *config.Config, resolveProvider ProviderResolver, query
 		defer cancel()
 
 		var results []fetcher.Email
-		var firstErr error
-		succeeded := false
+		var failed []string
 		for i := range accounts {
 			acc := &accounts[i]
+			if !hasFolder(acc.ID, folderName) {
+				continue
+			}
 			p := resolveProvider(acc)
 			if p == nil {
-				if firstErr == nil {
-					firstErr = fmt.Errorf("provider not found for account %s", acc.ID)
-				}
+				failed = append(failed, acc.Email+": provider not found")
 				continue
 			}
 			emails, err := p.Search(ctx, folderName, query)
 			if err != nil {
-				if errors.Is(err, backend.ErrNotSupported) {
-					continue
-				}
-				if firstErr == nil {
-					firstErr = err
-				}
+				failed = append(failed, fmt.Sprintf("%s: %v", acc.Email, err))
 				continue
 			}
-			succeeded = true
 			results = append(results, BackendEmailsToFetcher(emails)...)
-		}
-		if !succeeded && firstErr != nil {
-			return tui.SearchResultsMsg{Query: query, Err: firstErr}
 		}
 		SortFetcherEmails(results)
 
-		return tui.SearchResultsMsg{Query: query, Emails: results}
+		msg := tui.SearchResultsMsg{Query: query, Emails: results}
+		if len(failed) > 0 {
+			msg.Err = fmt.Errorf("could not search %s", strings.Join(failed, "; "))
+		}
+		return msg
 	}
 }
 
@@ -381,7 +377,7 @@ func MarkEmailAsReadCmd(account *config.Account, uid uint32, accountID string, f
 	}
 	acct := *account
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 		defer cancel()
 		err := fetcher.MarkEmailsAsReadInMailbox(ctx, &acct, folderName, []uint32{uid})
 		return tui.EmailMarkedReadMsg{UID: uid, AccountID: accountID, Err: err}
@@ -395,7 +391,7 @@ func MarkEmailAsUnreadCmd(account *config.Account, uid uint32, accountID string,
 	}
 	acct := *account
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 		defer cancel()
 		err := fetcher.MarkEmailsAsUnreadInMailbox(ctx, &acct, folderName, []uint32{uid})
 		return tui.EmailMarkedUnreadMsg{UID: uid, AccountID: accountID, Err: err}

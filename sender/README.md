@@ -1,6 +1,6 @@
 # sender
 
-The `sender` package handles email composition and delivery over SMTP. It constructs properly formatted multipart MIME messages and sends them through the configured SMTP server.
+The `sender` package handles email composition and delivery over SMTP. It constructs properly formatted multipart MIME messages and sends them through the configured SMTP server, or for JMAP accounts without one through `backend/jmap`.
 
 ## Architecture
 

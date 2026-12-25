@@ -1,6 +1,7 @@
 package send
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,5 +44,23 @@ func TestSendEmailFailsOnUnreadableAttachment(t *testing.T) {
 	}
 	if svc.queued {
 		t.Fatal("email was queued without its attachment")
+	}
+}
+
+// Two files of the same name are two attachments.
+func TestReadAttachmentsKeepsFilesOfTheSameName(t *testing.T) {
+	paths := make([]string, 2)
+	for i, content := range []string{"first", "second"} {
+		paths[i] = filepath.Join(t.TempDir(), "report.pdf")
+		if err := os.WriteFile(paths[i], []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attachments := map[string][]byte{}
+	if err := readAttachments(attachments, paths); err != nil {
+		t.Fatal(err)
+	}
+	if len(attachments) != 2 || string(attachments["report.pdf"]) != "first" || string(attachments["report (2).pdf"]) != "second" {
+		t.Errorf("attachments = %q", attachments)
 	}
 }

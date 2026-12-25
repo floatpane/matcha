@@ -22,7 +22,8 @@ const dialTimeout = 2 * time.Second
 func callTimeout(method string) time.Duration {
 	switch method {
 	case daemonrpc.MethodPing, daemonrpc.MethodGetStatus, daemonrpc.MethodGetAccounts,
-		daemonrpc.MethodSubscribe, daemonrpc.MethodUnsubscribe, daemonrpc.MethodCancelEmail:
+		daemonrpc.MethodSubscribe, daemonrpc.MethodUnsubscribe, daemonrpc.MethodCancelEmail,
+		daemonrpc.MethodShutdown:
 		return 5 * time.Second
 	case daemonrpc.MethodReloadConfig, daemonrpc.MethodQueueEmail:
 		return time.Minute
@@ -207,4 +208,13 @@ func (c *Client) Status() (*daemonrpc.StatusResult, error) {
 		return nil, err
 	}
 	return &result, nil
+}
+
+// Shutdown asks the daemon to exit. It may close the connection before its
+// answer gets here.
+func (c *Client) Shutdown() error {
+	if err := c.Call(daemonrpc.MethodShutdown, nil, nil); err != nil && !isConnError(err) {
+		return err
+	}
+	return nil
 }

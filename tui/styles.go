@@ -68,6 +68,9 @@ func NewStatus(msg string) Status {
 
 func (m Status) Init() tea.Cmd { return m.spinner.Tick }
 
+// TakesText implements TextTaker.
+func (m Status) TakesText() bool { return false }
+
 func (m Status) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
 		m.width, m.height = size.Width, size.Height
