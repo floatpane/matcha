@@ -220,7 +220,7 @@ matcha.on("email_received", function(email)
     matcha.mark_read(email.uid, email.account_id, email.folder)
 end)`))
 	m.Update(tui.FolderEmailsFetchedMsg{FolderName: "INBOX", Emails: []fetcher.Email{
-		{UID: 2, AccountID: "acct", Subject: "news"}, {UID: 1, AccountID: "acct", Subject: "more news"},
+		{UID: 2, AccountID: "acct", Subject: "news", Date: time.Now()}, {UID: 1, AccountID: "acct", Subject: "more news", Date: time.Now()},
 	}})
 	for i := range 2 {
 		if email := m.folderInbox.GetInbox().GetEmailAtIndex(i); email == nil || !email.IsRead {
