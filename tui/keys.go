@@ -8,3 +8,11 @@ import "unicode/utf8"
 func IsTypeableKey(k string) bool {
 	return k == keySpaceBar || utf8.RuneCountInString(k) == 1
 }
+
+// TextTaker is a view that tells whether what is typed now goes into one of
+// its inputs. The root's own letter keys act only while it does not, and never
+// in a view that does not tell: there a missing shortcut would be noticed,
+// while one that acts on typed text undoes a delete or a send.
+type TextTaker interface {
+	TakesText() bool
+}

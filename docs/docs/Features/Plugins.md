@@ -140,7 +140,7 @@ end)
 
 ### matcha.bind_key(key, area, description, callback)
 
-Register a custom keyboard shortcut. The shortcut is scoped to a specific view area and shows up in the help bar. The callback receives a context table when the key is pressed.
+Register a custom keyboard shortcut. The shortcut is scoped to a specific view area and shows up in the help bar. The callback receives a context table when the key is pressed. A key that types a character, such as `"g"`, never runs while text is typed, so use a key such as `"ctrl+g"` in the composer.
 
 **Parameters:**
 

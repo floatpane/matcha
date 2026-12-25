@@ -147,6 +147,9 @@ func (m Marketplace) Init() tea.Cmd {
 	return fetchFromNewMarketplace
 }
 
+// TakesText implements TextTaker.
+func (m Marketplace) TakesText() bool { return false }
+
 // spinning reports whether the loading spinner runs: while the registry
 // loads, in a marketplace that has one.
 func (m Marketplace) spinning() bool {

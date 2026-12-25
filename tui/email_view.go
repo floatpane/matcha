@@ -297,6 +297,9 @@ func (m *EmailView) Init() tea.Cmd {
 	return m.autoLoadRemoteImagesCmd()
 }
 
+// TakesText implements TextTaker.
+func (m *EmailView) TakesText() bool { return false }
+
 // handleComposeAction checks if the key matches reply, reply-all, or forward
 // and returns the corresponding message. Returns false if no match.
 func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {

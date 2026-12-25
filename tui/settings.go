@@ -236,6 +236,23 @@ func (m *Settings) Init() tea.Cmd {
 	return textinput.Blink
 }
 
+// TakesText implements TextTaker: a form with text fields is open.
+func (m *Settings) TakesText() bool {
+	if m.activePane != PaneContent {
+		return false
+	}
+	switch m.activeCategory {
+	case CategoryAccounts:
+		return m.isCryptoConfig
+	case CategoryEncryption:
+		return !m.secureMode
+	case CategoryPlugins:
+		return m.pluginEditing
+	default:
+		return false
+	}
+}
+
 // categoriesStartY returns the screen row where the first settings category
 // appears: the first inner row of the menu panel.
 func (m *Settings) categoriesStartY() int {
