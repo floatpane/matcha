@@ -33,14 +33,14 @@ const (
 
 // Part is a part of a message that is not a multipart itself.
 type Part struct {
-	ID        string // as IMAP numbers the parts, such as "1.2"
-	MIMEType  string // in lower case, such as "text/plain"
-	Charset   string
-	Encoding  string // the Content-Transfer-Encoding
-	Size      uint32 // of the encoded content; only set by an IMAP server
-	Filename  string // empty if the sender gave none, see Name
-	ContentID string
-	Inline    bool // marked to be shown with the text
+	ID          string // as IMAP numbers the parts, such as "1.2"
+	MIMEType    string // in lower case, such as "text/plain"
+	Charset     string
+	Encoding    string // the Content-Transfer-Encoding
+	Size        uint32 // of the encoded content; only set by an IMAP server
+	Filename    string // empty if the sender gave none, see Name
+	ContentID   string
+	Disposition string // "inline", "attachment" or empty
 	// Text is set if the part belongs to the text that is shown.
 	Text bool
 	// Attachment is set if the part belongs in the list of attachments.
@@ -90,24 +90,24 @@ func newPart(bs *imap.BodyStructureSinglePart, id string, inAlternative, afterTe
 	if d := bs.Disposition(); d != nil {
 		disposition = d
 	}
-	marked := strings.EqualFold(disposition.Value, "attachment")
 	part := Part{
-		ID:        id,
-		MIMEType:  bs.MediaType(),
-		Charset:   bs.Params["charset"],
-		Encoding:  bs.Encoding,
-		Size:      bs.Size,
-		Filename:  cmp.Or(param(disposition.Params, "filename"), param(bs.Params, "name"), param(bs.Params, "filename")),
-		ContentID: strings.Trim(bs.ID, "<> "),
-		Inline:    strings.EqualFold(disposition.Value, "inline"),
+		ID:          id,
+		MIMEType:    bs.MediaType(),
+		Charset:     bs.Params["charset"],
+		Encoding:    bs.Encoding,
+		Size:        bs.Size,
+		Filename:    cmp.Or(param(disposition.Params, "filename"), param(bs.Params, "name"), param(bs.Params, "filename")),
+		ContentID:   strings.Trim(bs.ID, "<> "),
+		Disposition: strings.ToLower(disposition.Value),
 	}
+	marked := part.Disposition == "attachment"
 	if bs.MessageRFC822 != nil && bs.MessageRFC822.Envelope != nil {
 		part.subject = charset.DecodeHeader(bs.MessageRFC822.Envelope.Subject)
 	}
 	switch part.MIMEType {
 	case mimeTextPlain, mimeTextHTML:
 		part.Text = !marked && (part.Filename == "" || !afterText)
-		part.Attachment = !part.Text || part.Inline && part.Filename != ""
+		part.Attachment = !part.Text || part.Disposition == "inline" && part.Filename != ""
 	case "application/pgp-encrypted":
 		// It only says that the next part is encrypted.
 	default:
@@ -222,6 +222,7 @@ func Text(parts []Part, fetch func(Part) ([]byte, error)) (text, mimeType string
 func ReadMessage(raw []byte) (text, mimeType string, atts []Attachment) {
 	parts := ParseMessage(raw)
 	text, mimeType, _ = Text(parts, func(p Part) ([]byte, error) { return p.content, nil })
+	shown := ShownParts(parts, text)
 	for _, p := range parts {
 		if !p.Attachment {
 			continue
@@ -233,10 +234,21 @@ func ReadMessage(raw []byte) (text, mimeType string, atts []Attachment) {
 			MIMEType:  p.MIMEType,
 			ContentID: p.ContentID,
 			// Images in the text are often not marked as inline.
-			Inline: p.Inline || p.ContentID != "" && strings.Contains(text, p.ContentID),
+			Inline: p.Disposition == "inline" || shown[p.ID],
 		})
 	}
 	return text, mimeType, atts
+}
+
+// ShownParts tells by their IDs which parts a text shows, as HTML does with an
+// image whose Content-ID it names.
+func ShownParts(parts []Part, text string) map[string]bool {
+	text = html.UnescapeString(text)
+	shown := make(map[string]bool)
+	for _, p := range parts {
+		shown[p.ID] = p.ContentID != "" && strings.Contains(text, p.ContentID)
+	}
+	return shown
 }
 
 // ReadPart returns the content of one part of a raw message.

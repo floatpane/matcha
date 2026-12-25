@@ -24,10 +24,10 @@ func TestFetchEmailBodyTellsNoTextFromAMissingOne(t *testing.T) {
 		fetches int
 	}{
 		{name: "empty", texts: []string{`BODY[1] ""`}, fetches: 1},
-		{name: "empty, sent as NIL", texts: []string{"BODY[1] NIL"}, fetches: 1},
+		{name: "empty, sent as NIL", texts: []string{"BODY[1] NIL"}, fetches: 2},
 		{name: "sent when asked again", size: 5, texts: []string{"BODY[1] NIL", `BODY[1] "hello"`}, want: "hello", fetches: 2},
 		{name: "never sent", size: 5, texts: []string{`BODY[1] ""`}, err: errTextNotSent, fetches: 3},
-		{name: "message gone", size: 5, texts: []string{""}, err: errTextNotSent, fetches: 3},
+		{name: "message gone", size: 5, texts: []string{""}, err: errTextNotSent, fetches: 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fetches := 0
@@ -38,7 +38,7 @@ func TestFetchEmailBodyTellsNoTextFromAMissingOne(t *testing.T) {
 				text := tc.texts[min(fetches, len(tc.texts)-1)]
 				fetches++
 				if text == "" {
-					return nil
+					return []string{}
 				}
 				return []string{fmt.Sprintf("* 3 FETCH (UID 7 %s)", text)}
 			}})

@@ -320,3 +320,119 @@ func TestUnreadableDateIsTheDateOfArrival(t *testing.T) {
 		t.Errorf("date = %v, want %v", emails[0].Date, want)
 	}
 }
+
+// TestOpenMessageFetches checks which parts are fetched to open a message, and
+// that it takes one FETCH unless a server or a large image gets in the way.
+func TestOpenMessageFetches(t *testing.T) {
+	image := func(name, disposition, content string) string {
+		return "Content-Type: image/png; name=" + name + ".png\nContent-ID: <" + name + "@x>\nContent-Disposition: " + disposition + "\n\n" + content
+	}
+	large := strings.Repeat("A", maxImagesAhead/2+1)
+	message := multipartOf("mixed",
+		multipartOf("related",
+			"Content-Type: text/html\n\n<p>Hi</p><img src='cid:a&#64;x'><img src='cid:b@x'>",
+			"Content-Type: image/png; name=a.png\nContent-ID: <a@x>\n\nA",
+			image("b", "inline", "B")),
+		"Content-Type: text/calendar\n\nBEGIN:VCALENDAR",
+		image("gmail", "attachment", "C"), // Gmail gives all files a Content-ID.
+		"Content-Type: application/pdf; name=a.pdf\n\nPDF",
+		"Content-Type: application/pgp-keys; name=key.asc\n\nKEY")
+	const files = "inline a.png=A, inline b.png=B, invite.ics=BEG, gmail.png=, a.pdf=, key.asc="
+
+	for _, tt := range []struct {
+		name, raw      string
+		sent           func(cmd string) string // the part of a FETCH that the server answers
+		fetches, files string
+	}{
+		{"text, images and invite", message, nil, "[1.1][1.2][1.3][2]", files},
+		{
+			"server refuses many parts", message, func(cmd string) string {
+				if strings.Count(cmd, "[") > 1 {
+					return ""
+				}
+				return cmd
+			},
+			"[1.1][1.2][1.3][2] [1.1] [1.2][1.3] [1.2] [1.3] [2]", files,
+		},
+		{
+			"server leaves parts out", message, func(cmd string) string {
+				first, _, _ := strings.Cut(cmd, "]")
+				return first + "]"
+			},
+			"[1.1][1.2][1.3][2] [1.2][1.3] [1.3] [2]", files,
+		},
+		{
+			"signature", multipartOf("signed", "Content-Type: text/plain\n\nHi", "Content-Type: application/pgp-signature; name=signature.asc\n\nSIG"),
+			nil, "[1][2][]", "signature.asc=SIG",
+		},
+		{
+			"large images", multipartOf("related", "Content-Type: text/html\n\nHi <img src='cid:b@x'>", image("a", "inline", large), image("b", "inline", large), image("c", "inline", large)),
+			nil, "[1][2] [3]", "inline a.png=AAA, inline b.png=AAA, inline c.png=",
+		},
+		{
+			"photo in a plain text", multipartOf("mixed", "Content-Type: text/plain\n\nHi", image("a", "inline", "A")),
+			nil, "[1]", "inline a.png=",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			serve := serveMessages(strings.ReplaceAll(tt.raw, "\n", "\r\n"))
+			srv := &moveServer{fetch: func(cmd string) []string {
+				if tt.sent != nil {
+					if cmd = tt.sent(cmd); cmd == "" {
+						return nil
+					}
+				}
+				return serve(cmd)
+			}}
+			text, _, atts, err := FetchEmailBodyFromMailbox(startMoveIMAPServer(t, srv), "INBOX", 1)
+			if err != nil || !strings.Contains(text, "Hi") {
+				t.Errorf("text = %q, %v", text, err)
+			}
+			var listed []string
+			for _, att := range atts {
+				file := fmt.Sprintf("%s=%.3s", att.Filename, att.Data)
+				if att.Inline {
+					file = "inline " + file
+				}
+				listed = append(listed, file)
+			}
+			if got := strings.Join(listed, ", "); got != tt.files {
+				t.Errorf("files = %s\nwant %s", got, tt.files)
+			}
+
+			var fetches []string
+			for _, cmd := range srv.commands(t) {
+				if strings.Contains(cmd, "FETCH") && !strings.Contains(cmd, "BODYSTRUCTURE") {
+					var parts string
+					for _, section := range fetchSectionRe.FindAllStringSubmatch(cmd, -1) {
+						parts += "[" + section[1] + "]"
+					}
+					fetches = append(fetches, parts)
+				}
+			}
+			if got := strings.Join(fetches, " "); got != tt.fetches {
+				t.Errorf("fetched %s\nwant    %s", got, tt.fetches)
+			}
+		})
+	}
+}
+
+// TestOpenMessageWithManyImages: a server may refuse a command of more than
+// 1000 bytes.
+func TestOpenMessageWithManyImages(t *testing.T) {
+	parts := make([]string, 61)
+	parts[0] = "Content-Type: text/html\n\n"
+	for i := 1; i < len(parts); i++ {
+		parts[0] += fmt.Sprintf("<img src='cid:%d@x'>", i)
+		parts[i] = fmt.Sprintf("Content-Type: image/png\nContent-ID: <%d@x>\n\nPNG", i)
+	}
+	srv := &moveServer{fetch: serveMessages(strings.ReplaceAll(multipartOf("related", parts...), "\n", "\r\n"))}
+	_, _, atts, err := FetchEmailBodyFromMailbox(startMoveIMAPServer(t, srv), "INBOX", 1)
+	if err != nil || len(atts) != 60 || slices.ContainsFunc(atts, func(att Attachment) bool { return string(att.Data) != "PNG" }) {
+		t.Errorf("got %+v, %v; want 60 images", atts, err)
+	}
+	cmds := srv.commands(t)
+	if n := srv.count("UID FETCH"); n != 3 || slices.ContainsFunc(cmds, func(cmd string) bool { return len(cmd) > 1000 }) {
+		t.Errorf("%d FETCHes, want 3 of at most 1000 bytes: %q", n, cmds)
+	}
+}
