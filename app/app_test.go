@@ -1268,6 +1268,113 @@ func TestEditAccountSavesSMTPCredentials(t *testing.T) {
 	}
 }
 
+// editAccount opens the form of m's only account the way the settings screen
+// does, enters name as its display name and returns the submitted form.
+func editAccount(t *testing.T, m *Model, name string) tui.Credentials {
+	t.Helper()
+	settings := tui.NewSettings(m.config)
+	settings.RestoreState(tui.SettingsState{ActivePane: tui.PaneContent, ActiveCategory: tui.CategoryAccounts})
+	_, cmd := settings.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if cmd == nil {
+		t.Fatal("the settings screen did not open the account")
+	}
+	open := cmd().(tui.GoToEditAccountMsg)
+	open.Name = name // the form starts with this name instead of having it typed
+	m.Update(open)
+
+	m.current.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // to the last field, where enter submits
+	_, submit := m.current.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if submit == nil {
+		t.Fatal("the form was not submitted")
+	}
+	return submit().(tui.Credentials)
+}
+
+// Renaming an account used to delete its PGP setup, its signature and its
+// pass_cmd. Every field is checked, so one added to config.Account later
+// cannot get lost either.
+func TestEditAccountKeepsEverythingElse(t *testing.T) {
+	for _, form := range []config.Account{
+		{Protocol: "imap", ServiceProvider: "gmail", AuthMethod: "oauth2"},
+		{Protocol: "imap", ServiceProvider: "icloud", AuthMethod: "password"},
+		{Protocol: "imap", ServiceProvider: "custom", AuthMethod: "password"},
+		{Protocol: "jmap", AuthMethod: "token"},
+		{Protocol: "pop3", AuthMethod: "password"},
+		{Protocol: "maildir", AuthMethod: "password"},
+	} {
+		t.Run(form.Protocol+" "+form.ServiceProvider, func(t *testing.T) {
+			var want config.Account
+			fields := reflect.ValueOf(&want).Elem()
+			for i := range fields.NumField() {
+				name := fields.Type().Field(i).Name
+				switch f := fields.Field(i); f.Kind() {
+				case reflect.String:
+					f.SetString(name + strings.Repeat("/long/path", 20))
+				case reflect.Int:
+					f.SetInt(int64(1000 + i))
+				case reflect.Bool:
+					f.SetBool(true)
+				case reflect.Pointer:
+					f.Set(reflect.New(f.Type().Elem()))
+				default:
+					t.Fatalf("give %s, a %s, a value here", name, f.Kind())
+				}
+			}
+			want.Protocol, want.ServiceProvider, want.AuthMethod = form.Protocol, form.ServiceProvider, form.AuthMethod
+			m := NewModel(&config.Config{HasSeenSetupGuide: true, Accounts: []config.Account{want}}, nil, nil, false, nil, nil)
+
+			m.updateConfigFromCredentials(editAccount(t, m, "New name"))
+
+			want.Name = "New name"
+			got := reflect.ValueOf(m.config.Accounts[0])
+			for i := range fields.NumField() {
+				if g, w := got.Field(i).Interface(), fields.Field(i).Interface(); !reflect.DeepEqual(g, w) {
+					t.Errorf("%s = %v, want %v", fields.Type().Field(i).Name, g, w)
+				}
+			}
+		})
+	}
+}
+
+// The password that pass_cmd returned was copied to the OS keyring when the
+// account was edited, which it is meant to avoid.
+func TestEditAccountWithPassCmd(t *testing.T) {
+	useFreshHome(t)
+	keyring.MockInit()
+	cfg := &config.Config{HasSeenSetupGuide: true, Accounts: []config.Account{{
+		ID: "acc", Email: "me@example.com", ServiceProvider: "custom", PassCmd: "pass show me", Password: "from pass_cmd", SC: &config.SessionCache{},
+	}}}
+	m := NewModel(cfg, nil, nil, false, nil, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	stored := func(key string) string {
+		secret, _ := keyring.Get("matcha-email-client", key)
+		return secret
+	}
+
+	edit := editAccount(t, m, "New name")
+	edit.SMTPPassword = "smtp"
+	m.Update(edit)
+	if acc := m.config.Accounts[0]; acc.PassCmd != "pass show me" || acc.Password != "from pass_cmd" || acc.SMTPPassword != "" {
+		t.Errorf("after an edit without a new password: pass_cmd %q, password %q, SMTP password %q", acc.PassCmd, acc.Password, acc.SMTPPassword)
+	}
+	if got := stored("me@example.com"); got != "" {
+		t.Errorf("the keyring got the password %q", got)
+	}
+	if !m.showErrorNotif {
+		t.Error("nothing said that the SMTP password was not saved")
+	}
+
+	edit = editAccount(t, m, "New name")
+	edit.Password, edit.SMTPPassword = "typed", "smtp"
+	m.Update(edit)
+	if acc := m.config.Accounts[0]; acc.PassCmd != "" {
+		t.Errorf("pass_cmd is still %q after a new password was typed", acc.PassCmd)
+	}
+	if main, smtp := stored("me@example.com"), stored("me@example.com:smtp-password"); main != "typed" || smtp != "smtp" {
+		t.Errorf("keyring has the password %q and the SMTP password %q, want the typed ones", main, smtp)
+	}
+}
+
 // The daemon cannot read data encrypted by the app, so turning encryption on
 // drops the service; the next one is chosen anew (direct mode).
 func TestEnablingEncryptionDropsTheMailService(t *testing.T) {
