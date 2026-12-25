@@ -10,12 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	matchaCli "github.com/floatpane/matcha/cli"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/i18n"
 	_ "github.com/floatpane/matcha/i18n/languages" // register locale metadata (plural rules, names)
@@ -45,6 +47,7 @@ func main() {
 	termimage.MaybeRunWorker()
 
 	updater.SetVersion(version)
+	daemonrpc.Build = build()
 
 	args, level, showLogPanel := cliutil.ParseGlobalFlags(os.Args)
 	os.Args = args
@@ -107,7 +110,7 @@ func main() {
 			// Bubble Tea may still be printing the panic report from the
 			// goroutine that panicked; let it finish.
 			time.Sleep(200 * time.Millisecond)
-			fmt.Fprintf(os.Stderr, "\nmatcha crashed. The details are in %s; please include them in a bug report.\n", logFilePath())
+			fmt.Fprintf(os.Stderr, "\nmatcha crashed. The details are in %s; please include them in a bug report.\n", logging.FilePath(logFileName))
 		} else {
 			fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v\n", err)
 		}
@@ -350,15 +353,14 @@ func loadConfigAndSetup() *config.Config {
 	return cfg
 }
 
-// maxLogFileSize is the size at which matcha.log is rotated at startup.
-const maxLogFileSize = 5 << 20
+const logFileName = "matcha.log"
 
 // setupLogging sends the standard logger to the matcha log file and, with
 // --logs, to the in-app log panel. Nothing is written to stdout/stderr while
 // the TUI runs, because that output would corrupt the screen.
 func setupLogging(showLogPanel bool) (<-chan logging.Entry, *tui.LogPanel) {
 	var writers []io.Writer
-	if f := openLogFile(); f != nil {
+	if f := logging.OpenFile(logFileName); f != nil {
 		writers = append(writers, f)
 	}
 
@@ -382,36 +384,6 @@ func setupLogging(showLogPanel bool) (<-chan logging.Entry, *tui.LogPanel) {
 		log.SetOutput(io.MultiWriter(writers...))
 	}
 	return logCh, logPanel
-}
-
-// logFilePath returns where the matcha log is written.
-func logFilePath() string {
-	dir, err := config.GetCacheDir()
-	if err != nil {
-		return "matcha.log"
-	}
-	return filepath.Join(dir, "matcha.log")
-}
-
-// openLogFile opens (creating and rotating as needed) the matcha log file in
-// the cache directory. It returns nil when the file cannot be opened.
-func openLogFile() *os.File {
-	dir, err := config.GetCacheDir()
-	if err != nil {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil
-	}
-	path := logFilePath()
-	if info, err := os.Stat(path); err == nil && info.Size() > maxLogFileSize {
-		_ = os.Rename(path, path+".1")
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil
-	}
-	return f
 }
 
 func setupPlugins(cfg *config.Config) *plugin.Manager {
@@ -558,6 +530,19 @@ func printVersion() {
 		fmt.Printf(" built on %s", date)
 	}
 	fmt.Println()
+}
+
+// build names this binary by its version and commit. Binaries built without
+// the release flags carry the commit in the module version Go gives them.
+func build() string {
+	id := commit
+	if info, ok := debug.ReadBuildInfo(); ok && id == "" && info.Main.Version != "(devel)" {
+		id = info.Main.Version
+	}
+	if id == "" {
+		return version
+	}
+	return fmt.Sprintf("%s (%s)", version, id)
 }
 
 // fullscreenModel runs a standalone TUI screen in the alternate screen with

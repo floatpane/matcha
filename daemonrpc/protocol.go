@@ -18,6 +18,10 @@ type (
 // Event.
 var DecodeMessage = udsrpc.DecodeMessage
 
+// Build is the version and commit of this binary, set by main. The daemon
+// outlives the app, so after an update the two may differ.
+var Build = "dev"
+
 // Standard error codes, re-exported from the shared library.
 const (
 	ErrCodeParse         = udsrpc.ErrCodeParse
@@ -51,6 +55,7 @@ const (
 	MethodQueueEmail      = "QueueEmail"
 	MethodCancelEmail     = "CancelEmail"
 	MethodSearch          = "Search"
+	MethodShutdown        = "Shutdown"
 )
 
 // Event type names.
@@ -77,6 +82,7 @@ type StatusResult struct {
 	Uptime   int64    `json:"uptime_seconds"`
 	Accounts []string `json:"accounts"`
 	PID      int      `json:"pid"`
+	Build    string   `json:"build,omitempty"` // empty from older daemons
 }
 
 type AccountInfo struct {
