@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,13 +51,14 @@ func (s *moveServer) waitClosedFor(t *testing.T, conn int, limit time.Duration) 
 	}
 }
 
-// received returns the commands of a connection.
+// received returns the commands of a connection but the requests for the
+// capabilities, which go-imap sends by itself some time after the login.
 func (s *moveServer) received(conn int) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var cmds []string
 	for i, cmd := range s.cmds {
-		if s.connOf[i] == conn {
+		if s.connOf[i] == conn && cmd != "CAPABILITY" {
 			cmds = append(cmds, cmd)
 		}
 	}
@@ -363,8 +363,7 @@ func TestNothingRunsAfterAFailedSelect(t *testing.T) {
 			}
 			srv.commands(t)
 			for conn := 1; conn <= 2; conn++ {
-				got := slices.DeleteFunc(srv.received(conn), func(cmd string) bool { return cmd == "CAPABILITY" })
-				if got[len(got)-1] != `SELECT "Gone"` {
+				if got := srv.received(conn); got[len(got)-1] != `SELECT "Gone"` {
 					t.Errorf("connection %d went on after the failed SELECT: %q", conn, got)
 				}
 			}
@@ -479,10 +478,8 @@ func TestChangedLoginIsNotReused(t *testing.T) {
 			} else {
 				srv.waitClosedFor(t, 1, 3*replyTimeout) // by itself
 			}
-			// go-imap asks for the capabilities by itself some time after the login.
-			got := slices.DeleteFunc(srv.received(1)[before:], func(cmd string) bool { return cmd == "CAPABILITY" })
-			if len(got) != 0 {
-				t.Errorf("used the old connection: %q", got)
+			if got := srv.received(1); len(got) != before {
+				t.Errorf("used the old connection: %q", got[before:])
 			}
 			srv.commands(t)
 		})
