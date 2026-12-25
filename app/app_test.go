@@ -1049,6 +1049,7 @@ func TestEmbeddedImagesReachEveryReader(t *testing.T) {
 			return cmd
 		},
 		"full screen": func(m *Model) tea.Cmd {
+			m.Update(tui.ViewEmailMsg{UID: 1, AccountID: "a", Folder: "INBOX"})
 			_, cmd := m.Update(tui.EmailBodyFetchedMsg{UID: 1, AccountID: "a", Folder: "INBOX", Body: opened.Body, BodyMIMEType: opened.BodyMIMEType, Attachments: opened.Attachments})
 			return cmd
 		},
@@ -1086,7 +1087,7 @@ func TestParkedReaderDrawsItsImagesForANewSize(t *testing.T) {
 	reader := tui.NewEmailView(emailWithPicture(t), 0, sz.Width, sz.Height, tui.MailboxInbox, false)
 	reader.Update(imagesResult(t, reader.Init()))
 	drawn := reader.VisibleImages()
-	m.previousModel, m.current = reader, &recordingView{}
+	m.previousModel, m.current = reader, tui.NewFilePicker(t.TempDir())
 	m.Update(tea.WindowSizeMsg{Width: 40, Height: 30})
 	_, cmd := m.Update(tui.RestoreViewMsg{})
 	m.Update(imagesResult(t, cmd))
