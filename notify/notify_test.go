@@ -7,10 +7,18 @@ import (
 	"testing"
 )
 
-// TestSendSound checks the command Send runs on each OS: macOS names the
-// default sound only when sound is on, and Linux asks the notification
-// server to suppress sound only when sound is off.
-func TestSendSound(t *testing.T) {
+// TestSend checks the command Send runs on each OS: macOS names the default
+// sound only when sound is on, and Linux asks the notification server to
+// suppress sound only when sound is off. The text comes from emails, so it
+// must never act as an option, a script or markup.
+func TestSend(t *testing.T) {
+	const title, body = `--urgency="critical"`, `<b>Q&A</b> "now"`
+	macOS := func(script string) []string {
+		return []string{"osascript", "-e", "on run argv", "-e", script, "-e", "end run", "--", title, body}
+	}
+	linux := []string{"notify-send", "--app-name=Matcha", "--icon=mail-unread", "--category=email.arrived"}
+	text := []string{"--", title, `&lt;b&gt;Q&amp;A&lt;/b&gt; "now"`}
+
 	origGOOS, origExec := goos, execCommand
 	t.Cleanup(func() { goos, execCommand = origGOOS, origExec })
 
@@ -19,10 +27,10 @@ func TestSendSound(t *testing.T) {
 		sound bool
 		want  []string
 	}{
-		{"darwin", true, []string{"osascript", "-e", `display notification "New mail" with title "Matcha" sound name "default"`}},
-		{"darwin", false, []string{"osascript", "-e", `display notification "New mail" with title "Matcha"`}},
-		{"linux", true, []string{"notify-send", "Matcha", "New mail"}},
-		{"linux", false, []string{"notify-send", "--hint=boolean:suppress-sound:true", "Matcha", "New mail"}},
+		{"darwin", true, macOS(`display notification (item 2 of argv) with title (item 1 of argv) sound name "default"`)},
+		{"darwin", false, macOS(`display notification (item 2 of argv) with title (item 1 of argv)`)},
+		{"linux", true, slices.Concat(linux, text)},
+		{"linux", false, slices.Concat(linux, []string{"--hint=boolean:suppress-sound:true"}, text)},
 	}
 	for _, tt := range tests {
 		goos = tt.goos
@@ -32,7 +40,7 @@ func TestSendSound(t *testing.T) {
 			// Run the test binary with no tests instead of the real command.
 			return exec.Command(os.Args[0], "-test.run=^$")
 		}
-		if err := Send("Matcha", "New mail", tt.sound); err != nil {
+		if err := Send(title, body, tt.sound); err != nil {
 			t.Fatalf("Send on %s (sound=%v): %v", tt.goos, tt.sound, err)
 		}
 		if !slices.Equal(got, tt.want) {

@@ -55,5 +55,7 @@ The command can be anything that exits `0` and prints the password to stdout.
 ## Notes
 
 - **Priority**: `pass_cmd` takes precedence over both the OS keyring and any password stored in a secure (encrypted) config. If `pass_cmd` is set, no other source is consulted.
+- **SMTP**: The password is used for sending as well. An account with `pass_cmd` cannot have a separate SMTP password.
+- **Editing the account**: `pass_cmd` stays when you edit the account in **Settings → Accounts**, unless you type a new password there, which replaces it.
 - **Errors**: If the command exits non-zero or cannot be found, matcha logs the error and continues with an empty password, which will cause authentication to fail. Check the command works in a shell before adding it to your config.
 - **Encryption compatibility**: `pass_cmd` works alongside [Encryption](/Features/Encryption). The command is stored in the encrypted config, and the resolved password is never written to disk.

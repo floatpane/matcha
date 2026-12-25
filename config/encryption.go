@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/floatpane/go-secretbox"
 )
@@ -46,6 +49,12 @@ func getVault() *secretbox.Vault {
 		cachedVault = secretbox.NewVault(path)
 	}
 	return cachedVault
+}
+
+func setVault(v *secretbox.Vault) {
+	vaultMu.Lock()
+	cachedVault = v
+	vaultMu.Unlock()
 }
 
 // secureMetaPath returns the path to the secure.meta file.
@@ -97,8 +106,9 @@ func ClearSessionKey() {
 	getVault().Lock()
 }
 
-// VerifyPassword checks the password against the stored sentinel and unlocks
-// the vault. Returns the derived key for callers that store it via SetSessionKey.
+// VerifyPassword checks the password against the stored sentinel, unlocks the
+// vault and encrypts what is still plain text (see finishEncryption). Returns
+// the derived key for callers that store it via SetSessionKey.
 func VerifyPassword(password string) ([]byte, error) {
 	v := getVault()
 
@@ -116,39 +126,116 @@ func VerifyPassword(password string) ([]byte, error) {
 			return nil, fmt.Errorf("could not read secure metadata: %w", err)
 		}
 	}
+	if err := finishEncryption(); err != nil {
+		v.Lock() // so that the next attempt checks the password again
+		return nil, err
+	}
 	return v.Key(), nil
 }
 
-// EnableSecureMode sets up encryption with the given password. It initialises
-// the vault, re-saves the config with passwords embedded in the encrypted JSON,
-// and re-encrypts all existing data files.
+// EnableSecureMode sets up encryption with the given password. It creates the
+// vault, encrypts all existing data files and moves the passwords from the OS
+// keyring into the encrypted config. If the process dies on the way, the next
+// VerifyPassword finishes the job.
 func EnableSecureMode(password string, cfg *Config) error {
-	v := getVault()
-	if err := v.Init(password); err != nil {
+	if err := createVault(password); err != nil {
 		return fmt.Errorf("could not initialise secure vault: %w", err)
 	}
-
-	rollback := func() {
-		v.Lock()
-		path, _ := secureMetaPath()
-		_ = os.Remove(path)
-	}
-
-	if cfg != nil {
-		if err := SaveConfig(cfg); err != nil {
-			rollback()
-			return fmt.Errorf("failed to save encrypted config: %w", err)
+	if err := encryptData(cfg); err != nil {
+		// secure.meta may only go once no file needs it any more. config.json
+		// never does here: it is the last file to be encrypted.
+		if undoErr := DisableSecureMode(nil); undoErr != nil {
+			return fmt.Errorf("failed to encrypt existing files: %w; encryption stays on: %w", err, undoErr)
 		}
-	}
-	if err := reEncryptCacheFiles(); err != nil {
-		rollback()
 		return fmt.Errorf("failed to encrypt existing files: %w", err)
 	}
 	return nil
 }
 
+// createVault creates secure.meta and unlocks the vault. The file is built
+// under another name first: a crash or a full disk would otherwise leave an
+// incomplete one, which no password opens.
+func createVault(password string) error {
+	if IsSecureModeEnabled() {
+		return errors.New("encryption is already on")
+	}
+	path, err := secureMetaPath()
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp)   // left by a crash; Init would refuse to replace it
+	defer os.Remove(tmp) //nolint:errcheck
+	if err := secretbox.NewVault(tmp).Init(password); err != nil {
+		return err
+	}
+	meta, err := os.ReadFile(tmp)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(path, meta, 0o600); err != nil {
+		return err
+	}
+	v := secretbox.NewVault(path)
+	if err := v.Unlock(password); err != nil {
+		return err
+	}
+	setVault(v)
+	return nil
+}
+
+// encryptData encrypts every data file that is still plain text, config.json
+// last. That one is saved from cfg, which has the passwords; they are deleted
+// from the OS keyring once they are on disk.
+func encryptData(cfg *Config) error {
+	if err := reEncryptCacheFiles(); err != nil {
+		return err
+	}
+	if cfg == nil {
+		return nil
+	}
+	if err := SaveConfig(cfg); err != nil {
+		return err
+	}
+	for _, acc := range cfg.Accounts {
+		// A password the config lacks, because the keyring did not answer
+		// when it was loaded, stays where ResolvePassword finds it.
+		if acc.Password != "" && acc.PassCmd == "" {
+			deleteSecret(acc.Email)
+		}
+		if acc.SMTPPassword != "" {
+			deleteSecret(acc.Email + ":smtp-password")
+		}
+		if acc.PGPPIN != "" {
+			deleteSecret(acc.Email + ":pgp-pin")
+		}
+	}
+	return nil
+}
+
+// finishEncryption encrypts what is plain text although encryption is on:
+// Matcha was stopped while encryption was being turned on or off, or the
+// daemon was in the middle of writing a file when it was turned on.
+//
+// ponytail: every unlock reads all data files; look at their first bytes only
+// if that ever gets slow.
+func finishEncryption() error {
+	path, err := configFile()
+	if err != nil {
+		return err
+	}
+	var cfg *Config
+	if data, err := os.ReadFile(path); err == nil && utf8.Valid(data) {
+		if cfg, err = parseConfig(path, data, false); err != nil {
+			return err
+		}
+	}
+	return encryptData(cfg)
+}
+
 // DisableSecureMode decrypts all files back to plain JSON and removes secure.meta.
-// The config must be passed so passwords can be restored to the OS keyring.
+// The config must be passed so passwords can be restored to the OS keyring. If
+// the process dies on the way, the next VerifyPassword encrypts all files again.
 func DisableSecureMode(cfg *Config) error {
 	if cfg != nil {
 		// The encrypted config is the only place that has the passwords.
@@ -157,50 +244,72 @@ func DisableSecureMode(cfg *Config) error {
 		}
 	}
 	v := getVault()
+	if v.Locked() {
+		return ErrLocked
+	}
+	path, err := secureMetaPath()
+	if err != nil {
+		return err
+	}
 
+	// The rest of this process gets a locked vault: a file it encrypted after
+	// its turn here would be lost with secure.meta.
+	setVault(nil)
+	err = decryptDataFiles(v, cfg != nil)
+	if err == nil && cfg != nil {
+		// Without a secure.meta of its own, this vault makes SaveConfig write
+		// plain JSON and restore keyring passwords.
+		setVault(secretbox.NewVault(""))
+		err = SaveConfig(cfg)
+	}
+	if err == nil {
+		err = os.Remove(path)
+	}
+	if err != nil {
+		setVault(v)
+		if undoErr := encryptData(cfg); undoErr != nil {
+			log.Printf("matcha: could not encrypt all files again: %v", undoErr)
+		}
+		return fmt.Errorf("failed to decrypt existing files: %w", err)
+	}
+	v.Lock()
+	setVault(nil)
+	return nil
+}
+
+// decryptDataFiles decrypts every data file with v, except config.json when
+// skipConfig is set.
+func decryptDataFiles(v *secretbox.Vault, skipConfig bool) error {
 	files, err := collectDataFiles()
 	if err != nil {
 		return err
 	}
 	cfgPath, _ := configFile()
-
 	for _, f := range files {
-		if f == cfgPath {
+		if skipConfig && f == cfgPath {
 			continue
 		}
-		enc, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		plain, err := v.Decrypt(enc)
-		if err != nil {
-			continue // file may not be encrypted
-		}
-		if err := writeDataFile(f, plain, 0o600); err != nil {
+		if err := decryptDataFile(v, f); err != nil {
 			return err
 		}
 	}
-
-	path, _ := secureMetaPath()
-	meta, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-
-	// Lock and leave secure mode before SaveConfig so it writes plain JSON and
-	// restores keyring passwords.
-	v.Lock()
-	if err := os.Remove(path); err != nil {
-		return err
-	}
-
-	if cfg != nil {
-		if err := SaveConfig(cfg); err != nil {
-			_ = writeFileAtomic(path, meta, 0o600)
-			return fmt.Errorf("failed to save plain config: %w", err)
-		}
-	}
 	return nil
+}
+
+func decryptDataFile(v *secretbox.Vault, path string) error {
+	defer lockFile(path)()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	plain, err := v.Decrypt(data)
+	if err != nil {
+		return nil // file may not be encrypted
+	}
+	return writeDataFile(path, plain, 0o600)
 }
 
 // SecureReadFile reads a file, decrypting it if the vault is unlocked. With
@@ -209,7 +318,11 @@ func DisableSecureMode(cfg *Config) error {
 func SecureReadFile(path string) ([]byte, error) {
 	v := getVault()
 	if !v.Locked() {
-		return v.ReadFile(path)
+		data, err := v.ReadFile(path)
+		if errors.Is(err, secretbox.ErrDecrypt) {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+		return data, err
 	}
 	if v.Initialized() {
 		return nil, fmt.Errorf("%s: %w", path, ErrLocked)
@@ -229,6 +342,11 @@ func SecureWriteFile(path string, data []byte, perm os.FileMode) error {
 			return fmt.Errorf("%s: %w", path, ErrLocked)
 		}
 	} else {
+		if !v.Initialized() {
+			// Another matcha turned encryption off, and the key went with
+			// secure.meta: nothing could read the file any more.
+			return fmt.Errorf("%s: encryption was turned off in another matcha, please restart", path)
+		}
 		enc, err := v.Encrypt(data)
 		if err != nil {
 			return err
@@ -258,15 +376,13 @@ func reEncryptCacheFiles() error {
 }
 
 // encryptDataFile encrypts one plain data file in place. Writers running
-// since the vault was unlocked already encrypt, so a file that decrypts is
-// left alone instead of being encrypted twice.
+// since the vault was unlocked already encrypt, so a file that is not text
+// (which encrypted bytes never are) is left alone instead of being encrypted
+// twice.
 func encryptDataFile(path string) error {
 	defer lockFile(path)()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	if _, err := getVault().Decrypt(data); err == nil {
+	if err != nil || !utf8.Valid(data) {
 		return nil
 	}
 	return secureWriteDataFile(path, data, 0o600)
@@ -280,7 +396,7 @@ func collectDataFiles() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, filepath.Join(cfgDir, "config.json"))
+	files = append(files, filepath.Join(cfgDir, "config.json"), filepath.Join(cfgDir, "signature.txt"))
 
 	cDir, err := cacheDir()
 	if err != nil {

@@ -4,11 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/gitmail"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/sender"
 )
 
@@ -81,14 +83,7 @@ func RunSendPatch(args []string) error {
 	// Rewrite the From header to use the configured account's sending
 	// identity. SMTP servers reject messages whose From address doesn't
 	// match the authenticated account.
-	fromAddr := account.SendAsEmail
-	if fromAddr == "" {
-		fromAddr = account.FetchEmail
-	}
-	if fromAddr == "" {
-		fromAddr = account.Email
-	}
-	rawPatch = rewriteFromHeader(rawPatch, account.Name, fromAddr)
+	rawPatch = rewriteFromHeader(rawPatch, account.FormatFromHeader())
 
 	// Inject the To and Cc headers from the CLI into the raw message so the
 	// delivered and sent copies actually contain the recipients. git
@@ -102,25 +97,8 @@ func RunSendPatch(args []string) error {
 		return fmt.Errorf("failed to parse generated patch: %w", err)
 	}
 
-	// Collect all recipients (To + Cc from the patch + CLI cc override)
-	var recipients []string
-	recipients = append(recipients, splitEmailAddrs(p.Header.Get("To"))...)
-	recipients = append(recipients, splitEmailAddrs(p.Header.Get("Cc"))...)
-	if *cc != "" {
-		recipients = append(recipients, splitEmailAddrs(*cc)...)
-	}
-	// Add the --to recipient if not already in the list
-	toInList := false
-	for _, r := range recipients {
-		if strings.EqualFold(strings.TrimSpace(r), strings.TrimSpace(*to)) {
-			toInList = true
-			break
-		}
-	}
-	if !toInList {
-		recipients = append(recipients, *to)
-	}
-
+	// Collect all recipients (--to, --cc and the Cc of the patch)
+	recipients := slices.Concat(splitEmailAddrs(*to), splitEmailAddrs(p.Header.Get("Cc")), splitEmailAddrs(*cc))
 	if len(recipients) == 0 {
 		return fmt.Errorf("no recipients found")
 	}
@@ -159,35 +137,19 @@ func overrideSubject(raw []byte, subject string, version int) []byte {
 	return []byte(strings.Join(lines, "\r\n"))
 }
 
-// splitEmailAddrs splits a comma-separated list of email addresses.
+// splitEmailAddrs splits a list of recipients (see address.Split).
 func splitEmailAddrs(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	var res []string
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			res = append(res, trimmed)
-		}
-	}
-	return res
+	return address.Split(s)
 }
 
 // rewriteFromHeader replaces the From header in a raw RFC 5322 message with
-// the given name and email address. Handles both \r\n and \n line endings.
-func rewriteFromHeader(raw []byte, name, email string) []byte {
-	var newFrom string
-	if name != "" {
-		newFrom = "From: " + name + " <" + email + ">"
-	} else {
-		newFrom = "From: " + email
-	}
+// the given address. Handles both \r\n and \n line endings.
+func rewriteFromHeader(raw []byte, from string) []byte {
 	for _, sep := range []string{"\r\n", "\n"} {
 		lines := strings.Split(string(raw), sep)
 		for i, line := range lines {
 			if strings.HasPrefix(strings.ToLower(line), "from:") {
-				lines[i] = newFrom
+				lines[i] = "From: " + from
 				return []byte(strings.Join(lines, sep))
 			}
 		}
@@ -200,7 +162,7 @@ func rewriteToHeader(raw []byte, to string) []byte {
 	if to == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "To", "To: "+to)
+	return rewriteHeader(raw, "To", strings.Join(splitEmailAddrs(to), ", "))
 }
 
 // rewriteCcHeader replaces or inserts a Cc header in a raw RFC 5322 message.
@@ -208,7 +170,7 @@ func rewriteCcHeader(raw []byte, cc string) []byte {
 	if cc == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "Cc", "Cc: "+cc)
+	return rewriteHeader(raw, "Cc", strings.Join(splitEmailAddrs(cc), ", "))
 }
 
 // rewriteHeader replaces the first header matching name (case-insensitive) in
@@ -221,6 +183,7 @@ func rewriteHeader(raw []byte, name, value string) []byte {
 	if strings.Contains(s, "\r\n") {
 		sep = "\r\n"
 	}
+	value = strings.ReplaceAll(sender.FoldedHeader(name, value), "\r\n", sep)
 	lines := strings.Split(s, sep)
 
 	found := false
