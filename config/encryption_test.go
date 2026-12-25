@@ -398,7 +398,9 @@ func filesIn(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		data, err := os.ReadFile(path)
-		files[path] = string(data)
+		if len(data) > 0 { // empty files, such as locks, hold no data
+			files[path] = string(data)
+		}
 		return err
 	})
 	if err != nil {
