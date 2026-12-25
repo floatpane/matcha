@@ -65,6 +65,7 @@ If matcha is closed or cannot write a file before it has finished, encryption st
 
 - **If you forget your password, your data cannot be recovered.** There is no reset mechanism.
 - The encryption protects data at rest. Once unlocked, data is decrypted in memory for the session.
+- Enabling or disabling encryption empties the cache of email bodies. Matcha downloads an email again the next time you open it.
 - The background daemon never gets your password, so it cannot read encrypted data. While encryption is on, matcha syncs mail itself and the daemon stops; there is no background sync or new-mail notification while matcha is closed.
 - PGP keys and S/MIME certificates referenced by path in your config are not encrypted by matcha (they are external files managed by you).
 - OAuth2 tokens are managed separately and are not covered by this encryption.

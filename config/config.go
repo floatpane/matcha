@@ -546,7 +546,38 @@ func MigrateCacheFiles() error {
 		}
 	}
 
+	// Files named after a folder have other names now. This is the only old
+	// name that surely stood for one folder. Its list is kept: without it, all
+	// mail in the inbox would count as new.
+	for _, d := range []string{"folder_emails", "folder_sync"} {
+		if err := migrate(filepath.Join(dst, d, "INBOX.json"), filepath.Join(dst, d, cacheFileName("INBOX")+".json")); err != nil {
+			return err
+		}
+	}
+
 	return nil
+}
+
+// RemoveOldCacheFiles removes the files of folders and email bodies that
+// earlier versions cached under other names (see MigrateCacheFiles).
+func RemoveOldCacheFiles() {
+	cache, err := cacheDir()
+	if err != nil {
+		return
+	}
+	for _, d := range cacheDirectories {
+		entries, _ := os.ReadDir(filepath.Join(cache, d))
+		for _, entry := range entries {
+			name := entry.Name()
+			// A name that starts with a dot is of a file being written.
+			if entry.IsDir() || strings.HasPrefix(name, ".") || len(name) == len(cacheFileName("")+".json") {
+				continue
+			}
+			if err := removeIfExists(filepath.Join(cache, d, name)); err != nil {
+				log.Printf("config: could not remove old cache file: %v", err)
+			}
+		}
+	}
 }
 
 // configFile returns the full path to the configuration file.

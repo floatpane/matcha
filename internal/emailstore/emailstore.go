@@ -422,7 +422,7 @@ func MergeFolderFetch(previous, fetched []fetcher.Email, failed map[string]error
 // accounts in failed are left untouched (their fetch did not tell us which
 // emails still exist). The slice is copied before this returns, so the caller
 // may keep mutating it.
-func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string, bodyCacheThreshold int) {
+func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string) {
 	SaveFolderEmailsAsync(folderName, emails)
 
 	valid := make(map[string]map[uint32]bool, len(accountIDs))
@@ -437,7 +437,7 @@ func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[s
 		}
 	}
 	backgroundWrites.Go(func() {
-		if err := config.PruneEmailBodyCacheByAccount(folderName, valid, bodyCacheThreshold); err != nil {
+		if err := config.PruneEmailBodyCacheByAccount(folderName, valid); err != nil {
 			log.Printf("Error pruning body cache for %s: %v", folderName, err)
 		}
 	})

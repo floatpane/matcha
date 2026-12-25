@@ -72,6 +72,7 @@ func main() {
 	if err := config.MigrateCacheFiles(); err != nil {
 		log.Printf("warning: cache migration failed: %v", err)
 	}
+	go config.RemoveOldCacheFiles() // they can be large
 
 	initLanguage()
 
@@ -119,7 +120,6 @@ func main() {
 
 	plugins.CallHook(plugin.HookShutdown)
 	plugins.Close()
-	config.FlushEmailBodyCache()
 	fetcher.CloseDebugFiles()
 }
 

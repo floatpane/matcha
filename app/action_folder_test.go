@@ -246,8 +246,8 @@ func TestActionsAfterOpeningTheInboxWithARunningService(t *testing.T) {
 }
 
 // blockBodyCache makes the body cache lookup wait until the returned release
-// function is called, as the first lookup does while it loads the cache from
-// disk. It reports each lookup on the returned channel.
+// function is called, as a slow disk would. It reports each lookup on the
+// returned channel.
 func blockBodyCache(t *testing.T, body *config.CachedEmailBody) (<-chan struct{}, func()) {
 	t.Helper()
 	entered := make(chan struct{}, 4)
@@ -373,5 +373,34 @@ func TestFolderListWithoutTheOpenFolder(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if got := m.folderInbox.GetCurrentFolder(); got != "INBOX" {
 		t.Errorf("the next folder key opens %q, want the first folder", got)
+	}
+}
+
+func TestCachedBodyIsNotSavedAgain(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	_, release := blockBodyCache(t, &config.CachedEmailBody{UID: 6, AccountID: "a", Body: "cached", BodyMIMEType: "text/plain"})
+	release()
+
+	shown := 0
+	for _, open := range []tea.Msg{
+		tui.UpdatePreviewMsg{UID: 6, AccountID: "a", Folder: "Trash"},
+		tui.ViewEmailMsg{UID: 6, AccountID: "a", Folder: "Trash"},
+	} {
+		_, cmd := m.Update(open)
+		for _, msg := range runBatch(cmd) {
+			switch msg.(type) {
+			case tui.PreviewBodyFetchedMsg, tui.EmailBodyFetchedMsg:
+				m.Update(msg)
+				shown++
+			}
+		}
+	}
+	if shown != 2 {
+		t.Fatalf("%d of 2 cached bodies were shown", shown)
+	}
+	backgroundWrites.Wait()
+	// The lookup above is a stub: only a save puts the body on the disk.
+	if config.GetCachedEmailBody("Trash", 6, "a", 1<<20) != nil {
+		t.Error("a body from the cache was written to it again")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func setup(t *testing.T) {
@@ -14,7 +15,6 @@ func setup(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	resetLRU()
 }
 
 func TestEmailCache_SaveLoadRoundTrip(t *testing.T) {
@@ -367,44 +367,15 @@ func TestEmailBody_FolderIsolation(t *testing.T) {
 	}
 }
 
-func TestEmailBody_PruneRemovesStaleUIDs(t *testing.T) {
-	setup(t)
-
-	b1 := CachedEmailBody{UID: 1, AccountID: "account 1", Body: "body 1"}
-	b2 := CachedEmailBody{UID: 2, AccountID: "account 1", Body: "body 2"}
-	b3 := CachedEmailBody{UID: 3, AccountID: "account 1", Body: "body 3"}
-
-	threshold := 100 * 1024 * 1024
-
-	_ = SaveEmailBody("INBOX", b1, threshold)
-	_ = SaveEmailBody("INBOX", b2, threshold)
-	_ = SaveEmailBody("INBOX", b3, threshold)
-
-	if err := PruneEmailBodyCache("INBOX", map[uint32]string{2: "account 1"}, threshold); err != nil {
-		t.Fatalf("PruneEmailBodyCache: %v", err)
-	}
-
-	if GetCachedEmailBody("INBOX", 1, "account 1", threshold) != nil {
-		t.Error("UID 1 should have been pruned")
-	}
-
-	if GetCachedEmailBody("INBOX", 3, "account 1", threshold) != nil {
-		t.Error("UID 3 should have been pruned")
-	}
-
-	if GetCachedEmailBody("INBOX", 2, "account 1", threshold) == nil {
-		t.Error("UID 2 should still be cached")
-	}
-}
-
 func TestEmailBody_CorruptBodyCacheFile(t *testing.T) {
 	setup(t)
 
 	b := CachedEmailBody{UID: 1, AccountID: "account", Body: "Hello World"}
+	threshold := 100 * 1024 * 1024
 
-	_ = SaveEmailBody("INBOX", b, 100*1024*1024)
+	_ = SaveEmailBody("INBOX", b, threshold)
 
-	path, err := bodyCacheFile("INBOX")
+	path, err := bodyCacheFile("INBOX", 1, "account")
 	if err != nil {
 		t.Fatalf("bodyCacheFile: %v", err)
 	}
@@ -413,8 +384,16 @@ func TestEmailBody_CorruptBodyCacheFile(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	if _, err = LoadEmailBodyCache("INBOX"); err == nil {
-		t.Error("LoadEmailBodyCache should error on corrupt JSON")
+	if got := GetCachedEmailBody("INBOX", 1, "account", threshold); got != nil {
+		t.Errorf("GetCachedEmailBody of a corrupt file = %+v, want nil", got)
+	}
+
+	if err := SaveEmailBody("INBOX", b, threshold); err != nil {
+		t.Fatalf("SaveEmailBody: %v", err)
+	}
+
+	if GetCachedEmailBody("INBOX", 1, "account", threshold) == nil {
+		t.Error("the body fetched again should replace the corrupt file")
 	}
 }
 
@@ -516,14 +495,14 @@ func TestEmailBodyCache_InlineImageDataPreserved(t *testing.T) {
 func TestEmailBodyCache_OldBodiesAreFetchedAgain(t *testing.T) {
 	setup(t)
 
-	path, err := bodyCacheFile("INBOX")
+	path, err := bodyCacheFile("INBOX", 1, "account")
 	if err != nil {
 		t.Fatalf("bodyCacheFile: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	old := `{"folder_name": "INBOX", "bodies": [{"uid": 1, "account_id": "account", "body": "half of it"}]}`
+	old := `{"uid": 1, "account_id": "account", "body": "half of it"}`
 	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
@@ -540,178 +519,91 @@ func TestEmailBodyCache_OldBodiesAreFetchedAgain(t *testing.T) {
 	}
 }
 
-func TestEmailBodyCache_InlineImageDataCountsTowardSize(t *testing.T) {
-	body := CachedEmailBody{
-		UID:       1,
-		AccountID: "account",
-		Body:      "hello",
-		Attachments: []CachedAttachment{
-			{Data: []byte("0123456789")},
-			{Data: []byte("ABCDE")},
-		},
+// saveOldBody caches a body of about 1000 bytes that was last opened that many
+// hours ago.
+func saveOldBody(t *testing.T, folder string, uid uint32, hoursAgo, threshold int) {
+	t.Helper()
+	body := CachedEmailBody{UID: uid, AccountID: "account", Body: strings.Repeat("a", 900)}
+	if err := SaveEmailBody(folder, body, threshold); err != nil {
+		t.Fatalf("SaveEmailBody: %v", err)
 	}
+	path, err := bodyCacheFile(folder, uid, "account")
+	if err != nil {
+		t.Fatalf("bodyCacheFile: %v", err)
+	}
+	opened := time.Now().Add(-time.Duration(hoursAgo) * time.Hour)
+	if err := os.Chtimes(path, opened, opened); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+}
 
-	got := calculateEmailBodySize(&body)
-	if got != len(body.Body)+10+5 {
-		t.Errorf("calculateEmailBodySize: got %d, want %d", got, len(body.Body)+10+5)
+func checkCached(t *testing.T, folder string, uid uint32, want bool) {
+	t.Helper()
+	path, err := bodyCacheFile(folder, uid, "account")
+	if err != nil {
+		t.Fatalf("bodyCacheFile: %v", err)
+	}
+	if _, err := os.Stat(path); (err == nil) != want {
+		t.Errorf("%s UID %d cached = %v, want %v", folder, uid, err == nil, want)
 	}
 }
 
 func TestLRU_EvictsLeastRecentlyUsed(t *testing.T) {
 	setup(t)
 
-	body := strings.Repeat("a", 100)
+	saveOldBody(t, "INBOX", 1, 3, 3500)
+	saveOldBody(t, "INBOX", 2, 4, 3500)
+	saveOldBody(t, "INBOX", 3, 2, 3500)
+	saveOldBody(t, "INBOX", 4, 0, 3500)
 
-	threshold := 250
-
-	b1 := CachedEmailBody{UID: 1, AccountID: "account", Body: body, SizeBytes: len(body)}
-	b2 := CachedEmailBody{UID: 2, AccountID: "account", Body: body, SizeBytes: len(body)}
-	b3 := CachedEmailBody{UID: 3, AccountID: "account", Body: body, SizeBytes: len(body)}
-
-	_ = SaveEmailBody("INBOX", b1, threshold)
-	_ = SaveEmailBody("INBOX", b2, threshold)
-	_ = SaveEmailBody("INBOX", b3, threshold)
-
-	if GetCachedEmailBody("INBOX", 1, "account", threshold) != nil {
-		t.Error("UID 1 should have been evicted (LRU)")
-	}
-
-	if GetCachedEmailBody("INBOX", 2, "account", threshold) == nil {
-		t.Error("UID 2 should still be cached")
-	}
-
-	if GetCachedEmailBody("INBOX", 3, "account", threshold) == nil {
-		t.Error("UID 3 should still be cached")
-	}
+	checkCached(t, "INBOX", 1, true)
+	checkCached(t, "INBOX", 2, false)
+	checkCached(t, "INBOX", 3, true)
+	checkCached(t, "INBOX", 4, true)
 }
 
 func TestLRU_OversizedBodyRejected(t *testing.T) {
 	setup(t)
 
-	body := CachedEmailBody{
-		UID:       1,
-		AccountID: "account",
-		Body:      strings.Repeat("a", 100),
+	saveOldBody(t, "INBOX", 1, 1, 1500)
+	large := CachedEmailBody{UID: 2, AccountID: "account", Body: "text", Attachments: []CachedAttachment{
+		{Filename: "photo.png", Inline: true, Data: make([]byte, 1500)},
+	}}
+	if err := SaveEmailBody("INBOX", large, 1500); err != nil {
+		t.Fatalf("SaveEmailBody: %v", err)
 	}
 
-	_ = SaveEmailBody("INBOX", body, 50)
-
-	if GetCachedEmailBody("INBOX", 1, "account", 50) != nil {
-		t.Error("oversized body should not be stored in LRU")
-	}
+	checkCached(t, "INBOX", 1, true)
+	checkCached(t, "INBOX", 2, false)
 }
 
 func TestLRU_GetPromotesToFront(t *testing.T) {
 	setup(t)
 
-	b1 := CachedEmailBody{UID: 1, AccountID: "account", Body: strings.Repeat("a", 50)}
-	b2 := CachedEmailBody{UID: 2, AccountID: "account", Body: strings.Repeat("a", 50)}
-
-	threshold := 100
-
-	_ = SaveEmailBody("INBOX", b1, threshold)
-	_ = SaveEmailBody("INBOX", b2, threshold)
-
-	GetCachedEmailBody("INBOX", 1, "account", threshold)
-
-	b3 := CachedEmailBody{UID: 3, AccountID: "account", Body: strings.Repeat("a", 50)}
-	_ = SaveEmailBody("INBOX", b3, threshold)
-
-	if GetCachedEmailBody("INBOX", 2, "account", threshold) != nil {
-		t.Error("UID 2 should have been evicted (LRU after promotion of UID 1)")
+	saveOldBody(t, "INBOX", 1, 3, 2500)
+	saveOldBody(t, "INBOX", 2, 2, 2500)
+	if GetCachedEmailBody("INBOX", 1, "account", 2500) == nil {
+		t.Fatal("UID 1 should be cached")
 	}
+	saveOldBody(t, "INBOX", 3, 0, 2500)
 
-	if GetCachedEmailBody("INBOX", 1, "account", threshold) == nil {
-		t.Error("UID 1 should still be cached (was promoted)")
-	}
+	checkCached(t, "INBOX", 1, true)
+	checkCached(t, "INBOX", 2, false)
+	checkCached(t, "INBOX", 3, true)
 }
 
-func TestLRU_DeleteRemovesEntry(t *testing.T) {
+func TestEmailBody_EvictsAcrossFoldersUntilUnderLimit(t *testing.T) {
 	setup(t)
 
-	b := CachedEmailBody{UID: 1, AccountID: "account", Body: strings.Repeat("a", 50)}
+	saveOldBody(t, "INBOX", 1, 4, 100_000)
+	saveOldBody(t, "Sent", 2, 3, 100_000)
+	saveOldBody(t, "Trash", 3, 2, 100_000)
+	saveOldBody(t, "INBOX", 4, 0, 2500) // the limit was lowered
 
-	threshold := 100
-
-	_ = SaveEmailBody("INBOX", b, threshold)
-
-	GetLRUInstance(threshold).Delete("INBOX", 1, "account")
-
-	if GetCachedEmailBody("INBOX", 1, "account", threshold) != nil {
-		t.Error("deleted entry should not be retrievable")
-	}
-}
-
-func TestLRU_ThresholdUpdate(t *testing.T) {
-	setup(t)
-
-	lru1 := GetLRUInstance(100)
-	if lru1.threshold != 100 {
-		t.Errorf("threshold: got %d, want %d", lru1.threshold, 100)
-	}
-
-	lru2 := GetLRUInstance(50)
-	if lru2.threshold != 50 {
-		t.Errorf("updated threshold: got %d, want %d", lru2.threshold, 50)
-	}
-
-	if lru1 != lru2 {
-		t.Error("GetLRUInstance should always return the same pointer")
-	}
-}
-
-func TestEmailBody_EvictsLeastRecentlyAccessedAcrossFolders(t *testing.T) {
-	setup(t)
-
-	b1 := CachedEmailBody{UID: 1, AccountID: "account", Body: strings.Repeat("a", 50)}
-	b2 := CachedEmailBody{UID: 2, AccountID: "account", Body: strings.Repeat("a", 50)}
-	b3 := CachedEmailBody{UID: 3, AccountID: "account", Body: strings.Repeat("a", 50)}
-
-	_ = SaveEmailBody("INBOX", b1, 100)
-	_ = SaveEmailBody("Sent", b2, 100)
-	_ = SaveEmailBody("Trash", b3, 100)
-
-	if got := GetCachedEmailBody("INBOX", 1, "account", 100); got != nil {
-		t.Error("oldest INBOX body should be evicted from LRU")
-	}
-
-	if got := GetCachedEmailBody("Sent", 2, "account", 100); got == nil {
-		t.Error("recent Archive body should still be cached")
-	}
-
-	if got := GetCachedEmailBody("Trash", 3, "account", 100); got == nil {
-		t.Error("new Sent body should be cached")
-	}
-}
-
-func TestEmailBody_EvictsMultipleEntriesUntilUnderLimit(t *testing.T) {
-	setup(t)
-
-	b1 := CachedEmailBody{UID: 1, AccountID: "account", Body: strings.Repeat("a", 50)}
-	b2 := CachedEmailBody{UID: 2, AccountID: "account", Body: strings.Repeat("a", 50)}
-	b3 := CachedEmailBody{UID: 3, AccountID: "account", Body: strings.Repeat("a", 50)}
-	b4 := CachedEmailBody{UID: 4, AccountID: "account", Body: strings.Repeat("a", 150)}
-
-	_ = SaveEmailBody("INBOX", b1, 150)
-	_ = SaveEmailBody("INBOX", b2, 150)
-	_ = SaveEmailBody("INBOX", b3, 150)
-	_ = SaveEmailBody("INBOX", b4, 150)
-
-	if got := GetCachedEmailBody("INBOX", 1, "account", 150); got != nil {
-		t.Error("UID 1 should have been evicted")
-	}
-
-	if got := GetCachedEmailBody("INBOX", 2, "account", 150); got != nil {
-		t.Error("UID 2 should have been evicted")
-	}
-
-	if got := GetCachedEmailBody("INBOX", 3, "account", 150); got != nil {
-		t.Error("UID 3 should have been evicted")
-	}
-
-	if got := GetCachedEmailBody("INBOX", 4, "account", 150); got == nil {
-		t.Error("new Archive body should be cached")
-	}
+	checkCached(t, "INBOX", 1, false)
+	checkCached(t, "Sent", 2, false)
+	checkCached(t, "Trash", 3, true)
+	checkCached(t, "INBOX", 4, true)
 }
 
 func TestLRU_ConcurrentReadWrite(t *testing.T) {
