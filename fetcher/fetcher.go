@@ -1556,11 +1556,12 @@ func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclien
 	select {
 	case slot <- struct{}{}:
 		defer func() { <-slot }()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, actionTimeout)
+		defer cancel()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
-	defer cancel()
 	c, err := connectContext(ctx, account)
 	if err != nil {
 		return err
