@@ -11,6 +11,7 @@ import (
 
 	udsrpc "github.com/floatpane/go-uds-jsonrpc"
 	"github.com/floatpane/matcha/backend"
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 )
 
@@ -199,6 +200,7 @@ func (d *Daemon) handleDeleteEmails(ctx context.Context, _ *daemonrpc.Conn, para
 	if err := p.DeleteEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -219,6 +221,7 @@ func (d *Daemon) handleArchiveEmails(ctx context.Context, _ *daemonrpc.Conn, par
 	if err := p.ArchiveEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -239,6 +242,7 @@ func (d *Daemon) handleMoveEmails(ctx context.Context, _ *daemonrpc.Conn, params
 	if err := p.MoveEmails(ctx, args.UIDs, args.SourceFolder, args.DestFolder); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.SourceFolder, args.AccountID, args.UIDs)
 	return true, nil
 }
 

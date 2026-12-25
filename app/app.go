@@ -1059,11 +1059,17 @@ func (m *Model) deleteAccount(accountID string) error {
 func (m *Model) loadFolderInboxCache(folderName string) {
 	if cached := m.store.FolderEmails[folderName]; len(cached) > 0 {
 		m.folderInbox.SetEmails(cached, m.config.Accounts)
-	} else if diskCached := emailstore.LoadFolderEmailsFromCache(folderName); len(diskCached) > 0 {
+	} else if diskCached := m.loadCachedFolder(folderName); len(diskCached) > 0 {
 		m.store.FolderEmails[folderName] = diskCached
 		m.store.SetFolder(folderName, diskCached)
 		m.folderInbox.SetEmails(diskCached, m.config.Accounts)
 	}
+}
+
+// loadCachedFolder reads a folder's list from disk without the mail that
+// actions removed: a sync may have cached it again since.
+func (m *Model) loadCachedFolder(folderName string) []fetcher.Email {
+	return m.actionManager.FilterPage(folderName, emailstore.LoadFolderEmailsFromCache(folderName))
 }
 
 func (m *Model) setFolderInboxDefaults() {
@@ -1128,7 +1134,7 @@ func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
 		m.setFolderInboxEmails(folderName, cached)
 		return tea.Batch(m.folderInbox.ContinueUnreadFetch(), m.pluginNotifyCmd())
 	}
-	if diskCached := emailstore.LoadFolderEmailsFromCache(folderName); len(diskCached) > 0 {
+	if diskCached := m.loadCachedFolder(folderName); len(diskCached) > 0 {
 		m.store.FolderEmails[folderName] = diskCached
 		m.setFolderInboxEmails(folderName, diskCached)
 		return tea.Batch(m.fetchFolder(folderName), m.pluginNotifyCmd())
@@ -1998,14 +2004,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		retryCmd := m.actionManager.Retry(msg.FolderName, msg.Emails, msg.Errors)
 		previous := m.store.FolderEmails[msg.FolderName]
 		if len(previous) == 0 {
-			previous = emailstore.LoadFolderEmailsFromCache(msg.FolderName)
+			previous = m.loadCachedFolder(msg.FolderName)
 		}
 		// Accounts whose fetch failed keep their known mail instead of vanishing.
 		// Mail an action removed stays out while the server may still list it.
 		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, started, msg.Errors)
-		// Failed accounts keep their previous mail, which may come from the
-		// disk cache and still hold mail an action removed.
-		emails := emailstore.MergeFolderFetch(m.actionManager.FilterPage(msg.FolderName, previous), fetched, msg.Errors)
+		emails := emailstore.MergeFolderFetch(previous, fetched, msg.Errors)
 		if m.plugins != nil {
 			// Only mail that actually arrived, not the whole folder on every refresh.
 			for _, email := range emailstore.NewEmails(previous, fetched) {

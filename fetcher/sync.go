@@ -32,12 +32,13 @@ var syncNow = time.Now
 //
 // The result is also written to the folder's email cache and sync state.
 func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
+	began := time.Now()
 	if hasBackendProvider(account) {
 		emails, err := FetchFolderEmails(account, folder, 0, 0)
 		if err != nil {
 			return nil, err
 		}
-		if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails)); err != nil {
+		if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails), began); err != nil {
 			log.Printf("sync: could not cache %s: %v", folder, err)
 		}
 		return emails, nil
@@ -61,7 +62,7 @@ func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
 
 	// The list is written before the state: if the state write is lost, the
 	// next sync redoes some work but never misses mail.
-	if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails)); err != nil {
+	if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails), began); err != nil {
 		log.Printf("sync: could not cache %s: %v", folder, err)
 		return emails, nil
 	}

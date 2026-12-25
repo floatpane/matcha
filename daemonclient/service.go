@@ -748,7 +748,11 @@ func (s *directService) DeleteEmails(accountID, folder string, uids []uint32) er
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
 	defer cancel()
-	return p.DeleteEmails(ctx, folder, uids)
+	if err := p.DeleteEmails(ctx, folder, uids); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
 }
 
 func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) error {
@@ -758,7 +762,11 @@ func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) e
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
 	defer cancel()
-	return p.ArchiveEmails(ctx, folder, uids)
+	if err := p.ArchiveEmails(ctx, folder, uids); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
 }
 
 func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst string) error {
@@ -768,7 +776,11 @@ func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst str
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
 	defer cancel()
-	return p.MoveEmails(ctx, uids, src, dst)
+	if err := p.MoveEmails(ctx, uids, src, dst); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(src, accountID, uids)
+	return nil
 }
 
 func (s *directService) MarkRead(accountID, folder string, uids []uint32) error {
