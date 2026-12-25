@@ -84,6 +84,9 @@ func (m *SaveFilePicker) Init() tea.Cmd {
 	return nil
 }
 
+// TakesText implements TextTaker.
+func (m *SaveFilePicker) TakesText() bool { return m.editingFilename }
+
 // resize fits the filename input to the input row.
 func (m *SaveFilePicker) resize() {
 	w, h := lsScreenSize(m.width, m.height)
@@ -128,6 +131,13 @@ func (m *SaveFilePicker) update(msg tea.Msg) tea.Cmd {
 			return m.updateFilenameInput(msg)
 		}
 		return m.handleKey(msg)
+
+	default: // pasted text
+		if m.editingFilename {
+			var cmd tea.Cmd
+			m.filenameInput, cmd = m.filenameInput.Update(msg)
+			return cmd
+		}
 	}
 	return nil
 }

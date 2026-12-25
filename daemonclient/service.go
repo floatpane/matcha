@@ -3,10 +3,9 @@ package daemonclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -81,22 +80,13 @@ func NewCLIClient(cfg *config.Config, autoStart bool) Service {
 
 	// Daemon not running — auto-start it.
 	loglevel.Debugf("service: daemon not running, auto-starting")
-	if err := autoStartDaemon(); err != nil {
-		loglevel.Debugf("service: auto-start failed: %v, using direct mode", err)
+	client, err := StartDaemon()
+	if err != nil {
+		log.Printf("service: the daemon did not start, using direct mode: %v", err)
 		return newDirectService(cfg)
 	}
-
-	// Wait briefly for daemon to become ready, then connect.
-	for range 20 {
-		time.Sleep(100 * time.Millisecond)
-		if svc := tryConnectWithConfig(cfg); svc != nil {
-			loglevel.Debugf("service: connected to auto-started daemon")
-			return svc
-		}
-	}
-
-	log.Println("service: daemon started but not responding, using direct mode")
-	return newDirectService(cfg)
+	loglevel.Debugf("service: connected to auto-started daemon")
+	return newDaemonService(cfg, client)
 }
 
 func tryConnectWithConfig(cfg *config.Config) *daemonService {
@@ -124,21 +114,6 @@ func dialDaemon() (*Client, error) {
 	return client, nil
 }
 
-func autoStartDaemon() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-
-	cmd := exec.Command(exe, "daemon", "run") //nolint:noctx
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Stdin = nil
-	cmd.SysProcAttr = DaemonProcAttr()
-
-	return cmd.Start()
-}
-
 // maxReconnectBackoff caps the delay between attempts to reach a daemon that
 // went away (crash, restart, update).
 const maxReconnectBackoff = 30 * time.Second
@@ -160,10 +135,11 @@ type subscription struct {
 type daemonService struct {
 	cfg *config.Config
 
-	mu     sync.Mutex // guards client, subs and closed
+	mu     sync.Mutex // guards client, subs, closed and adding to calls
 	client *Client
 	subs   map[subscription]struct{}
 	closed bool
+	calls  sync.WaitGroup // running calls, which Close lets finish
 
 	reconnectMu sync.Mutex // serializes reconnect attempts
 	events      chan *daemonrpc.Event
@@ -200,7 +176,14 @@ func (s *daemonService) isClosed() bool {
 // call executes fn against the current client. If the call fails with a
 // connection-level error, it attempts to reconnect once and retries.
 func (s *daemonService) call(fn func(*Client) error) error {
-	if s.isClosed() {
+	s.mu.Lock()
+	closed := s.closed
+	if !closed {
+		s.calls.Add(1)
+		defer s.calls.Done()
+	}
+	s.mu.Unlock()
+	if closed {
 		// The app may still flush a pending action after closing the service
 		// (an undo grace period that expires after leaving the inbox): use a
 		// one-off connection instead of resurrecting the event pump.
@@ -216,7 +199,7 @@ func (s *daemonService) call(fn func(*Client) error) error {
 	if client == nil || client.isClosed() {
 		var ok bool
 		if client, ok = s.reconnect(client); !ok {
-			return fmt.Errorf("daemon connection lost and could not be re-established")
+			return errDaemonGone
 		}
 	}
 
@@ -374,11 +357,25 @@ func (s *daemonService) emitResync() bool {
 	return true
 }
 
+var errDaemonGone = errors.New("daemon connection lost and could not be re-established")
+
+// IsUnreachable reports whether an operation of a Service failed because the
+// mail server, or the daemon, could not be reached, so that it may succeed
+// later.
+func IsUnreachable(err error) bool {
+	var answer *daemonrpc.Error
+	if errors.As(err, &answer) {
+		return answer.Code == daemonrpc.ErrCodeUnreachable
+	}
+	return errors.Is(err, errDaemonGone) || isConnError(err) || backend.IsUnreachable(err)
+}
+
 // isConnError reports whether err indicates a broken socket connection
 // rather than an application-level RPC error.
 func isConnError(err error) bool {
-	if err == nil {
-		return false
+	var answer *daemonrpc.Error
+	if err == nil || errors.As(err, &answer) {
+		return false // also when the daemon's own connection to a server broke
 	}
 	msg := err.Error()
 	if strings.Contains(msg, "connection closed") {
@@ -608,6 +605,7 @@ func (s *daemonService) Close() error {
 	}
 	client := s.client
 	s.mu.Unlock()
+	s.calls.Wait()
 	if client != nil {
 		return client.Close()
 	}
@@ -688,7 +686,7 @@ func (s *directService) getProvider(accountID string) (backend.Provider, error) 
 	acct.LoadPasswords()
 	created, err := backend.New(&acct)
 	if err != nil {
-		return nil, &daemonrpc.Error{Code: daemonrpc.ErrCodeInternal, Message: "create provider for " + acct.Email + ": " + err.Error()}
+		return nil, fmt.Errorf("create provider for %s: %w", acct.Email, err)
 	}
 
 	s.mu.Lock()
@@ -723,9 +721,13 @@ func (s *directService) DeleteEmails(accountID, folder string, uids []uint32) er
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
-	return p.DeleteEmails(ctx, folder, uids)
+	if err := p.DeleteEmails(ctx, folder, uids); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
 }
 
 func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) error {
@@ -733,9 +735,13 @@ func (s *directService) ArchiveEmails(accountID, folder string, uids []uint32) e
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
-	return p.ArchiveEmails(ctx, folder, uids)
+	if err := p.ArchiveEmails(ctx, folder, uids); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
 }
 
 func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst string) error {
@@ -743,9 +749,13 @@ func (s *directService) MoveEmails(accountID string, uids []uint32, src, dst str
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
-	return p.MoveEmails(ctx, uids, src, dst)
+	if err := p.MoveEmails(ctx, uids, src, dst); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(src, accountID, uids)
+	return nil
 }
 
 func (s *directService) MarkRead(accountID, folder string, uids []uint32) error {
@@ -753,7 +763,7 @@ func (s *directService) MarkRead(accountID, folder string, uids []uint32) error 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	return p.MarkAsRead(ctx, folder, uids)
 }
@@ -763,7 +773,7 @@ func (s *directService) MarkUnread(accountID, folder string, uids []uint32) erro
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 	defer cancel()
 	return p.MarkAsUnread(ctx, folder, uids)
 }

@@ -73,6 +73,32 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	}
 }
 
+// Matcha does not start with a config it cannot load, so the error has to
+// lead to the mistake.
+func TestLoadConfigErrorsSayWhere(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for data, want := range map[string]string{
+		"{\n  \"accounts\": [\n    {\"id\": \"1\"},\n  ]\n}": "line 4: ",
+		"{":            "line 1: ",
+		`{"theme": 5}`: "theme",
+		`{"accounts": [{"name": "Work", "pgp_key_source": "usb"}]}`: `account "Work": invalid pgp_key_source "usb"`,
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), want) {
+			t.Errorf("LoadConfig of %s: err = %v; want it to name %s and to contain %q", data, err, path, want)
+		}
+	}
+}
+
 func TestHasSeenSetupGuidePersistence(t *testing.T) {
 	keyring.MockInit()
 	tempDir := t.TempDir()
@@ -183,6 +209,7 @@ func TestAccountGetSMTPServer(t *testing.T) {
 		{"Gmail", Account{ServiceProvider: "gmail"}, "smtp.gmail.com"},
 		{"iCloud", Account{ServiceProvider: "icloud"}, "smtp.mail.me.com"},
 		{"Custom", Account{ServiceProvider: "custom", SMTPServer: "smtp.custom.com"}, "smtp.custom.com"},
+		{"POP3", Account{Protocol: "pop3", SMTPServer: "smtp.custom.com"}, "smtp.custom.com"},
 		{"Unsupported", Account{ServiceProvider: "yahoo"}, ""},
 		{"Empty", Account{ServiceProvider: ""}, ""},
 	}
@@ -514,6 +541,29 @@ func TestSearchContactsForAccountFiltersAndSortsByUsage(t *testing.T) {
 	}
 }
 
+// A search runs for every letter typed into To, so it must not run the
+// accounts' pass_cmd, which can take long or ask the user for something.
+func TestSearchContactsAsksForNoPassword(t *testing.T) {
+	isolateHome(t)
+	t.Chdir(t.TempDir())
+	err := SaveConfig(&Config{
+		Accounts:     []Account{{ID: "a1", Email: "me@example.com", PassCmd: "echo secret | tee asked"}},
+		MailingLists: []MailingList{{Name: "Team", Addresses: []string{"ann@example.com"}}},
+	})
+	if err == nil {
+		err = AddContactForAccount("Tea Shop", "tea@example.com", "a1")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches := SearchContactsForAccount("tea", "a1"); len(matches) != 2 || matches[0].Name != "Team" {
+		t.Fatalf("matches = %+v, want the mailing list and the contact", matches)
+	}
+	if _, err := os.Stat("asked"); err == nil {
+		t.Error("the search ran pass_cmd")
+	}
+}
+
 func TestCleanupAccountCacheRemovesOnlyTargetAccountData(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
@@ -708,6 +758,11 @@ func TestAccountGetPorts(t *testing.T) {
 		t.Errorf("Expected custom SMTP port 1587, got %d", customAccount.GetSMTPPort())
 	}
 
+	pop3Account := Account{Protocol: "pop3", SMTPPort: 465}
+	if pop3Account.GetSMTPPort() != 465 {
+		t.Errorf("Expected POP3 account SMTP port 465, got %d", pop3Account.GetSMTPPort())
+	}
+
 	// Custom account with default ports (0 means use default)
 	customDefaultAccount := Account{ServiceProvider: "custom"}
 	if customDefaultAccount.GetIMAPPort() != 993 {
@@ -763,6 +818,17 @@ func TestAccountSendIdentityHelpers(t *testing.T) {
 			t.Fatalf("FormatFromHeader() = %q, want %q", got, "Custom Name <custom@example.com>")
 		}
 	})
+}
+
+func TestFormatFromHeaderQuotesNames(t *testing.T) {
+	for want, account := range map[string]Account{
+		`"Doe, Jane" <me@example.com>`:       {Name: "Doe, Jane", Email: "me@example.com"},
+		`"ACME: Support" <help@example.com>`: {Name: "Me", Email: "me@example.com", SendAsEmail: "ACME: Support <help@example.com>"},
+	} {
+		if got := account.FormatFromHeader(); got != want {
+			t.Errorf("FormatFromHeader() = %q, want %q", got, want)
+		}
+	}
 }
 
 func TestTranslateDateFormat(t *testing.T) {

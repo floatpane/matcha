@@ -109,10 +109,11 @@ func (m *Composer) answerDialog(d composerDialog, yes bool) tea.Cmd {
 	return nil
 }
 
-// installRecipientKeys downloads the PGP keys of recipients and turns PGP
-// encryption on once they are installed.
+// installRecipientKeys turns PGP encryption on and downloads the keys it needs
+// for recipients. Sending does not depend on the download: it looks up the keys
+// that are missing itself, and fails without them.
 func (m *Composer) installRecipientKeys(recipients []string) tea.Cmd {
-	m.enablePGPAfterInstall = true
+	m.encryptPGP = true
 	cmds := make([]tea.Cmd, 0, len(recipients))
 	for _, r := range recipients {
 		cmds = append(cmds, m.installPGPKeyCmd(r))

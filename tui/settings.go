@@ -74,6 +74,7 @@ type Settings struct {
 	pgpPublicKeyInput  textinput.Model
 	pgpPrivateKeyInput textinput.Model
 	pgpKeySource       string // "file" or "yubikey"
+	smimeSign, pgpSign bool   // the form's Sign By Default switches
 	pgpPINInput        textinput.Model
 
 	// Encryption fields
@@ -146,9 +147,9 @@ func NewSettings(cfg *config.Config) *Settings {
 		t := textinput.New()
 		t.Placeholder = placeholder
 		t.Prompt = prompt
-		t.CharLimit = 256
 		t.SetStyles(tiStyles)
 		if isPassword {
+			t.CharLimit = passwordCharLimit
 			t.EchoMode = textinput.EchoPassword
 			t.EchoCharacter = '*'
 		}
@@ -234,6 +235,23 @@ func (m *Settings) RestoreState(state SettingsState) {
 
 func (m *Settings) Init() tea.Cmd {
 	return textinput.Blink
+}
+
+// TakesText implements TextTaker: a form with text fields is open.
+func (m *Settings) TakesText() bool {
+	if m.activePane != PaneContent {
+		return false
+	}
+	switch m.activeCategory {
+	case CategoryAccounts:
+		return m.isCryptoConfig
+	case CategoryEncryption:
+		return !m.secureMode
+	case CategoryPlugins:
+		return m.pluginEditing
+	default:
+		return false
+	}
 }
 
 // categoriesStartY returns the screen row where the first settings category

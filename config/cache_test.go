@@ -512,6 +512,34 @@ func TestEmailBodyCache_InlineImageDataPreserved(t *testing.T) {
 	}
 }
 
+// An email cached by a version that lost some of its text is read again.
+func TestEmailBodyCache_OldBodiesAreFetchedAgain(t *testing.T) {
+	setup(t)
+
+	path, err := bodyCacheFile("INBOX")
+	if err != nil {
+		t.Fatalf("bodyCacheFile: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	old := `{"folder_name": "INBOX", "bodies": [{"uid": 1, "account_id": "account", "body": "half of it"}]}`
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	threshold := 100 * 1024 * 1024
+	if got := GetCachedEmailBody("INBOX", 1, "account", threshold); got != nil {
+		t.Errorf("got %q of an old version", got.Body)
+	}
+	if err := SaveEmailBody("INBOX", CachedEmailBody{UID: 1, AccountID: "account", Body: "all of it"}, threshold); err != nil {
+		t.Fatalf("SaveEmailBody: %v", err)
+	}
+	if got := GetCachedEmailBody("INBOX", 1, "account", threshold); got == nil || got.Body != "all of it" {
+		t.Errorf("got %+v, want the new body", got)
+	}
+}
+
 func TestEmailBodyCache_InlineImageDataCountsTowardSize(t *testing.T) {
 	body := CachedEmailBody{
 		UID:       1,

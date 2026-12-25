@@ -23,7 +23,7 @@ func fillAll(t *testing.T, v reflect.Value) {
 			continue
 		}
 		switch name {
-		case "SC", "Accounts":
+		case "SC", "Accounts", "SharesMailbox", "ListsRest": // the last two are derived
 			continue
 		case "PGPKeySource":
 			f.SetString("yubikey")
@@ -73,7 +73,8 @@ func compareAll(t *testing.T, want, got reflect.Value, prefix string) {
 	typ := want.Type()
 	for i := 0; i < want.NumField(); i++ {
 		name := typ.Field(i).Name
-		if !typ.Field(i).IsExported() || name == "SC" || name == "Accounts" {
+		switch {
+		case !typ.Field(i).IsExported(), name == "SC", name == "Accounts", name == "SharesMailbox", name == "ListsRest":
 			continue
 		}
 		if !reflect.DeepEqual(want.Field(i).Interface(), got.Field(i).Interface()) {

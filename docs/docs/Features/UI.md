@@ -46,7 +46,7 @@ The email reader shows, from the top:
 
 - **Header**: the subject, the sender and the recipients, then the date and how long ago it was. Badges after the date show the [S/MIME](/Features/SMIME) or [PGP](/Features/PGP) status (such as `✅ PGP verified` or `⚠ PGP unverified`), a git patch (`📮 patch`) and the number of attachments (`📎 2`).
 - **Calendar invite**: a [calendar invite](/Features/CALENDAR) appears as a card with the event's details and the keys that answer it.
-- **Body**: the message itself, with a scrollbar at the right edge when it is longer than the screen.
+- **Body**: the message itself, with a scrollbar at the right edge when it is longer than the screen. An email without any text, such as a scan sent as a PDF, says `(no text)`.
 - **Attachments**: press `tab` to move into the list and `enter` to download one.
 - **Help bar**: the keys for this email, such as `r: reply` and `d: delete`, on up to two rows.
 
@@ -105,8 +105,9 @@ Errors, confirmations and plugin messages appear as small boxes in the top-right
 
 - Most of them show an `x: close` hint: press `x` or click the hint to close one sooner.
 - After you send, delete, archive or move email, a notice such as **Message sent** offers `u: undo` for a few seconds (see `undo_delay_seconds` in [Configuration](/Configuration)). Press `u` or click the hint to undo.
+- If the mail server does not answer when an email is to be deleted, archived or moved, a notice says that Matcha will do it later. The email stays off the list, and Matcha tries again when it next fetches the folder, three times in all, and once more when you quit. Press `u` to put the email back instead. If the last try fails too, or if the server refuses, the email comes back and a notice gives the reason.
 
-The two keys are `global.dismiss_notification` and `composer.undo_send` in [`keybinds.json`](/Features/Keybinds). They do nothing while you write an email, fill in the account form or the password prompt, or type in the inbox's search box or filter.
+The two keys are `global.dismiss_notification` and `composer.undo_send` in [`keybinds.json`](/Features/Keybinds). They do nothing while you type in a text field.
 
 ## Mouse Support
 
