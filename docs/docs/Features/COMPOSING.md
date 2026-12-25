@@ -11,6 +11,7 @@ Matcha provides a clean, intuitive interface for writing emails.
 - **🖼️ Inline Images**: Embed images in your emails using Markdown syntax `![alt](path/to/image.png)`.
 - **📎 File Attachments**: Attach files with an integrated file picker.
 - **👥 Contact Autocomplete**: Smart suggestions from your contact history.
+- **📇 Recipient Lists**: Separate recipients with commas or semicolons, with or without names, as in `Doe, Jane <jane@example.com>; bob@example.com`.
 - **💾 Auto-save Drafts**: Never lose your work - drafts are automatically saved.
 - **📨 Multi-Account Sending**: Choose which account to send from with a simple picker.
 - **↩️ Reply Threading**: Proper email threading with In-Reply-To and References headers.

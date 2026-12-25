@@ -24,6 +24,7 @@ import (
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/gitmail"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/sender"
 	"github.com/floatpane/matcha/tui"
 )
@@ -46,6 +47,9 @@ func (s *StringSliceFlag) Set(val string) error {
 
 // ParseEmailAddress parses "Name <email>" or just "email" format.
 func ParseEmailAddress(addr string) (name, email string) {
+	if parsed, err := mail.ParseAddress(addr); err == nil {
+		return parsed.Name, parsed.Address
+	}
 	addr = strings.TrimSpace(addr)
 	if idx := strings.Index(addr, "<"); idx != -1 {
 		name = strings.TrimSpace(addr[:idx])
@@ -61,19 +65,9 @@ func ParseEmailAddress(addr string) (name, email string) {
 	return name, email
 }
 
-// SplitEmails splits a comma-separated list of addresses and trims whitespace.
+// SplitEmails splits a list of recipients (see address.Split).
 func SplitEmails(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	var res []string
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			res = append(res, trimmed)
-		}
-	}
-	return res
+	return address.Split(s)
 }
 
 // MarkdownToHTML converts Markdown to HTML using the existing clib helper.
@@ -606,15 +600,7 @@ func SendRawPatchCmd(deps *Dependencies, msg tui.SendPatchMsg, rawPatch []byte) 
 		// identity. SMTP servers reject messages whose From address doesn't
 		// match the authenticated account. The original author is preserved
 		// in the patch body by git format-patch's "From: " line.
-		fromAddr := account.SendAsEmail
-		if fromAddr == "" {
-			fromAddr = account.FetchEmail
-		}
-		if fromAddr == "" {
-			fromAddr = account.Email
-		}
-		fromName := account.Name
-		rawPatch = rewriteFromHeader(rawPatch, fromName, fromAddr)
+		rawPatch = rewriteFromHeader(rawPatch, account.FormatFromHeader())
 
 		// Inject the To and Cc headers from the TUI form into the raw message so
 		// the delivered and sent copies actually contain the recipients. git
@@ -672,21 +658,14 @@ func patchAccount(cfg *config.Config, accountID string) (*config.Account, error)
 }
 
 // rewriteFromHeader replaces the From header in a raw RFC 5322 message with
-// the given name and email address. It handles both \r\n and \n line endings.
-func rewriteFromHeader(raw []byte, name, email string) []byte {
-	var newFrom string
-	if name != "" {
-		newFrom = "From: " + name + " <" + email + ">"
-	} else {
-		newFrom = "From: " + email
-	}
-
+// the given address. It handles both \r\n and \n line endings.
+func rewriteFromHeader(raw []byte, from string) []byte {
 	// Try \r\n first (standard RFC 5322), then fall back to \n.
 	for _, sep := range []string{"\r\n", "\n"} {
 		lines := strings.Split(string(raw), sep)
 		for i, line := range lines {
 			if strings.HasPrefix(strings.ToLower(line), "from:") {
-				lines[i] = newFrom
+				lines[i] = "From: " + from
 				return []byte(strings.Join(lines, sep))
 			}
 		}

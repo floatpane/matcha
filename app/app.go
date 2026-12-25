@@ -914,11 +914,7 @@ func (m *Model) saveContactsAfterSend(msg tui.SendEmailMsg) {
 	if msg.To == "" {
 		return
 	}
-	for r := range strings.SplitSeq(msg.To, ",") {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
-		}
+	for _, r := range send.SplitEmails(msg.To) {
 		name, email := send.ParseEmailAddress(r)
 		if err := config.AddContactForAccount(name, email, msg.AccountID); err != nil {
 			log.Printf("Error saving contact: %v", err)
@@ -2428,12 +2424,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 
 	case tui.SaveMailingListMsg:
 		if m.config != nil {
-			var addrs []string
-			for part := range strings.SplitSeq(msg.Addresses, ",") {
-				if trimmed := strings.TrimSpace(part); trimmed != "" {
-					addrs = append(addrs, trimmed)
-				}
-			}
+			addrs := send.SplitEmails(msg.Addresses)
 			if msg.EditIndex >= 0 && msg.EditIndex < len(m.config.MailingLists) {
 				m.config.MailingLists[msg.EditIndex] = config.MailingList{
 					Name:      msg.Name,

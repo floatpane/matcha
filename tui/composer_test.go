@@ -58,6 +58,23 @@ func TestNormalizeEmailList(t *testing.T) {
 	}
 }
 
+func TestNormalizeEmailListReadsNamesWithCommas(t *testing.T) {
+	for value, want := range map[string]string{
+		`Doe, John <john@example.com>, bob@example.com`:   `"Doe, John" <john@example.com>, bob@example.com`,
+		`"Doe, John" <john@example.com>; bob@example.com`: `"Doe, John" <john@example.com>, bob@example.com`,
+		`robot[bot] <robot@example.com>`:                  `robot@example.com`,
+	} {
+		if got, ok := normalizeEmailList(value); !ok || got != want {
+			t.Errorf("normalizeEmailList(%q) = %q, %v; want %q", value, got, ok, want)
+		}
+	}
+	for _, value := range []string{"alice, Bob <bob@example.com>", "Doe, bob@example.com"} {
+		if got, ok := normalizeEmailList(value); ok || got != value {
+			t.Errorf("normalizeEmailList(%q) = %q, %v; want it reported as invalid", value, got, ok)
+		}
+	}
+}
+
 func TestComposerEmailValidationOnFieldBlur(t *testing.T) {
 	composer := NewComposer("", "", "", "", false)
 	composer.toInput.SetValue("not-an-email")
@@ -222,6 +239,30 @@ func TestComposerContactSuggestionUsesDisplayName(t *testing.T) {
 
 	if got, want := composer.toInput.Value(), "Alice Example <alice@example.com>, "; got != want {
 		t.Fatalf("Expected suggestion to insert display-name address, got %q, want %q", got, want)
+	}
+}
+
+// Contacts are often named "Last, First", and so are accounts.
+func TestComposerSendsWithCommasInNames(t *testing.T) {
+	accounts := []config.Account{{ID: "account-1", Name: "Doe, Jane", Email: "me@mine.example", CatchAll: true}}
+	composer := NewComposerWithAccounts(accounts, "account-1", "", "Hi", "", true)
+	composer.SetFromOverride("Doe, Jane <sales@mine.example>")
+	composer.showSuggestions = true
+	composer.suggestions = []config.Contact{{Name: "Doe, John", Email: "john@example.com"}}
+	composer.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	msg, ok := composer.sendCmd()().(SendEmailMsg)
+	if !ok {
+		t.Fatalf("the email was not sent: To error %q, From error %q", composer.toError, composer.fromError)
+	}
+	if want := `"Doe, John" <john@example.com>`; msg.To != want {
+		t.Errorf("To = %q, want %q", msg.To, want)
+	}
+	if want := `"Doe, Jane" <sales@mine.example>`; msg.FromOverride != want {
+		t.Errorf("From = %q, want %q", msg.FromOverride, want)
+	}
+	if got := composer.pgpRecipients(); !slices.Equal(got, []string{"john@example.com"}) {
+		t.Errorf("keys are looked up for %q", got)
 	}
 }
 

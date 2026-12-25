@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"net/mail"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	shortcode "github.com/floatpane/go-emoji-shortcode"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/pgp"
 	"github.com/floatpane/matcha/spellcheck"
 )
@@ -330,28 +330,19 @@ func newComposerEditor(placeholder string) textarea.Model {
 }
 
 func normalizeEmailList(value string) (string, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", true
-	}
-
-	parts := strings.Split(value, ",")
-	addresses := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
+	recipients := address.Split(value)
+	for i, recipient := range recipients {
+		bare, err := address.Bare(recipient)
+		if err != nil {
+			return strings.TrimSpace(value), false
 		}
-		addr, err := mail.ParseAddress(part)
-		if err != nil || addr.Address == "" {
-			return value, false
+		// A name with a comma stays in sight, in case it was meant as two
+		// recipients.
+		if !strings.Contains(recipient, ",") {
+			recipients[i] = bare
 		}
-		addresses = append(addresses, addr.Address)
 	}
-	if len(addresses) == 0 {
-		return "", true
-	}
-	return strings.Join(addresses, ", "), true
+	return strings.Join(recipients, ", "), true
 }
 
 func (m *Composer) hasAnyRecipient() bool {
@@ -365,12 +356,12 @@ func (m *Composer) validateFromField() bool { //nolint:unparam
 		m.fromError = ""
 		return true
 	}
-	value := strings.TrimSpace(m.fromInput.Value())
-	addr, err := mail.ParseAddress(value)
-	if value == "" || err != nil || addr.Address == "" {
+	value := address.Quote(m.fromInput.Value())
+	if _, err := address.Bare(value); err != nil {
 		m.fromError = t("composer.invalid_email")
 		return false
 	}
+	m.fromInput.SetValue(value)
 	m.fromError = ""
 	return true
 }
@@ -457,10 +448,11 @@ func (m *Composer) signSMIMEEnabled() bool {
 func (m *Composer) pgpRecipients() []string {
 	var recipients []string
 	for _, s := range []string{m.toInput.Value(), m.ccInput.Value(), m.bccInput.Value()} {
-		for r := range strings.SplitSeq(s, ",") {
-			if email := strings.TrimSpace(r); email != "" {
-				recipients = append(recipients, email)
+		for _, r := range address.Split(s) {
+			if email, err := address.Bare(r); err == nil {
+				r = email
 			}
+			recipients = append(recipients, r)
 		}
 	}
 	return recipients
@@ -1632,7 +1624,7 @@ func (m *Composer) acceptContactSuggestion(i int) {
 		// Mailing list: emit just the addresses to maintain valid email formatting
 		newEmail = strings.Join(selected.Addresses, ", ")
 	case selected.Name != "" && selected.Name != selected.Email:
-		newEmail = fmt.Sprintf("%s <%s>", selected.Name, selected.Email)
+		newEmail = address.Quote(fmt.Sprintf("%s <%s>", selected.Name, selected.Email))
 	default:
 		newEmail = selected.Email
 	}
