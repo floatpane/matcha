@@ -3,7 +3,6 @@ package view
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
@@ -209,10 +208,10 @@ func TestPlaceholderUploadsReachTerminal(t *testing.T) {
 	}
 }
 
-// colorPNG returns a 2x2 PNG of one colour as a base64 payload. Its pixels
+// colorPNG returns a 2x2 PNG of one colour. Its pixels
 // are put in the decoded-image cache, so preparing it starts no sandboxed
 // decoder (hundreds of decodes would make the test slow, worse with -race).
-func colorPNG(t *testing.T, c int) string {
+func colorPNG(t *testing.T, c int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
 	for i := 0; i < len(img.Pix); i += 4 {
@@ -223,7 +222,7 @@ func colorPNG(t *testing.T, c int) string {
 		t.Fatal(err)
 	}
 	decodedImages.Add(sha256.Sum256(buf.Bytes()), img)
-	return base64.StdEncoding.EncodeToString(buf.Bytes())
+	return buf.Bytes()
 }
 
 func TestRecurringImageKeepsItsPlaceholderID(t *testing.T) {

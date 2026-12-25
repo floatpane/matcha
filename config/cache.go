@@ -361,30 +361,27 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 	}
 
 	var matches []Contact
-	allAccounts := false
 
 	// Add mailing lists to matches if they match the query
-	cfg, err := LoadConfig()
-	if err == nil {
-		allAccounts = cfg.SuggestContactsFromAllAccounts
-		for _, list := range cfg.MailingLists {
-			if strings.Contains(strings.ToLower(list.Name), query) {
-				// Convert mailing list to a virtual contact. Addresses are
-				// stored in a dedicated slice so the Email field keeps its
-				// single-address invariant -- avoids corruption by
-				// normalizeContactEmail and exact-match lookups in callers.
-				addresses := append([]string(nil), list.Addresses...)
-				matches = append(matches, Contact{
-					Name:      list.Name,
-					Addresses: addresses,
-					Usage: map[string]ContactUsage{
-						accountID: {
-							UseCount: 9999, // Ensure lists appear at the top
-							LastUsed: time.Now(),
-						},
+	settings := loadContactSettings()
+	allAccounts := settings.SuggestContactsFromAllAccounts
+	for _, list := range settings.MailingLists {
+		if strings.Contains(strings.ToLower(list.Name), query) {
+			// Convert mailing list to a virtual contact. Addresses are
+			// stored in a dedicated slice so the Email field keeps its
+			// single-address invariant -- avoids corruption by
+			// normalizeContactEmail and exact-match lookups in callers.
+			addresses := append([]string(nil), list.Addresses...)
+			matches = append(matches, Contact{
+				Name:      list.Name,
+				Addresses: addresses,
+				Usage: map[string]ContactUsage{
+					accountID: {
+						UseCount: 9999, // Ensure lists appear at the top
+						LastUsed: time.Now(),
 					},
-				})
-			}
+				},
+			})
 		}
 	}
 
@@ -436,6 +433,31 @@ func SearchContactsForAccount(query, accountID string) []Contact {
 	}
 
 	return matches
+}
+
+// contactSettings are the settings a contact search depends on.
+type contactSettings struct {
+	MailingLists                   []MailingList `json:"mailing_lists"`
+	SuggestContactsFromAllAccounts bool          `json:"suggest_contacts_from_all_accounts"`
+}
+
+// loadContactSettings reads only these settings. A search runs for every
+// letter typed into To, and LoadConfig would ask the keyring or pass_cmd for
+// the password of every account each time.
+func loadContactSettings() contactSettings {
+	var settings contactSettings
+	path, err := configFile()
+	if err != nil {
+		return settings
+	}
+	data, err := SecureReadFile(path)
+	if err != nil {
+		return settings
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return contactSettings{}
+	}
+	return settings
 }
 
 // MigrateContactsCacheUsage expands legacy global contact usage to all accounts.

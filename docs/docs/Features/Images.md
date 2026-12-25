@@ -39,7 +39,7 @@ Native support is included for the iTerm2 inline image protocol.
 
 ## Features
 
-- **Inline Email Images**: Display images embedded in HTML emails.
+- **Inline Email Images**: Display images embedded in HTML emails. The text shows at once, and the images follow in the room kept for them.
 - **Remote Image Fetching**: Fetches remote images only after you press `I` for the current message, or by itself when [Load Remote Images](#remote-images) is on.
 - **Data URI Support**: Renders base64-encoded inline images.
 - **Smart Fallback**: Gracefully falls back to clickable links when images aren't supported.

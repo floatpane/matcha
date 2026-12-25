@@ -3,11 +3,13 @@ package diffview
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 	mailpatch "github.com/floatpane/go-mailpatch"
+	"github.com/floatpane/matcha/theme"
 )
 
 var testResetRe = regexp.MustCompile(`\x1b\[0*m`)
@@ -289,6 +291,29 @@ func TestLangFromPath(t *testing.T) {
 	}
 }
 
+func TestNormalizeLang(t *testing.T) {
+	cases := map[string]string{
+		"Go":       "go",
+		"Python":   "python",
+		"py":       "python",
+		"JS":       "javascript",
+		"js":       "javascript",
+		"ts":       "typescript",
+		"sh":       "bash",
+		"  Rust  ": "rust",
+		"rs":       "rust",
+		"rb":       "ruby",
+		"yml":      "yaml",
+		"":         "",
+		"unknown":  "unknown",
+	}
+	for in, want := range cases {
+		if got := normalizeLang(in); got != want {
+			t.Errorf("normalizeLang(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestOuterSGR verifies the SGR construction matches expected format.
 func TestOuterSGR(t *testing.T) {
 	cases := []struct {
@@ -367,6 +392,88 @@ func TestCleanLineText(t *testing.T) {
 			t.Errorf("cleanLineText(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+}
+
+// slowHighlight is Highlight with nothing but the regexes and lipgloss.
+func slowHighlight(code, lang string) string {
+	rules := rulesFor(lang)
+	bestRule := make([]int, len(code))
+	for i, r := range slices.Backward(rules) {
+		for _, m := range r.re.FindAllStringSubmatchIndex(code, -1) {
+			for j := m[2*r.group]; j < m[2*r.group+1]; j++ {
+				bestRule[j] = i + 1
+			}
+		}
+	}
+	var b strings.Builder
+	for i := 0; i < len(code); {
+		j := i + 1
+		for j < len(code) && bestRule[j] == bestRule[i] {
+			j++
+		}
+		if bestRule[i] == 0 {
+			b.WriteString(code[i:j])
+		} else {
+			b.WriteString(hlStyles()[rules[bestRule[i]-1].kind].Render(code[i:j]))
+		}
+		i = j
+	}
+	return b.String()
+}
+
+// TestCodeAsLipglossDrawsIt compares highlighted code, on its own and in the
+// lines of a diff, with what lipgloss makes of every token and every line.
+func TestCodeAsLipglossDrawsIt(t *testing.T) {
+	defer func(th theme.Theme) { theme.ActiveTheme = th }(theme.ActiveTheme)
+	lines := []string{
+		"", "\t \t", "func main() { return Foo$bar(x_1, 0x1F, 1.5e3, 'c', \"a\\\"b\") } // done  ",
+		"\t\tif err := p.parse(ctx, 123); err != nil { return fmt.Errorf(\"line %d: %w\", n, err) }",
+		"\t// a comment with\ta tab that is much too long for one row, and -- some -- dashes - in it",
+		"\t\"a string with\ttabs\", " + strings.Repeat("a-long-word", 9) + " end",
+		"def SELECT class <div id=\"x\"> </div> <!-- c --> #fff 12px a: b; {\"k\": true} [l](u) **b** `q` $HOME - 1",
+		"/* 日本語 é e\u0301 */ x\t👨‍👩‍👧 1\ufe0f\u20e3 -- \u3000", "// " + strings.Repeat("1\ufe0f\u20e3", 40), "a\rb\fc",
+		"\t" + strings.Repeat("ab -c ", 20), "\t// \x1b[31mred\x1b[m \x1b", "\tcaf\xc3", "\x9b1m",
+	}
+	code := strings.Join(lines, "\n") + "\n/* over\n\ttwo lines */ x := `a\nb` + f\n(1)"
+	for _, lang := range []string{"go", "py", "js", "rust", "c", "java", "ruby", "bash", "html", "css", "json", "yaml", "sql", "markdown", "none"} {
+		for _, text := range append(lines, code) {
+			if got, want := Highlight(text, lang), slowHighlight(text, lang); got != want {
+				t.Errorf("%s:\n got %q\nwant %q", lang, got, want)
+			}
+		}
+	}
+	for _, th := range []theme.Theme{theme.Matcha, theme.Rose} {
+		theme.ActiveTheme = th
+		for _, width := range []int{24, 47, 80} {
+			dv := New().Width(width).Files([]mailpatch.FileChange{{}})
+			_ = dv.String()
+			for _, s := range []Style{dv.styles.Add, dv.styles.Filename, {Foreground: "#ff0000"}} {
+				for _, text := range lines {
+					got := dv.codeLine(s, 7, 12, "+ ", text, "go")
+					want := dv.fullLine(s, 7, 12, "+ ", rewriteResets(slowHighlight(text, "go"), s))
+					if got != want {
+						t.Errorf("%s, width %d:\n got %q\nwant %q", th.Name, width, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestLongDiffStaysCheap keeps the lines of a diff from going through lipgloss
+// one token at a time and from compiling their regexes, which took a second
+// for 6,000 lines and hundreds of allocations for each.
+func TestLongDiffStaysCheap(t *testing.T) {
+	lines := make([]mailpatch.Line, 500)
+	for i := range lines {
+		lines[i] = mailpatch.Line{Kind: mailpatch.Add, Text: "\tif err := p.parse(ctx, 123); err != nil { return fmt.Errorf(\"line %d: %w\", n, err) } // note"}
+	}
+	files := []mailpatch.FileChange{{NewPath: "main.go", Hunks: []mailpatch.Hunk{{NewStart: 1, NewLines: len(lines), Lines: lines}}}}
+	perLine := testing.AllocsPerRun(3, func() { RenderUnified(files, 100) }) / float64(len(lines))
+	if perLine > 100 {
+		t.Errorf("%.0f allocations per line, want at most 100", perLine)
+	}
+	t.Logf("%.0f allocations per line", perLine)
 }
 
 func stripANSIDV(s string) string {

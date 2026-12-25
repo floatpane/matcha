@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"net/mail"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	shortcode "github.com/floatpane/go-emoji-shortcode"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/pgp"
 	"github.com/floatpane/matcha/spellcheck"
 )
@@ -218,6 +218,8 @@ type Composer struct {
 	// PGP keys discovered for recipients (local or WKD). Used to decide when to
 	// show the PGP encryption toggle.
 	pgpKeysAvailable map[string]bool
+	// pgpLookedUp holds the recipients refreshPGPKeyAvailability last saw.
+	pgpLookedUp []string
 
 	// smimeCerts caches whether a recipient has an S/MIME certificate.
 	smimeCerts smimeCertLookup
@@ -308,7 +310,6 @@ func newComposerInput(placeholder string) textinput.Model {
 	in := textinput.New()
 	in.Placeholder = placeholder
 	in.Prompt = ""
-	in.CharLimit = 256
 	return in
 }
 
@@ -330,28 +331,19 @@ func newComposerEditor(placeholder string) textarea.Model {
 }
 
 func normalizeEmailList(value string) (string, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", true
-	}
-
-	parts := strings.Split(value, ",")
-	addresses := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
+	recipients := address.Split(value)
+	for i, recipient := range recipients {
+		bare, err := address.Bare(recipient)
+		if err != nil {
+			return strings.TrimSpace(value), false
 		}
-		addr, err := mail.ParseAddress(part)
-		if err != nil || addr.Address == "" {
-			return value, false
+		// A name with a comma stays in sight, in case it was meant as two
+		// recipients.
+		if !strings.Contains(recipient, ",") {
+			recipients[i] = bare
 		}
-		addresses = append(addresses, addr.Address)
 	}
-	if len(addresses) == 0 {
-		return "", true
-	}
-	return strings.Join(addresses, ", "), true
+	return strings.Join(recipients, ", "), true
 }
 
 func (m *Composer) hasAnyRecipient() bool {
@@ -365,12 +357,12 @@ func (m *Composer) validateFromField() bool { //nolint:unparam
 		m.fromError = ""
 		return true
 	}
-	value := strings.TrimSpace(m.fromInput.Value())
-	addr, err := mail.ParseAddress(value)
-	if value == "" || err != nil || addr.Address == "" {
+	value := address.Quote(m.fromInput.Value())
+	if _, err := address.Bare(value); err != nil {
 		m.fromError = t("composer.invalid_email")
 		return false
 	}
+	m.fromInput.SetValue(value)
 	m.fromError = ""
 	return true
 }
@@ -457,10 +449,11 @@ func (m *Composer) signSMIMEEnabled() bool {
 func (m *Composer) pgpRecipients() []string {
 	var recipients []string
 	for _, s := range []string{m.toInput.Value(), m.ccInput.Value(), m.bccInput.Value()} {
-		for r := range strings.SplitSeq(s, ",") {
-			if email := strings.TrimSpace(r); email != "" {
-				recipients = append(recipients, email)
+		for _, r := range address.Split(s) {
+			if email, err := address.Bare(r); err == nil {
+				r = email
 			}
+			recipients = append(recipients, r)
 		}
 	}
 	return recipients
@@ -513,13 +506,18 @@ type smimeCertLookup struct {
 	found, known bool
 }
 
+// refreshPGPKeyAvailability looks up the keys of the recipients added since
+// the last call. It runs on every key typed in a recipient field, and a lookup
+// is a web request: for all of a long list that would be hundreds per key.
 func (m *Composer) refreshPGPKeyAvailability() tea.Cmd {
+	recipients := m.pgpRecipients()
 	var cmds []tea.Cmd
-	for _, email := range m.pgpRecipients() {
-		if !m.pgpKeysAvailable[email] {
+	for _, email := range recipients {
+		if !m.pgpKeysAvailable[email] && !slices.Contains(m.pgpLookedUp, email) {
 			cmds = append(cmds, m.lookupPGPKeyCmd(email))
 		}
 	}
+	m.pgpLookedUp = recipients
 	if len(cmds) == 0 {
 		return nil
 	}
@@ -1151,6 +1149,11 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = lineBreaks(paste.Content)
+		msg = paste
+	}
+
 	switch msg := msg.(type) {
 	case ToggleCcBccMsg:
 		return m, m.toggleCcBcc()
@@ -1632,7 +1635,7 @@ func (m *Composer) acceptContactSuggestion(i int) {
 		// Mailing list: emit just the addresses to maintain valid email formatting
 		newEmail = strings.Join(selected.Addresses, ", ")
 	case selected.Name != "" && selected.Name != selected.Email:
-		newEmail = fmt.Sprintf("%s <%s>", selected.Name, selected.Email)
+		newEmail = address.Quote(fmt.Sprintf("%s <%s>", selected.Name, selected.Email))
 	default:
 		newEmail = selected.Email
 	}
@@ -1845,7 +1848,7 @@ func (m *Composer) GetBody() string {
 
 // SetBody updates the Body field with new content.
 func (m *Composer) SetBody(body string) {
-	m.bodyInput.SetValue(body)
+	m.bodyInput.SetValue(lineBreaks(body))
 	m.invalidateBodyView()
 	// Open spelling/emoji popups hold offsets into the previous text.
 	m.closeBodyPopups()
@@ -1922,7 +1925,6 @@ func (m *Composer) ShowPluginPrompt(placeholder string) {
 	m.pluginPromptInput = textinput.New()
 	m.pluginPromptInput.SetStyles(composerInputStyles())
 	m.pluginPromptInput.Prompt = "> "
-	m.pluginPromptInput.CharLimit = 256
 	m.pluginPromptInput.SetWidth(40) // refitted to the window when rendered
 	m.pluginPromptInput.Focus()
 	m.showPluginPrompt = true

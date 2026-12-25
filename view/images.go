@@ -2,6 +2,7 @@ package view
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -10,7 +11,9 @@ import (
 	"image/png"
 	"math"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/floatpane/termimage/detect"
 	"github.com/floatpane/termimage/render"
@@ -116,7 +119,8 @@ func (b ImageBounds) resolve() ImageBounds {
 	return b
 }
 
-// preparedImage is an image decoded, scaled and encoded for one protocol.
+// preparedImage is an image decoded, scaled and encoded for one protocol, or
+// (ImageProtocolNone) only the room for one that has yet to be decoded.
 type preparedImage struct {
 	protocol ImageProtocol
 	cols     int // terminal columns the image occupies
@@ -124,9 +128,13 @@ type preparedImage struct {
 	pixelW   int // pixel size of the encoded image
 	pixelH   int
 	id       uint32 // unique per encoded payload; sent as the Kitty image id
-	// data is the Kitty transmit sequence, the Sixel sequence, or the
-	// half-block text (rows joined by "\n"), depending on protocol.
+	// data is the Kitty transmit sequence, the Sixel sequence, the
+	// half-block text (rows joined by "\n") or the line to write in the
+	// room, depending on protocol.
 	data string
+	key  encodedKey // what it was encoded for
+	srcW int        // pixel size of the decoded image
+	srcH int
 }
 
 const (
@@ -135,6 +143,9 @@ const (
 	maxDecodedSide = 2048
 	// kittyChunkSize is the maximum base64 payload per Kitty escape sequence.
 	kittyChunkSize = 4096
+	// decodeTimeout ends a decoder that hangs, for which all later images
+	// would wait (see preparing).
+	decodeTimeout = 30 * time.Second
 )
 
 var (
@@ -143,6 +154,10 @@ var (
 	nextImageID       atomic.Uint32
 	errImageTooSmall  = errors.New("image has no pixels")
 	errNoImagePayload = errors.New("empty image payload")
+	// preparing lets one image be prepared at a time. The next render that
+	// wants the same one, as when an email loads its remote images beside its
+	// embedded ones, then finds it in the caches.
+	preparing sync.Mutex
 )
 
 type encodedKey struct {
@@ -167,19 +182,16 @@ func cellPixelSize() (int, int) {
 	return 8, 16
 }
 
-// decodeImagePayload decodes base64 image bytes in the sandboxed worker and
+// decodeImagePayload decodes image bytes in the sandboxed worker and
 // caches the (size-capped) result so re-layouts never decode twice.
-func decodeImagePayload(payload string) ([sha256.Size]byte, *image.NRGBA, error) {
-	var key [sha256.Size]byte
-	data, err := decodeBase64Payload(payload)
-	if err != nil {
-		return key, nil, err
-	}
-	key = sha256.Sum256(data)
+func decodeImagePayload(data []byte) ([sha256.Size]byte, *image.NRGBA, error) {
+	key := sha256.Sum256(data)
 	if img, ok := decodedImages.Get(key); ok {
 		return key, img, nil
 	}
-	img, err := sandbox.DecodeBytes(data)
+	ctx, cancel := context.WithTimeout(context.Background(), decodeTimeout)
+	defer cancel()
+	img, err := sandbox.DecodeBytesContext(ctx, data)
 	if err != nil {
 		return key, nil, err
 	}
@@ -215,26 +227,39 @@ func decodeBase64Payload(payload string) ([]byte, error) {
 	return base64.URLEncoding.DecodeString(payload)
 }
 
-// prepareImage decodes payload and encodes it for protocol so that it fits
-// in bounds. Results are cached per (image, protocol, size).
-func prepareImage(payload string, protocol ImageProtocol, bounds ImageBounds) (*preparedImage, error) {
-	if protocol == ImageProtocolNone {
-		return nil, errors.New("no image protocol")
-	}
+// imageRoom returns the cells an image of w×h pixels takes within bounds, as
+// the key of its encoding short of the hash.
+func imageRoom(w, h int, protocol ImageProtocol, bounds ImageBounds) encodedKey {
 	bounds = bounds.resolve()
-	hash, src, err := decodeImagePayload(payload)
-	if err != nil {
-		return nil, err
-	}
-	cellW, cellH := cellPixelSize()
-	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
 	if protocol == ImageProtocolKittyPlaceholder {
 		bounds.MaxCols = min(bounds.MaxCols, maxPlaceholderCells)
 		bounds.MaxRows = min(bounds.MaxRows, maxPlaceholderCells)
 	}
-	cols, rows := imageCellBox(sw, sh, cellW, cellH, bounds.MaxCols, bounds.MaxRows)
+	if w > maxDecodedSide || h > maxDecodedSide {
+		w, h = fitWithin(w, h, maxDecodedSide, maxDecodedSide)
+	}
+	cellW, cellH := cellPixelSize()
+	cols, rows := imageCellBox(w, h, cellW, cellH, bounds.MaxCols, bounds.MaxRows)
+	return encodedKey{protocol: protocol, cols: cols, rows: rows, cellW: cellW, cellH: cellH}
+}
 
-	key := encodedKey{hash: hash, protocol: protocol, cols: cols, rows: rows, cellW: cellW, cellH: cellH}
+// prepareImage decodes an image and encodes it for protocol so that it fits
+// in bounds. Results are cached per (image, protocol, size). A photo takes a
+// good part of a second, so it must not run in Update.
+func prepareImage(data []byte, protocol ImageProtocol, bounds ImageBounds) (*preparedImage, error) {
+	if protocol == ImageProtocolNone {
+		return nil, errors.New("no image protocol")
+	}
+	preparing.Lock()
+	defer preparing.Unlock()
+	hash, src, err := decodeImagePayload(data)
+	if err != nil {
+		return nil, err
+	}
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	key := imageRoom(sw, sh, protocol, bounds)
+	key.hash = hash
+	cols, rows, cellW, cellH := key.cols, key.rows, key.cellW, key.cellH
 	if p, ok := encodedImages.Get(key); ok {
 		// A placeholder image keeps its id only while the id pool sees it
 		// in use: count this use, and prepare the image again if its id has
@@ -244,7 +269,7 @@ func prepareImage(payload string, protocol ImageProtocol, bounds ImageBounds) (*
 		}
 	}
 
-	p := &preparedImage{protocol: protocol, cols: cols, rows: rows}
+	p := &preparedImage{protocol: protocol, cols: cols, rows: rows, key: key, srcW: sw, srcH: sh}
 	switch protocol {
 	case ImageProtocolKitty:
 		// Never send more pixels than the cell box can show; the terminal

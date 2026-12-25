@@ -1,12 +1,15 @@
 package fetchcmd
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/internal/testhome"
@@ -177,5 +180,56 @@ func stubFolderSync(t *testing.T) {
 	t.Cleanup(func() { fetchFolderEmails, syncFolderEmails = origFetch, origSync })
 	syncFolderEmails = func(acc *config.Account, folder string) ([]fetcher.Email, error) {
 		return fetchFolderEmails(acc, folder, InitialEmailLimit, 0)
+	}
+}
+
+type searchStub struct {
+	backend.Provider
+	err error
+}
+
+func (s searchStub) Search(context.Context, string, backend.SearchQuery) ([]backend.Email, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return []backend.Email{{UID: 1, AccountID: "up"}}, nil
+}
+
+// TestSearchNamesTheAccountsItCouldNotSearch: such an account just had no
+// matches, so its mail seemed not to exist.
+func TestSearchNamesTheAccountsItCouldNotSearch(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	if err := config.SaveAccountFolders("elsewhere", []string{"INBOX"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	providers := map[string]backend.Provider{
+		"up":        searchStub{},
+		"down":      searchStub{err: errors.New("connection reset")},
+		"pop":       searchStub{err: backend.ErrNotSupported},
+		"elsewhere": searchStub{err: errors.New("no such folder")},
+	}
+	for name, tc := range map[string]struct {
+		accounts []string
+		found    int
+		failed   []string
+	}{
+		"all fine":              {[]string{"up"}, 1, nil},
+		"one down":              {[]string{"up", "down"}, 1, []string{"down@example.com: connection reset"}},
+		"only one that can not": {[]string{"pop"}, 0, []string{"pop@example.com: " + backend.ErrNotSupported.Error()}},
+		"two":                   {[]string{"down", "pop", "gone"}, 0, []string{"down@example.com", "pop@example.com", "gone@example.com"}},
+		"without the folder":    {[]string{"up", "elsewhere"}, 1, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resolve := func(a *config.Account) backend.Provider { return providers[a.ID] }
+			msg := SearchEmailsCmd(testConfig(tc.accounts...), resolve, backend.ParseSearchQuery("x"), "Work", "")().(tui.SearchResultsMsg)
+			if len(msg.Emails) != tc.found || (msg.Err != nil) != (tc.failed != nil) {
+				t.Fatalf("found %d, err %v; want %d and failures %q", len(msg.Emails), msg.Err, tc.found, tc.failed)
+			}
+			for _, want := range tc.failed {
+				if !strings.Contains(msg.Err.Error(), want) {
+					t.Errorf("err = %v, want it to name %q", msg.Err, want)
+				}
+			}
+		})
 	}
 }

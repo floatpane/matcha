@@ -42,7 +42,8 @@ static char* md4c_to_html(const char* input, size_t input_len, size_t* out_len) 
     unsigned parser_flags = MD_FLAG_PERMISSIVEAUTOLINKS |
                             MD_FLAG_TABLES |
                             MD_FLAG_STRIKETHROUGH |
-                            MD_FLAG_TASKLISTS;
+                            MD_FLAG_TASKLISTS |
+                            MD_FLAG_HARD_SOFT_BREAKS;
 
     int ret = md_html(input, (MD_SIZE)input_len, md_output_cb, &buf,
                       parser_flags, 0);
@@ -63,6 +64,8 @@ import (
 
 // MarkdownToHTML converts Markdown bytes to HTML using md4c (C).
 // This is significantly faster than goldmark for large documents.
+// Every newline stays a line break: those of an email are meaningful
+// (signatures, addresses, lists).
 func MarkdownToHTML(md []byte) []byte {
 	if len(md) == 0 {
 		return nil
