@@ -2252,6 +2252,9 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		}
 	}
 
+	for i := range folders {
+		folders[i].Unread = listedUnread(c, account, folders[i].Name, folders[i].Unread)
+	}
 	return folders, nil
 }
 

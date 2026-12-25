@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	tea "charm.land/bubbletea/v2"
 	calendar "github.com/floatpane/go-icalendar"
 	"github.com/floatpane/matcha/backend"
@@ -665,6 +667,7 @@ type FoldersFetchedMsg struct {
 	FoldersByAccount map[string][]fetcher.Folder // accountID -> folders
 	MergedFolders    []fetcher.Folder            // unique folders across all accounts
 	Errors           map[string]error            // accountID -> fetch error, if any
+	Asked            time.Time                   // when the fetch began
 }
 
 // SwitchFolderMsg signals switching to a different IMAP folder.

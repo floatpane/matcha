@@ -36,7 +36,7 @@ Each email takes one row: sender, subject and date, plus the account on the **Al
 - **Marks**: unread emails are bold and marked `●`, and emails picked in [visual mode](/usage#visual-mode-multi-select) are marked `✓`.
 - **Borders**: the list's top border shows the folder name and, on the right, the number of emails and, when they apply, the unread count, the active filter, `threaded` and how many emails are picked. The bottom border shows your position, such as `12/250`.
 - **Tabs**: with several accounts, tabs above the list switch between accounts and, when there is room, show their unread counts.
-- **Folders**: unless the terminal is very narrow, a sidebar on the left lists the account's folders with their unread counts.
+- **Folders**: unless the terminal is very narrow, a sidebar on the left lists the account's folders with their unread counts. With several accounts, **All Accounts** lists the folders of all of them and adds up their counts.
 - **Threads**: in [threaded view](/Features/THREADED_VIEW), a conversation with more than one email takes one row that starts with `▸` and ends with its number of emails, such as `▸ Lunch plans (3)`. Press `enter` on it to show its emails, each marked `↳`, under a `▴ Close thread (3)` row. Single emails look as usual.
 - **Preview**: with [split view](/Features/SPLIT_VIEW), the email you open appears in a preview pane beside the list, or below it when **Settings** → **General** → **Split Pane Orientation** is **Vertical**. The pane shows the email's subject in its top border. The help bar's `switch pane` key moves the focus between the list and the preview.
 

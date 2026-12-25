@@ -170,6 +170,38 @@ func syncFilter(account *config.Account) string {
 	return determineFetchEmail(account)
 }
 
+// listedUnread returns how many of the unread emails the server counts in a
+// folder the account lists there, as far as the last sync knows: the others are
+// for another address of a shared mailbox.
+func listedUnread(c *imapclient.Client, account *config.Account, folder string, unread uint32) uint32 {
+	if unread == 0 {
+		return 0
+	}
+	state, _ := config.LoadFolderSyncState(folder, account.ID)
+	if len(state.Skipped) == 0 || state.Filter != syncFilter(account) {
+		return unread
+	}
+	sel, err := c.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil || sel.UIDValidity != state.UIDValidity {
+		return unread
+	}
+	unseen, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen}}, nil).Wait()
+	if err != nil {
+		return unread
+	}
+	skipped := make(map[imap.UID]bool, len(state.Skipped))
+	for _, uid := range state.Skipped {
+		skipped[imap.UID(uid)] = true
+	}
+	unread = 0
+	for _, uid := range unseen.AllUIDs() {
+		if !skipped[uid] {
+			unread++
+		}
+	}
+	return unread
+}
+
 func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectData, condStore bool, filter string, now time.Time) bool {
 	return !hasPrev ||
 		!condStore ||

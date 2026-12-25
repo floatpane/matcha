@@ -8,6 +8,7 @@ import (
 	"log"
 	"slices"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/floatpane/matcha/backend"
@@ -188,6 +189,7 @@ func FetchFoldersCmd(cfg *config.Config) tea.Cmd {
 		if len(accounts) == 0 {
 			return nil
 		}
+		asked := time.Now()
 		foldersByAccount := make(map[string][]fetcher.Folder)
 		errsByAccount := make(map[string]error)
 		var mu sync.Mutex
@@ -213,25 +215,23 @@ func FetchFoldersCmd(cfg *config.Config) tea.Cmd {
 			FoldersByAccount: foldersByAccount,
 			MergedFolders:    MergeFolders(accounts, foldersByAccount),
 			Errors:           errsByAccount,
+			Asked:            asked,
 		}
 	}
 }
 
 // MergeFolders merges per-account folder lists into one list of unique
-// folder names. Unread counts of folders present in several accounts are
-// summed, matching how the cached counts are combined at startup. Accounts are
-// visited in configuration order so the result is deterministic.
+// folder names. Accounts are visited in configuration order so the result is
+// deterministic.
 func MergeFolders(accounts []config.Account, foldersByAccount map[string][]fetcher.Folder) []fetcher.Folder {
 	var merged []fetcher.Folder
-	index := make(map[string]int)
+	seen := make(map[string]bool)
 	for _, acc := range accounts {
 		for _, f := range foldersByAccount[acc.ID] {
-			if i, ok := index[f.Name]; ok {
-				merged[i].Unread += f.Unread
-				continue
+			if !seen[f.Name] {
+				seen[f.Name] = true
+				merged = append(merged, f)
 			}
-			index[f.Name] = len(merged)
-			merged = append(merged, f)
 		}
 	}
 	return merged

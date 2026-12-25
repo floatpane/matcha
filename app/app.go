@@ -1063,6 +1063,10 @@ func (m *Model) loadFolderInboxCache(folderName string) {
 		m.store.FolderEmails[folderName] = diskCached
 		m.store.SetFolder(folderName, diskCached)
 		m.folderInbox.SetEmails(diskCached, m.config.Accounts)
+		// The daemon may have synced the list since the numbers were saved.
+		for accountID, unread := range emailstore.CountUnread(diskCached) {
+			m.store.SetUnread(accountID, folderName, unread)
+		}
 	}
 }
 
@@ -1094,6 +1098,35 @@ func (m *Model) setFolderInboxEmails(folderName string, emails []fetcher.Email) 
 // mail that is gone. Accounts whose fetch failed are left untouched.
 func (m *Model) cacheFolderEmailBodies(folderName string, emails []fetcher.Email, failed map[string]error) {
 	emailstore.CacheFolderSnapshot(folderName, emails, failed, m.config.GetAccountIDs(), m.config.GetBodyCacheThreshold())
+}
+
+// countUnread makes the numbers of unread emails in a folder those of its list,
+// once a fetch that began at started has brought all of it. Accounts in failed
+// keep theirs. Mail that a move is taking there is not listed yet.
+func (m *Model) countUnread(folderName string, started time.Time, failed map[string]error) {
+	counts := emailstore.CountUnread(m.store.FolderEmails[folderName])
+	for _, account := range m.config.Accounts {
+		if _, ok := failed[account.ID]; ok {
+			continue
+		}
+		_, arriving := m.actionManager.HeldUnread(account.ID, folderName, started)
+		m.store.SetUnread(account.ID, folderName, counts[account.ID]+arriving)
+	}
+}
+
+// takeServerUnread takes over the numbers of unread emails that the mail server
+// gave for an account's folders. It did not know yet what the user is removing.
+func (m *Model) takeServerUnread(accountID string, folders []fetcher.Folder, asked time.Time) {
+	account := m.config.GetAccountByID(accountID)
+	if account == nil || account.Protocol == "maildir" || account.Protocol == "pop3" {
+		return // removed meanwhile, or its folders come without numbers
+	}
+	counts := make(map[string]int, len(folders))
+	for _, f := range folders {
+		leaving, arriving := m.actionManager.HeldUnread(accountID, f.Name, asked)
+		counts[f.Name] = max(0, int(f.Unread)-leaving+arriving)
+	}
+	m.store.SetAccountUnread(accountID, counts, asked)
 }
 
 // fetchFolder fetches a folder unless one is already running for it, in which
@@ -1802,20 +1835,19 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		seen := make(map[string]bool)
 		var cachedFolders []string
-		unread := make(map[string]int)
 		accountFolders := make(map[string][]string)
 		for _, acc := range m.config.Accounts {
-			folders, counters := config.GetCachedFolders(acc.ID)
+			folders, unread := config.GetCachedFolders(acc.ID)
 			if folders != nil {
 				accountFolders[acc.ID] = folders
+			}
+			if m.store.Unread[acc.ID] == nil {
+				m.store.Unread[acc.ID] = unread
 			}
 			for _, f := range folders {
 				if !seen[f] {
 					seen[f] = true
 					cachedFolders = append(cachedFolders, f)
-				}
-				if count, ok := counters[f]; ok {
-					unread[f] += count
 				}
 			}
 		}
@@ -1826,7 +1858,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		for accID, folders := range accountFolders {
 			m.folderInbox.SetAccountFolders(accID, folders)
 		}
-		m.folderInbox.SetUnreadCounts(unread)
+		m.folderInbox.SetUnreadCounts(m.store.Unread)
 		m.setFolderInboxDefaults()
 		// The service may already run (e.g. after a send from the menu), so
 		// ensureService below would not hand the new inbox to the managers.
@@ -1888,38 +1920,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		var folderNames []string
-		unread := make(map[string]int)
 		for _, f := range msg.MergedFolders {
 			folderNames = append(folderNames, f.Name)
-			if f.Unread > 0 {
-				unread[f.Name] = int(f.Unread)
-			}
 		}
 		m.folderInbox.SetFolders(folderNames)
-		m.folderInbox.SetUnreadCounts(unread)
-		type accountFolders struct {
-			id     string
-			names  []string
-			unread map[string]int
-		}
-		toSave := make([]accountFolders, 0, len(msg.FoldersByAccount))
+		toSave := make(map[string][]string, len(msg.FoldersByAccount))
 		for accID, folders := range msg.FoldersByAccount {
-			af := accountFolders{id: accID, unread: make(map[string]int)}
+			var names []string
 			for _, f := range folders {
-				af.names = append(af.names, f.Name)
-				if f.Unread > 0 {
-					af.unread[f.Name] = int(f.Unread)
-				}
+				names = append(names, f.Name)
 			}
-			toSave = append(toSave, af)
-			m.folderInbox.SetAccountFolders(accID, af.names)
+			toSave[accID] = names
+			m.folderInbox.SetAccountFolders(accID, names)
+			m.takeServerUnread(accID, folders, msg.Asked)
 		}
 		// The folder cache is one shared file: save sequentially, never in
 		// concurrent goroutines that overwrite each other.
 		backgroundWrites.Go(func() {
-			for _, af := range toSave {
-				if err := config.SaveAccountFolders(af.id, af.names, af.unread); err != nil {
-					log.Printf("could not save folder cache for %s: %v", af.id, err)
+			for accID, names := range toSave {
+				if err := config.SaveAccountFolders(accID, names, nil); err != nil {
+					log.Printf("could not save folder cache for %s: %v", accID, err)
 				}
 			}
 		})
@@ -2018,6 +2038,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		}
 		m.store.FolderEmails[msg.FolderName] = emails
+		m.countUnread(msg.FolderName, started, msg.Errors)
 		m.cacheFolderEmailBodies(msg.FolderName, emails, msg.Errors)
 		var errCmd tea.Cmd
 		if len(msg.Errors) > 0 {
@@ -2052,7 +2073,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {
 			return m, nil
 		}
-		msg.Emails = m.actionManager.FilterPage(msg.FolderName, msg.Emails)
+		// Until the server has removed an email too, the page after the list
+		// begins with emails that are listed already, and would count twice.
+		msg.Emails = filterUnique(m.store.EmailsByAcct[msg.AccountID], m.actionManager.FilterPage(msg.FolderName, msg.Emails))
 		_, fetchCmd := m.folderInbox.Update(msg)
 		m.store.AppendToFolder(msg.FolderName, msg.Emails)
 		m.cacheFolderEmailBodies(msg.FolderName, m.store.FolderEmails[msg.FolderName], nil)
