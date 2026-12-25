@@ -213,6 +213,7 @@ type Inbox struct {
 	searchActive       bool
 	searchQuery        string
 	searchResults      []fetcher.Email
+	removedHits        map[string]bool // Search results that RemoveEmails took off the list, by inboxEmailID
 	unreadOnly         bool
 	unreadFillPages    int
 	pendingPages       int
@@ -223,6 +224,7 @@ type Inbox struct {
 	// Visual mode state (Vim-style multi-select)
 	visualMode     bool              // Whether visual mode is active
 	visualAnchor   int               // Index where visual selection started
+	touched        bool              // Whether the user has used the list since the folder was opened
 	selectedUIDs   map[uint32]string // map[uid]accountID for selected emails
 	selectionOrder []uint32          // Ordered list of UIDs for display
 
@@ -345,11 +347,18 @@ func NewInboxSingleAccount(emails []fetcher.Email) *Inbox {
 	return NewInbox(emails, nil)
 }
 
-// updateList rebuilds the list from the emails to show, keeping the
-// selected index and a window that shows it.
+// updateList rebuilds the list from the emails to show. The filter stays, and
+// so does the selected email, with the window around it: mail comes and goes
+// while the user aims at a row, and a key must not hit another email than the
+// one they see selected. Until they use the list, its first row is selected.
 func (m *Inbox) updateList() {
-	// Capture current index to restore later
-	currentIndex := m.list.Index()
+	oldIndex := m.list.Index()
+	selected, _ := m.list.SelectedItem().(item)
+	var anchor item
+	if rows := m.list.VisibleItems(); m.visualMode && m.visualAnchor < len(rows) {
+		anchor, _ = rows[m.visualAnchor].(item)
+	}
+	filterState, filterInput := m.list.FilterState(), m.list.FilterInput
 
 	displayEmails := m.displayEmails()
 	m.emailsCount = len(displayEmails)
@@ -388,21 +397,52 @@ func (m *Inbox) updateList() {
 	setInboxListKeys(&l)
 
 	m.list = l
+	if filterState != list.Unfiltered {
+		m.list.SetFilterText(filterInput.Value())
+		if filterState == list.Filtering {
+			m.list.SetFilterState(filterState)
+			m.list.FilterInput = filterInput
+		}
+	}
 	m.measureColumns()
 	m.sizeList()
 
-	// Restore index
-	// If index is out of bounds (e.g. list shrank), clamp it.
-	if currentIndex >= len(items) {
-		currentIndex = len(items) - 1
+	// An email that is gone leaves the cursor on its row, now the next one's.
+	currentIndex := oldIndex
+	if row := m.rowOf(selected); row >= 0 && m.touched {
+		currentIndex = row
 	}
-	if currentIndex < 0 {
-		currentIndex = 0
-	}
+	currentIndex = max(0, min(currentIndex, len(m.list.VisibleItems())-1))
 	m.list.Select(currentIndex)
+	if m.visualMode {
+		if m.visualAnchor = m.rowOf(anchor); m.visualAnchor < 0 {
+			m.exitVisualMode()
+		}
+	}
 	// The rows moved: what was under the pointer is gone.
 	m.pointer.clear()
+	if m.offset > 0 {
+		m.offset = max(0, m.offset+currentIndex-oldIndex)
+	}
 	m.followCursor(currentIndex)
+}
+
+// rowOf returns the index of the row that shows what it did before the list
+// was rebuilt, or -1. A thread stays selected as it opens and closes.
+func (m *Inbox) rowOf(it item) int {
+	if it.uid == 0 && it.threadKey == "" {
+		return -1
+	}
+	return slices.IndexFunc(m.list.VisibleItems(), func(li list.Item) bool {
+		row, ok := li.(item)
+		if !ok {
+			return false
+		}
+		if it.threadRoot && row.threadRoot && it.threadKey == row.threadKey {
+			return true
+		}
+		return it.uid != 0 && it.uid == row.uid && it.accountID == row.accountID
+	})
 }
 
 // setInboxListKeys sets the list model's key bindings for the inbox: the
@@ -463,12 +503,9 @@ func (m *Inbox) displayEmails() []fetcher.Email {
 }
 
 func (m *Inbox) filteredSearchResults() []fetcher.Email {
-	if m.currentAccountID == "" {
-		return m.searchResults
-	}
 	filtered := make([]fetcher.Email, 0, len(m.searchResults))
 	for _, email := range m.searchResults {
-		if email.AccountID == m.currentAccountID {
+		if (m.currentAccountID == "" || email.AccountID == m.currentAccountID) && !m.removedHits[inboxEmailID(email)] {
 			filtered = append(filtered, email)
 		}
 	}
@@ -858,6 +895,10 @@ func (m *Inbox) Init() tea.Cmd {
 }
 
 func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
+		m.touched = true
+	}
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
 		return m, m.handleMouseWheel(msg)
@@ -945,6 +986,7 @@ func (m *Inbox) updateListModel(msg tea.Msg) tea.Cmd {
 	m.list, cmd = m.list.Update(msg)
 	if m.list.Index() != index || len(m.list.VisibleItems()) != count {
 		m.followCursor(index)
+		m.updateVisualSelection()
 	}
 	return tea.Batch(cmd, m.fetchMoreIfNeeded())
 }
@@ -972,6 +1014,7 @@ func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			pages = -1
 		}
 		m.pageBy(pages)
+		m.updateVisualSelection()
 		return m.fetchMoreIfNeeded(), true
 	}
 	kb := config.Keybinds
@@ -993,9 +1036,7 @@ func (m *Inbox) handleKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	case kb.Global.Cancel:
 		if m.searchActive {
-			m.searchActive = false
-			m.searchQuery = ""
-			m.searchResults = nil
+			m.leaveSearch()
 			m.updateList()
 			return nil, true
 		}
@@ -1069,8 +1110,26 @@ func (m *Inbox) isPicked(it item) bool {
 	if !m.visualMode {
 		return false
 	}
-	_, ok := m.selectedUIDs[it.uid]
-	return ok
+	accountID, ok := m.selectedUIDs[it.uid]
+	return ok && accountID == it.accountID
+}
+
+// leaveFolder drops everything that belongs to the folder shown until now, as
+// UIDs mean another email in the next one.
+func (m *Inbox) leaveFolder() {
+	m.exitVisualMode()
+	m.leaveSearch()
+	m.closeSearchOverlay()
+	m.isRefreshing, m.isFetching = false, false
+	m.touched = false
+	m.list.Select(0)
+	m.offset = 0
+}
+
+// leaveSearch goes back from the results of a search to the folder.
+func (m *Inbox) leaveSearch() {
+	m.searchActive, m.searchQuery, m.searchResults = false, "", nil
+	m.list.ResetFilter()
 }
 
 // selectTab shows the emails of account tab i, leaving visual mode.
@@ -1078,6 +1137,7 @@ func (m *Inbox) selectTab(i int) {
 	m.activeTabIndex = i
 	m.currentAccountID = m.tabs[i].ID
 	m.exitVisualMode()
+	m.list.ResetFilter()
 	m.updateList()
 }
 
@@ -1164,7 +1224,9 @@ func (m *Inbox) applySearchResults(query backend.SearchQuery, emails []fetcher.E
 	m.searchActive = true
 	m.searchQuery = query.Raw
 	m.searchResults = dedupeEmailsForAccounts(emails, m.accounts)
+	m.removedHits = make(map[string]bool)
 	m.exitVisualMode()
+	m.list.ResetFilter()
 	m.updateList()
 }
 
@@ -1416,58 +1478,16 @@ func (m *Inbox) updateVisualSelection() {
 	}
 }
 
-// RemoveEmails removes multiple emails by UID and account ID (batch operation)
+// RemoveEmails takes emails off the list and off the results of a search.
 func (m *Inbox) RemoveEmails(uids []uint32, accountID string) {
-	uidSet := make(map[uint32]bool)
-	for _, uid := range uids {
-		uidSet[uid] = true
-	}
-
-	// Remove from account-specific list
-	if emails, ok := m.emailsByAccount[accountID]; ok {
-		var filtered []fetcher.Email
-		for _, e := range emails {
-			if !uidSet[e.UID] {
-				filtered = append(filtered, e)
-			}
-		}
-		m.emailsByAccount[accountID] = filtered
-	}
-
-	// Remove from all emails list
-	var filteredAll []fetcher.Email
-	for _, e := range m.allEmails {
-		if !uidSet[e.UID] || e.AccountID != accountID {
-			filteredAll = append(filteredAll, e)
+	removed := func(e fetcher.Email) bool { return e.AccountID == accountID && slices.Contains(uids, e.UID) }
+	m.emailsByAccount[accountID] = slices.DeleteFunc(slices.Clone(m.emailsByAccount[accountID]), removed)
+	m.allEmails = slices.DeleteFunc(slices.Clone(m.allEmails), removed)
+	for _, e := range m.searchResults {
+		if removed(e) {
+			m.removedHits[inboxEmailID(e)] = true
 		}
 	}
-	m.allEmails = filteredAll
-
-	m.updateList()
-}
-
-// RemoveEmail removes an email by UID and account ID
-func (m *Inbox) RemoveEmail(uid uint32, accountID string) {
-	// Remove from account-specific list
-	if emails, ok := m.emailsByAccount[accountID]; ok {
-		var filtered []fetcher.Email
-		for _, e := range emails {
-			if e.UID != uid {
-				filtered = append(filtered, e)
-			}
-		}
-		m.emailsByAccount[accountID] = filtered
-	}
-
-	// Remove from all emails list
-	var filteredAll []fetcher.Email
-	for _, e := range m.allEmails {
-		if e.UID != uid || e.AccountID != accountID {
-			filteredAll = append(filteredAll, e)
-		}
-	}
-	m.allEmails = filteredAll
-
 	m.updateList()
 }
 

@@ -9,7 +9,9 @@ import (
 	"time"
 	"uuid"
 
+	udsrpc "github.com/floatpane/go-uds-jsonrpc"
 	"github.com/floatpane/matcha/backend"
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 )
 
@@ -38,6 +40,18 @@ func decodeParams[T any](params json.RawMessage) (T, error) {
 // server forwards it verbatim instead of mapping to ErrCodeInternal.
 func parseError(err error) error {
 	return &daemonrpc.Error{Code: daemonrpc.ErrCodeParse, Message: err.Error()}
+}
+
+// codeUnreachable makes the client able to tell a mail server that could not
+// be reached from one that refused: it tries the first again later.
+func codeUnreachable(handle udsrpc.HandlerFunc) udsrpc.HandlerFunc {
+	return func(ctx context.Context, conn *daemonrpc.Conn, params json.RawMessage) (any, error) {
+		result, err := handle(ctx, conn, params)
+		if backend.IsUnreachable(err) {
+			err = &daemonrpc.Error{Code: daemonrpc.ErrCodeUnreachable, Message: err.Error()}
+		}
+		return result, err
+	}
 }
 
 func (d *Daemon) handlePing(_ context.Context, _ *daemonrpc.Conn, _ json.RawMessage) (any, error) {
@@ -186,6 +200,7 @@ func (d *Daemon) handleDeleteEmails(ctx context.Context, _ *daemonrpc.Conn, para
 	if err := p.DeleteEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -206,6 +221,7 @@ func (d *Daemon) handleArchiveEmails(ctx context.Context, _ *daemonrpc.Conn, par
 	if err := p.ArchiveEmails(ctx, args.Folder, args.UIDs); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.Folder, args.AccountID, args.UIDs)
 	return true, nil
 }
 
@@ -226,6 +242,7 @@ func (d *Daemon) handleMoveEmails(ctx context.Context, _ *daemonrpc.Conn, params
 	if err := p.MoveEmails(ctx, args.UIDs, args.SourceFolder, args.DestFolder); err != nil {
 		return nil, err
 	}
+	config.ForgetFolderEmails(args.SourceFolder, args.AccountID, args.UIDs)
 	return true, nil
 }
 

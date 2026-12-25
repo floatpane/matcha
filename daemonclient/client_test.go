@@ -330,6 +330,8 @@ func TestIsConnError(t *testing.T) {
 		{fmt.Errorf("method not found"), false},
 		{fmt.Errorf("no provider for account foo"), false},
 		{&daemonrpc.Error{Code: daemonrpc.ErrCodeNotFound, Message: "not found"}, false},
+		// The daemon answered: its connection to the mail server broke, not ours.
+		{&daemonrpc.Error{Code: daemonrpc.ErrCodeUnreachable, Message: "unexpected EOF"}, false},
 	}
 
 	for _, tt := range tests {

@@ -38,7 +38,8 @@ type PendingAction struct {
 	FolderName string
 	DestFolder string
 	Mailbox    tui.MailboxKind
-	FolderSnap []fetcher.Email
+	// Emails are the ones the action took off the folder's list, for an undo.
+	Emails []fetcher.Email
 }
 
 // PendingExport holds context for an in-progress email export while the save
@@ -68,13 +69,6 @@ func NewStore() *Store {
 		EmailsByAcct: make(map[string][]fetcher.Email),
 		FolderEmails: make(map[string][]fetcher.Email),
 	}
-}
-
-func (s *Store) CloneFolder(folderName string) []fetcher.Email {
-	if s.FolderEmails == nil {
-		return nil
-	}
-	return slices.Clone(s.FolderEmails[folderName])
 }
 
 func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
@@ -238,36 +232,23 @@ func (s *Store) RemoveEmailFromStores(uid uint32, accountID string) {
 	}
 }
 
-func (s *Store) RemoveFolderEmail(folderName string, uid uint32, accountID string) []fetcher.Email {
-	emails, ok := s.FolderEmails[folderName]
-	if !ok {
-		return nil
-	}
-	var filtered []fetcher.Email
-	for _, e := range emails {
-		if e.UID != uid || e.AccountID != accountID {
-			filtered = append(filtered, e)
-		}
-	}
-	s.FolderEmails[folderName] = filtered
-	SaveFolderEmailsAsync(folderName, filtered)
-	return filtered
-}
-
+// RemoveFolderEmails takes emails off a folder's list and returns them.
 func (s *Store) RemoveFolderEmails(folderName, accountID string, uids []uint32) []fetcher.Email {
 	emails, ok := s.FolderEmails[folderName]
 	if !ok {
 		return nil
 	}
-	var filtered []fetcher.Email
+	var filtered, removed []fetcher.Email
 	for _, e := range emails {
 		if e.AccountID != accountID || !slices.Contains(uids, e.UID) {
 			filtered = append(filtered, e)
+		} else {
+			removed = append(removed, e)
 		}
 	}
 	s.FolderEmails[folderName] = filtered
 	SaveFolderEmailsAsync(folderName, filtered)
-	return filtered
+	return removed
 }
 
 // FlattenAndSort merges per-account lists into one list sorted newest first.
@@ -443,7 +424,7 @@ func LoadFolderEmailsFromCache(folderName string) []fetcher.Email {
 // actionSeq keeps job IDs unique where the clock is coarse.
 var actionSeq atomic.Uint64
 
-func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, folderSnap []fetcher.Email) *PendingAction {
+func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uint32, mailbox tui.MailboxKind, emails []fetcher.Email) *PendingAction {
 	return &PendingAction{
 		JobID:      fmt.Sprintf("action-%d-%d", time.Now().UnixNano(), actionSeq.Add(1)),
 		Kind:       kind,
@@ -452,6 +433,6 @@ func NewPendingAction(kind, accountID, folderName, destFolder string, uids []uin
 		FolderName: folderName,
 		DestFolder: destFolder,
 		Mailbox:    mailbox,
-		FolderSnap: folderSnap,
+		Emails:     emails,
 	}
 }

@@ -513,6 +513,8 @@ func TestOpeningInboxDoesNotWaitForTheService(t *testing.T) {
 	fake.mu.Lock()
 	fake.gate = gate
 	fake.mu.Unlock()
+	m.folderInbox.SetFolders([]string{"INBOX", "Archive"})
+	m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	cmd = updateQuickly(t, m, tui.SwitchFolderMsg{FolderName: "Archive", PreviousFolder: "INBOX"})
 	startCmds(cmd)
 	close(gate)

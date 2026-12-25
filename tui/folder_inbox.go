@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,8 +42,7 @@ type FolderInbox struct {
 	// Move-to-folder overlay state
 	movingEmail      bool
 	moveTargetIdx    int
-	moveUID          uint32   // Legacy: single UID
-	moveUIDs         []uint32 // Batch: multiple UIDs
+	moveUIDs         []uint32
 	moveAccountID    string
 	moveSourceFolder string
 
@@ -378,7 +378,6 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 				m.movingEmail = true
 				m.clearHover()
 				m.moveTargetIdx = 0
-				m.moveUID = selectedItem.uid
 				m.moveUIDs = []uint32{selectedItem.uid}
 				m.moveAccountID = selectedItem.accountID
 				m.moveSourceFolder = m.currentFolder
@@ -439,18 +438,6 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		m.inbox.pageDone()
 		m.inbox.appendEmails(msg.AccountID, msg.Emails)
 		return m, m.wrapInboxCmd(m.inbox.continueUnreadFetch())
-
-	case EmailMovedMsg:
-		if msg.Err != nil {
-			// Error handled by main model
-			return m, nil
-		}
-		m.inbox.RemoveEmail(msg.UID, msg.AccountID)
-		// Clear preview if moved email was being previewed
-		if msg.UID == m.previewedUID {
-			m.closeSplitPreview()
-		}
-		return m, nil
 
 	case UpdatePreviewMsg:
 		// Stale update, ignore
@@ -603,17 +590,11 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 			choices := m.moveFolderChoices(m.moveAccountID)
 			if len(choices) > 0 && m.moveTargetIdx < len(choices) {
 				destFolder := choices[m.moveTargetIdx]
+				uids, accountID, sourceFolder := m.moveUIDs, m.moveAccountID, m.moveSourceFolder
 				m.closeMoveOverlay()
+				m.inbox.exitVisualMode()
 
-				if len(m.moveUIDs) > 1 {
-					// Batch move
-					uids := m.moveUIDs
-					m.moveUIDs = nil
-					accountID, sourceFolder := m.moveAccountID, m.moveSourceFolder
-
-					// Exit visual mode in inbox
-					m.inbox.exitVisualMode()
-
+				if len(uids) > 1 {
 					return m, func() tea.Msg {
 						return BatchMoveEmailsMsg{
 							UIDs:         uids,
@@ -623,11 +604,9 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 						}
 					}
 				}
-				// Single move
-				uid, accountID, sourceFolder := m.moveUID, m.moveAccountID, m.moveSourceFolder
 				return m, func() tea.Msg {
 					return MoveEmailToFolderMsg{
-						UID:          uid,
+						UID:          uids[0],
 						AccountID:    accountID,
 						SourceFolder: sourceFolder,
 						DestFolder:   destFolder,
@@ -797,6 +776,12 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 		m.clearHover()
 		prevFolder := m.currentFolder
 		m.currentFolder = m.folders[m.activeFolderIdx]
+		m.inbox.leaveFolder()
+		if m.previewPane == nil && m.hasSplit() {
+			// Still loading, and the body of another folder's email is
+			// not shown once it arrives.
+			m.closeSplitPreview()
+		}
 		m.inbox.loading = true
 		m.inbox.SetFolderName(m.currentFolder)
 		// Clear current emails while loading
@@ -812,12 +797,11 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 // followAccountTab lists the folders of the newly selected account tab and,
 // when the current folder is not among them, opens the first one.
 func (m *FolderInbox) followAccountTab() tea.Cmd {
-	folder := m.currentFolder
 	m.showFolders()
-	if m.currentFolder == folder {
+	if m.activeFolderIdx >= 0 {
 		return nil
 	}
-	m.currentFolder = folder
+	m.activeFolderIdx = 0
 	return m.switchFolder()
 }
 
@@ -838,26 +822,16 @@ func (m *FolderInbox) SetAccountFolders(accountID string, folders []string) {
 }
 
 // showFolders lists the selected account tab's folders, or all accounts'
-// on the ALL tab and for an account whose folders are not known yet.
+// on the ALL tab and for an account whose folders are not known yet. A
+// current folder that is not among them stays open, with none marked in the
+// sidebar: its emails are still listed, and their UIDs mean others elsewhere.
 func (m *FolderInbox) showFolders() {
 	folders, ok := m.accountFolders[m.inbox.currentAccountID]
 	if !ok {
 		folders = m.allFolders
 	}
 	m.folders = sortFolders(folders)
-	// Keep current folder if it still exists (search sorted list)
-	found := false
-	for i, f := range m.folders {
-		if f == m.currentFolder {
-			m.activeFolderIdx = i
-			found = true
-			break
-		}
-	}
-	if !found && len(m.folders) > 0 {
-		m.activeFolderIdx = 0
-		m.currentFolder = m.folders[0]
-	}
+	m.activeFolderIdx = slices.Index(m.folders, m.currentFolder)
 	m.ensureActiveFolderVisible()
 }
 
@@ -934,9 +908,30 @@ func (m *FolderInbox) GetAccounts() []config.Account {
 	return m.accounts
 }
 
-// RemoveEmail removes an email from the embedded inbox.
-func (m *FolderInbox) RemoveEmail(uid uint32, accountID string) {
-	m.inbox.RemoveEmail(uid, accountID)
+// RemoveEmails takes emails of folder off the list, if it shows that folder,
+// and closes the split preview if it shows one of them: a key pressed there
+// would act on it again. The preview stays open while the user looks at
+// other folders, so the two need not show the same one.
+func (m *FolderInbox) RemoveEmails(folder string, uids []uint32, accountID string) {
+	if folder == m.currentFolder {
+		m.inbox.RemoveEmails(uids, accountID)
+	}
+	previewFolder := m.currentFolder
+	if m.previewPane != nil {
+		previewFolder = m.previewPane.GetFolder()
+	}
+	if folder == previewFolder && accountID == m.previewedAccountID && slices.Contains(uids, m.previewedUID) {
+		m.closeSplitPreview()
+	}
+}
+
+// RestoreHits lists emails that RemoveEmails removed among the results of a
+// search again. The folder's own list gets them back through SetEmails.
+func (m *FolderInbox) RestoreHits(uids []uint32, accountID string) {
+	for _, uid := range uids {
+		delete(m.inbox.removedHits, inboxEmailID(fetcher.Email{UID: uid, AccountID: accountID}))
+	}
+	m.inbox.updateList()
 }
 
 // footerContext is what the folder screen adds to the inbox's footer (see

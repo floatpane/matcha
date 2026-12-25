@@ -479,7 +479,7 @@ func TestInboxRemoveEmail(t *testing.T) {
 	inbox := NewInbox(emails, accounts)
 
 	// Remove the first email
-	inbox.RemoveEmail(1, "account-1")
+	inbox.RemoveEmails([]uint32{1}, "account-1")
 
 	// Check that only one email remains
 	if len(inbox.allEmails) != 1 {
@@ -712,7 +712,7 @@ func TestItemDelegateKeepsSubjectWithinRowWidth(t *testing.T) {
 		t.Helper()
 		inbox.visualMode = visual
 		if visual {
-			inbox.selectedUIDs = map[uint32]string{it.uid: "acct"}
+			inbox.selectedUIDs = map[uint32]string{it.uid: it.accountID}
 		} else {
 			inbox.selectedUIDs = map[uint32]string{}
 		}
