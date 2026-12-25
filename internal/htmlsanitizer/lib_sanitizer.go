@@ -17,7 +17,7 @@ func NewLibSanitizer() LibSanitizer {
 }
 
 func (s LibSanitizer) SanitizeBytes(html []byte) []byte {
-	return s.policy.SanitizeBytes(html)
+	return s.policy.SanitizeBytes(StripHidden(html))
 }
 
 func newPolicy() *bluemonday.Policy {
@@ -34,6 +34,7 @@ func newPolicy() *bluemonday.Policy {
 	p.AllowAttrs("href").Matching(linkURLPattern).OnElements("a")
 	p.AllowAttrs("src").Matching(imageURLPattern).OnElements("img")
 	p.AllowAttrs("alt").OnElements("img")
+	p.AllowAttrs("width", "height").Matching(regexp.MustCompile(`^\s*[0-9]+\s*(px)?\s*$`)).OnElements("img")
 	p.AllowAttrs("cite").OnElements("blockquote")
 	p.AllowAttrs("class").Matching(langClassPattern).OnElements("pre", "code")
 	p.RequireParseableURLs(true)

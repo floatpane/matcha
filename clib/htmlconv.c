@@ -90,6 +90,17 @@ static HTMLElement* result_add(HTMLConvertResult* r) {
     return e;
 }
 
+// Move images held back while capturing a data table into the result, so
+// they follow the table they appeared in instead of preceding it.
+static void flush_table_images(HTMLConvertResult* r, HTMLConvertResult* imgs) {
+    for (int i = 0; i < imgs->count; i++) {
+        HTMLElement* e = result_add(r);
+        *e = imgs->elements[i];
+    }
+    free(imgs->elements);
+    result_init(imgs);
+}
+
 // Flush accumulated text buffer as a TEXT element.
 static void flush_text(HTMLConvertResult* r, Buffer* buf, int style) {
     if (buf->len == 0) return;
@@ -385,6 +396,9 @@ typedef struct {
     int table_depth;    // Table nesting depth (0 = not in any table)
     int capture_depth;  // Depth at which we're capturing data table (-1 = not capturing)
     int in_thead;       // Inside <thead> (at capture depth)
+    int implicit_thead; // in_thead was set by a <th> outside <thead>: ends with the row
+    int thead_depth;    // Table depth of an open <thead> seen before capture began (0 = none)
+    HTMLConvertResult table_imgs; // Images met inside a data table, emitted after it
     int in_tr;          // Inside <tr> (at capture depth, capturing mode)
     int in_td;          // Inside <td>/<th> (at capture depth, capturing mode)
     int cell_index;     // Cell index within current row
@@ -417,6 +431,7 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
     ParseState state;
     memset(&state, 0, sizeof(state));
     state.capture_depth = -1;  // Not capturing
+    result_init(&state.table_imgs);
     buf_init(&state.a_text);
     buf_init(&state.h_text);
     buf_init(&state.bq_text);
@@ -611,7 +626,24 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
 
             // <img>
             if (tag_eq(tag.name, tag.name_len, "img")) {
-                if (tag.src_len > 0) {
+                if (tag.src_len > 0 && state.capture_depth >= 0) {
+                    // Inside a data table: a grid cell cannot hold an image,
+                    // so the cell names it and the image follows the table.
+                    if (state.in_td) {
+                        if (state.cell_text.len > 0 &&
+                            state.cell_text.data[state.cell_text.len - 1] != ' ') {
+                            buf_append_char(&state.cell_text, ' ');
+                        }
+                        const char* label = tag.alt[0] ? tag.alt : "image";
+                        buf_append_char(&state.cell_text, '[');
+                        buf_append(&state.cell_text, label, strlen(label));
+                        buf_append(&state.cell_text, "] ", 2);
+                    }
+                    HTMLElement* e = result_add(&state.table_imgs);
+                    e->type = HELEM_IMAGE;
+                    e->attr1 = dup_span(tag.src, tag.src_len);
+                    e->attr2 = tag.alt[0] ? strdup(tag.alt) : strdup("Does not contain alt text");
+                } else if (tag.src_len > 0) {
                     flush_text(&result, &text_buf, state.cur_style);
                     HTMLElement* e = result_add(&result);
                     e->type = HELEM_IMAGE;
@@ -689,9 +721,12 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
                             buf_free(&state.table_data);
                             buf_init(&state.table_data);
                         }
+                        flush_table_images(&result, &state.table_imgs);
                         state.capture_depth = -1;
                         state.in_td = 0;
                         state.in_tr = 0;
+                        state.in_thead = 0;
+                        state.implicit_thead = 0;
                     } else {
                         // Layout or nested table: block spacing
                         if (state.bq_depth > 0) {
@@ -711,6 +746,12 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
             if (tag_eq(tag.name, tag.name_len, "thead")) {
                 if (state.table_depth == state.capture_depth) {
                     state.in_thead = !tag.is_closing;
+                    state.implicit_thead = 0;
+                }
+                if (tag.is_closing) {
+                    state.thead_depth = 0;
+                } else if (state.capture_depth < 0) {
+                    state.thead_depth = state.table_depth;
                 }
                 p = after;
                 continue;
@@ -736,6 +777,10 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
                     } else {
                         state.in_tr = 0;
                         if (state.in_thead) state.header_rows++;
+                        if (state.implicit_thead) {
+                            state.in_thead = 0;
+                            state.implicit_thead = 0;
+                        }
                         state.row_index++;
                     }
                 } else if (tag.is_closing) {
@@ -764,6 +809,8 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
                     state.row_index = 0;
                     state.header_rows = 0;
                     state.in_thead = 1; // <th> implies header
+                    // ...for this row only, unless an open <thead> says otherwise
+                    state.implicit_thead = state.thead_depth != state.table_depth;
                     buf_free(&state.table_data);
                     buf_init(&state.table_data);
                 }
@@ -1081,6 +1128,7 @@ HTMLConvertResult html_to_elements(const char* html, size_t len) {
     } else {
         buf_free(&state.table_data);
     }
+    flush_table_images(&result, &state.table_imgs);
     buf_free(&state.cell_text);
 
     // Flush unclosed <pre> as a code block

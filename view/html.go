@@ -525,6 +525,8 @@ type RenderOptions struct {
 	// ones that failed in an earlier render of the same view. They count as
 	// failed.
 	SkipRemoteImages map[string]bool
+	// imageSizes holds the display sizes the body declares for its images.
+	imageSizes map[string]declaredSize
 	// Bounds limits inline images, in cells. Zero values derive limits from
 	// the terminal size; views should pass their own viewport size.
 	Bounds ImageBounds
@@ -747,6 +749,8 @@ func renderHTMLToText(htmlBody []byte, inline map[string]string, h1Style, h2Styl
 	if !ok {
 		return "", nil, remoteImageSet{}, fmt.Errorf("could not parse email body")
 	}
+	opts.imageSizes = declaredImageSizes(htmlBody)
+	elements = dropTrackingPixels(elements, opts.imageSizes)
 
 	// Process elements: apply styles and collect image markers.
 	var text strings.Builder
@@ -867,7 +871,11 @@ func renderImageElement(text *strings.Builder, images map[int]*preparedImage, el
 		}
 
 		if payload != "" {
-			img, err := prepareImage(payload, protocol, opts.Bounds)
+			bounds := opts.Bounds
+			if d, ok := opts.imageSizes[src]; ok {
+				bounds = d.boundsFor(bounds)
+			}
+			img, err := prepareImage(payload, protocol, bounds)
 			if err != nil {
 				debugImageProtocol("prepare failed for src=%s: %v", src, err)
 			} else {
