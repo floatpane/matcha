@@ -268,6 +268,74 @@ func TestIdleWatcher_WatchAllRetriesFailedAccount(t *testing.T) {
 	waitIdling(t, s)
 }
 
+// shortenIdle makes every wait of the watcher end within a test. It must be
+// called before the watcher is created, which it outlives.
+func shortenIdle(t *testing.T) {
+	t.Helper()
+	backoff, setup, round, poll := idleInitialBackoff, idleSetupTimeout, idleRoundLength, idlePollInterval
+	idleInitialBackoff, idleSetupTimeout, idleRoundLength, idlePollInterval = 20*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() {
+		idleInitialBackoff, idleSetupTimeout, idleRoundLength, idlePollInterval = backoff, setup, round, poll
+	})
+}
+
+// TestIdleWatcher_ServerThatDoesNotAnnounceMail: selecting the mailbox again
+// finds the mail, without a new connection.
+func TestIdleWatcher_ServerThatDoesNotAnnounceMail(t *testing.T) {
+	for name, limit := range map[string]func(*fakeIdleServer){
+		"no IDLE":         func(s *fakeIdleServer) { s.noIdle = true },
+		"ends IDLE early": func(s *fakeIdleServer) { s.endIdles = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			shortenIdle(t)
+			s, account := startFakeIdleServer(t, 3, 4)
+			limit(s)
+			updates := make(chan IdleUpdate, 8)
+			w := NewIdleWatcher(updates)
+			t.Cleanup(w.StopAllAndWait)
+			w.Watch(account, "INBOX")
+			expectNoIdleUpdate(t, updates)
+
+			s.arrive()
+			expectIdleUpdate(t, updates)
+			expectNoIdleUpdate(t, updates)
+			if n := s.conns.Load(); n != 1 {
+				t.Errorf("connected %d times, want one connection", n)
+			}
+		})
+	}
+}
+
+// TestIdleWatcher_IdleFailsAfterMailWasNoticed: the mail that a reconnect
+// found used to be forgotten when IDLE then did not start.
+func TestIdleWatcher_IdleFailsAfterMailWasNoticed(t *testing.T) {
+	shortenIdle(t)
+	s, account := startFakeIdleServer(t, 3, 4)
+	_, updates := startIdleTestWatcher(t, s, account)
+
+	s.mu.Lock()
+	s.failIdles = 1
+	s.mu.Unlock()
+	s.arrive()
+	s.dropConn()
+	expectIdleUpdate(t, updates)
+}
+
+// TestIdleWatcher_StalledServer: a server that does not answer is given up
+// for a new connection, and never keeps the watcher from stopping.
+func TestIdleWatcher_StalledServer(t *testing.T) {
+	shortenIdle(t)
+	s, account := startFakeIdleServer(t, 3, 4)
+	s.hangs = 1
+	updates := make(chan IdleUpdate, 8)
+	w := NewIdleWatcher(updates)
+	w.Watch(account, "INBOX")
+	waitIdling(t, s)
+	if err := w.StopAllAndWaitTimeout(idleTestTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestAccountIdleResync: a reconnect reports mail only when UIDNEXT grew
 // within the same UIDVALIDITY; a first session and a recreated folder do not.
 func TestAccountIdleResync(t *testing.T) {

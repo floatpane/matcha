@@ -27,6 +27,10 @@ type fakeIdleServer struct {
 	// failLogins are the replies to the next LOGINs, "" dropping the
 	// connection instead. Logins succeed once they are used up.
 	failLogins []string
+	noIdle     bool // the server has no IDLE
+	failIdles  int  // how many IDLEs are refused
+	endIdles   bool // the server ends every IDLE at once
+	hangs      int  // how many SELECTs get no answer
 }
 
 type fakeIdleConn struct {
@@ -156,6 +160,10 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 	}()
 
 	idleTag := ""
+	capabilities := "IMAP4rev1 AUTH=PLAIN"
+	if !s.noIdle {
+		capabilities += " IDLE"
+	}
 	for {
 		var line string
 		select {
@@ -173,7 +181,9 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 
 		if idleTag != "" {
 			if strings.EqualFold(line, "DONE") {
-				write("%s OK IDLE terminated", idleTag)
+				if !s.endIdles {
+					write("%s OK IDLE terminated", idleTag)
+				}
 				idleTag = ""
 			}
 			continue
@@ -186,7 +196,7 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 		tag := fields[0]
 		switch strings.ToUpper(fields[1]) {
 		case "CAPABILITY":
-			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS IDLE")
+			write("* CAPABILITY %s", capabilities)
 			write("%s OK CAPABILITY completed", tag)
 		case "LOGIN":
 			s.mu.Lock()
@@ -202,14 +212,30 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 		case "SELECT":
 			s.mu.Lock()
 			exists, uidNext := s.exists, s.uidNext
+			hang := s.hangs > 0
+			s.hangs--
 			s.mu.Unlock()
+			if hang {
+				continue
+			}
 			write("* %d EXISTS", exists)
 			write("* OK [UIDVALIDITY 1] valid")
 			write("* OK [UIDNEXT %d] next", uidNext)
 			write("%s OK [READ-WRITE] SELECT completed", tag)
 		case "IDLE":
-			idleTag = tag
+			s.mu.Lock()
+			refuse := s.failIdles > 0
+			s.failIdles--
+			s.mu.Unlock()
+			if refuse || s.noIdle {
+				write("%s NO not now", tag)
+				continue
+			}
 			write("+ idling")
+			if s.endIdles {
+				write("%s OK IDLE terminated", tag)
+			}
+			idleTag = tag
 			s.idling <- struct{}{}
 		case "LOGOUT":
 			write("* BYE logging out")
