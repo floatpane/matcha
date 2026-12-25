@@ -292,22 +292,13 @@ func (s *Store) setRead(uid uint32, accountID, folder string, read bool) {
 	}
 }
 
-func (s *Store) RemoveEmailFromStores(uid uint32, accountID string) {
-	var filtered []fetcher.Email
-	for _, e := range s.Emails {
-		if e.UID != uid || e.AccountID != accountID {
-			filtered = append(filtered, e)
-		}
-	}
-	s.Emails = filtered
+// RemoveEmailsFromStores takes emails off the lists that mirror the folder
+// shown.
+func (s *Store) RemoveEmailsFromStores(uids []uint32, accountID string) {
+	removed := fetcher.WithUIDs(accountID, uids)
+	s.Emails = slices.DeleteFunc(slices.Clone(s.Emails), removed)
 	if emails, ok := s.EmailsByAcct[accountID]; ok {
-		var filteredAcct []fetcher.Email
-		for _, e := range emails {
-			if e.UID != uid {
-				filteredAcct = append(filteredAcct, e)
-			}
-		}
-		s.EmailsByAcct[accountID] = filteredAcct
+		s.EmailsByAcct[accountID] = slices.DeleteFunc(slices.Clone(emails), removed)
 	}
 }
 
@@ -317,9 +308,10 @@ func (s *Store) RemoveFolderEmails(folderName, accountID string, uids []uint32) 
 	if !ok {
 		return nil
 	}
+	isRemoved := fetcher.WithUIDs(accountID, uids)
 	var filtered, removed []fetcher.Email
 	for _, e := range emails {
-		if e.AccountID != accountID || !slices.Contains(uids, e.UID) {
+		if !isRemoved(e) {
 			filtered = append(filtered, e)
 		} else {
 			removed = append(removed, e)

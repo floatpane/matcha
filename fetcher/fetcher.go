@@ -115,6 +115,16 @@ type Email struct {
 	AccountID    string // ID of the account this email belongs to
 }
 
+// WithUIDs returns a function that reports whether an email is the account's
+// and has one of uids.
+func WithUIDs(accountID string, uids []uint32) func(Email) bool {
+	set := make(map[uint32]bool, len(uids))
+	for _, uid := range uids {
+		set[uid] = true
+	}
+	return func(e Email) bool { return e.AccountID == accountID && set[e.UID] }
+}
+
 var headerMessageIDRE = regexp.MustCompile(`<[^>]+>`)
 
 // Folder represents an IMAP mailbox/folder.

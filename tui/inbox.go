@@ -1637,7 +1637,7 @@ func (m *Inbox) updateVisualSelection() {
 
 // RemoveEmails takes emails off the list and off the results of a search.
 func (m *Inbox) RemoveEmails(uids []uint32, accountID string) {
-	removed := func(e fetcher.Email) bool { return e.AccountID == accountID && slices.Contains(uids, e.UID) }
+	removed := fetcher.WithUIDs(accountID, uids)
 	m.emailsByAccount[accountID] = slices.DeleteFunc(slices.Clone(m.emailsByAccount[accountID]), removed)
 	m.allEmails = slices.DeleteFunc(slices.Clone(m.allEmails), removed)
 	for _, e := range m.searchResults {
