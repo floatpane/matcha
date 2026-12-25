@@ -55,8 +55,14 @@ func newComposerBody(placeholder, body string) textarea.Model {
 	ta := newComposerEditor(placeholder)
 	ta.DynamicHeight = true
 	ta.MinHeight = composerUnsizedBodyRows
-	ta.SetValue(body)
+	ta.SetValue(lineBreaks(body))
 	return ta
+}
+
+// lineBreaks makes "\n" of "\r\n", which files, links and pasted text can
+// have and the editors take for two line breaks.
+func lineBreaks(text string) string {
+	return strings.ReplaceAll(text, "\r\n", "\n")
 }
 
 // sizeBody makes the body window the given number of rows tall. The editor

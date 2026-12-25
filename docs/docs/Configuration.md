@@ -7,6 +7,8 @@ sidebar_position: 5
 
 Configuration is stored in `~/.config/matcha/config.json`.
 
+If Matcha cannot read this file, for example because of a typo, it prints the error and exits with status 1 instead of starting. Your file is left as it is: correct it and start Matcha again.
+
 ## Example Configuration
 
 > Passwords have been removed since [v0.19.0](https://github.com/floatpane/matcha/releases/tag/v0.19.0)
@@ -59,6 +61,10 @@ Configuration is stored in `~/.config/matcha/config.json`.
   "undo_delay_seconds": 5
 }
 ```
+
+`fetch_email` is your address, which can differ from the login in `email`. An account shows all mail in its mailbox, also mail sent to a mailing list, to an alias or to you in Bcc. If you add several addresses of one mailbox, for example `me@icloud.com, me@mac.com`, you get an account for each: every one shows the mail sent to its own address, and the first one also shows the mail sent to none of them.
+
+`catch_all` (default `false`) is for a domain where every address is yours: replies come from the address an email was sent to, and the From field can be edited. An account with `catch_all` always shows all mail in its mailbox.
 
 `send_as_email` is optional. When set, Matcha uses it for the outgoing `From` header while continuing to authenticate with the account's login address.
 
@@ -115,8 +121,17 @@ Cache data is stored in `~/.cache/matcha/`:
 | `folder_cache.json` | Folder listings per account |
 | `folder_emails/` | Per-folder email list cache |
 | `email_bodies/` | Cached email body content |
+| `locks/` | Empty files that keep the app and the daemon from overwriting each other's changes |
 
 Cache files are automatically refreshed from the server on each app launch and manual refresh. If an email is removed from the server, its cache entry is cleaned up on the next refresh.
+
+## Passwords
+
+Matcha stores account passwords in the OS keyring, not in `config.json`. If you write a `password` or `smtp_password` into the file yourself, Matcha moves it to the keyring the next time it starts.
+
+If there is no keyring, or it is locked, Matcha tells you that it could not store a password you entered, and you have to enter it again later. A password that is already in `config.json` stays there until the keyring takes it. [Encryption](/Features/Encryption) can also only be turned off while the keyring works.
+
+Without a keyring, use a [password command](/Features/PassCmd) or turn on [encryption](/Features/Encryption).
 
 ## Encryption
 

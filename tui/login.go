@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
+	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -58,7 +60,7 @@ const (
 	inputSMTPUsername // optional SMTP login, defaults to the email
 	inputSMTPPassword // optional SMTP password, defaults to the password
 	inputInsecure
-	inputCatchAll     // "true/false" — show all inbox messages regardless of To address
+	inputCatchAll     // "true/false" — every address on the domain is the user's
 	inputJMAPEndpoint // JMAP session URL
 	inputPOP3Server
 	inputPOP3Port
@@ -76,7 +78,6 @@ func NewLogin(hideTips bool) *Login {
 	tiStyles := ThemedTextInputStyles()
 	for i := range m.inputs {
 		in := textinput.New()
-		in.CharLimit = 128
 		in.Prompt = "" // the label column names the field instead
 		in.Placeholder = loginPlaceholder(i)
 		in.SetStyles(tiStyles)
@@ -281,6 +282,9 @@ func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		m.updateFlags()
 		visible := m.visibleFields()
 		if m.focusIndex == visible[len(visible)-1] {
+			if field, problem := m.missingField(); problem != "" {
+				return m, tea.Batch(m.focusField(field), func() tea.Msg { return NotifyMsg{Message: problem} }), true
+			}
 			return m, m.submitForm(), true
 		}
 		return m, m.moveFocus(1), true
@@ -292,6 +296,34 @@ func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		return m, m.moveFocus(-1), true
 	}
 	return m, nil, false
+}
+
+// missingField returns the first field without which the account cannot work,
+// and what to tell the user. A password is not among them, as pass_cmd can take
+// its place.
+func (m *Login) missingField() (field int, problem string) {
+	required := []int{inputEmail}
+	switch m.protocol() {
+	case protocolJMAP:
+		required = append(required, inputJMAPEndpoint)
+	case protocolPOP3:
+		required = append(required, inputPOP3Server)
+	case protocolMaildir:
+		required = []int{inputMaildirPath}
+	default:
+		if !slices.Contains([]string{"gmail", "outlook", "icloud", "custom"}, m.inputs[inputProvider].Value()) {
+			return inputProvider, "Enter gmail, outlook, icloud or custom as " + t(loginLabelKeys[inputProvider])
+		}
+		if m.showCustom {
+			required = append(required, inputIMAPServer)
+		}
+	}
+	for _, field := range required {
+		if strings.TrimSpace(m.inputs[field].Value()) == "" {
+			return field, "Please fill in: " + t(loginLabelKeys[field])
+		}
+	}
+	return 0, ""
 }
 
 // moveFocus moves the focus delta visible fields on, wrapping around.
@@ -420,7 +452,7 @@ func (m *Login) tipText() string {
 	case inputEmail:
 		return "Your full email address used to log in."
 	case inputFetchEmail:
-		return "The email address to fetch messages for (comma-separated for multiple, e.g. me@icloud.com,me@mac.com)."
+		return "Your email address. Separate several addresses of one mailbox with commas to get an account for each (e.g. me@icloud.com,me@mac.com)."
 	case inputSendAsEmail:
 		return "Optional From header override for outgoing email. Leave blank to send as the fetched address."
 	case inputAuthMethod:
@@ -445,7 +477,7 @@ func (m *Login) tipText() string {
 	case inputInsecure:
 		return "Type 'true' to disable TLS certificate verification (not recommended)."
 	case inputCatchAll:
-		return "Type 'true' to show all inbox messages regardless of To address (useful for catch-all domains)."
+		return "Type 'true' if every address on your domain is yours: replies then come from the address an email was sent to."
 	case inputJMAPEndpoint:
 		return "The JMAP session resource URL (e.g., https://api.fastmail.com/jmap/session)."
 	case inputPOP3Server:
@@ -482,15 +514,11 @@ func (m *Login) SetEditMode(accountID, protocol, provider, name, email, fetchEma
 	} else {
 		m.inputs[inputCatchAll].SetValue("false")
 	}
+	m.inputs[inputInsecure].SetValue(strconv.FormatBool(insecure))
 	m.showCustom = provider == "custom"
 
 	if m.showCustom {
 		m.inputs[inputIMAPServer].SetValue(imapServer)
-		if insecure {
-			m.inputs[inputInsecure].SetValue("true")
-		} else {
-			m.inputs[inputInsecure].SetValue("false")
-		}
 		if imapPort != 0 {
 			m.inputs[inputIMAPPort].SetValue(strconv.Itoa(imapPort))
 		}

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/fetcher"
-	"github.com/floatpane/matcha/notify"
 	"github.com/floatpane/matcha/sender"
 )
 
@@ -37,7 +37,7 @@ type Daemon struct {
 	subMu         sync.RWMutex
 
 	// IMAP IDLE watcher for push notifications.
-	idleWatcher *fetcher.IdleWatcher
+	idleWatcher idleWatching
 	idleUpdates chan fetcher.IdleUpdate
 
 	// Background sync cancellation.
@@ -48,6 +48,17 @@ type Daemon struct {
 
 	outbox   map[string]*OutboxEntry
 	outboxMu sync.Mutex
+
+	// The mail seen in each synced folder, by subscriptionKey.
+	folders   map[string]*folderMail
+	foldersMu sync.Mutex
+}
+
+// idleWatching keeps an IMAP IDLE connection per account; a seam for tests
+// over *fetcher.IdleWatcher.
+type idleWatching interface {
+	WatchAll(accounts []config.Account, folder string)
+	StopAllAndWaitTimeout(d time.Duration) error
 }
 
 type OutboxEntry struct {
@@ -68,6 +79,7 @@ func New(cfg *config.Config) *Daemon {
 		shutdown:      make(chan struct{}),
 		done:          make(chan struct{}),
 		outbox:        make(map[string]*OutboxEntry),
+		folders:       make(map[string]*folderMail),
 	}
 
 	d.server = udsrpc.NewServer()
@@ -153,7 +165,7 @@ func (d *Daemon) Run() error {
 	go d.initProviders()
 
 	// Start IMAP IDLE watchers for all accounts.
-	d.startIdleWatchers()
+	d.watchInboxes()
 	go d.idleEventLoop()
 
 	// Handle OS signals: SIGTERM/SIGINT → shutdown, SIGHUP → reload config.
@@ -177,7 +189,7 @@ func (d *Daemon) Run() error {
 	// closes the listener and unblocks Serve.
 	serveCtx, serveCancel := context.WithCancel(context.Background())
 	go func() {
-		if err := d.server.Serve(serveCtx, listener); err != nil {
+		if err := d.server.Serve(serveCtx, clientListener{listener}); err != nil {
 			log.Printf("daemon: serve error: %v", err)
 		}
 	}()
@@ -234,6 +246,9 @@ func (d *Daemon) ReloadConfig() error {
 			log.Printf("daemon: error closing provider %s: %v", id, err)
 		}
 	}
+
+	// Watch new and changed accounts, and stop watching removed ones.
+	d.watchInboxes()
 
 	// Reinitialize providers for new/changed accounts.
 	d.initProviders()
@@ -309,7 +324,7 @@ func (d *Daemon) broadcastEvent(eventType string, data any) {
 
 // broadcastToSubscribers sends an event only to clients subscribed to the given account+folder.
 func (d *Daemon) broadcastToSubscribers(accountID, folder, eventType string, data any) {
-	key := accountID + ":" + folder
+	key := subscriptionKey(accountID, folder)
 	d.server.BroadcastFunc(eventType, data, func(conn *daemonrpc.Conn) bool {
 		d.subMu.RLock()
 		defer d.subMu.RUnlock()
@@ -422,17 +437,27 @@ func (d *Daemon) getAccount(accountID string) *config.Account {
 	return d.config.GetAccountByID(accountID)
 }
 
-// backgroundSync handles periodic sync and IDLE-like notifications.
+// The first sync looks for mail that came while the daemon was not running. It
+// waits a little for the network, and for an app that has just started the
+// daemon to do its own first sync.
+const (
+	firstSyncDelay = 30 * time.Second
+	syncInterval   = 5 * time.Minute
+)
+
+// backgroundSync syncs all accounts periodically, which also finds new mail
+// where IDLE does not: accounts without it, or whose connection is down.
 func (d *Daemon) backgroundSync(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
+	timer := time.NewTimer(firstSyncDelay)
+	defer timer.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			d.syncAllAccounts(ctx)
+			timer.Reset(syncInterval)
 		}
 	}
 }
@@ -456,28 +481,17 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	copy(accounts, d.config.Accounts)
 	d.mu.RUnlock()
 
-	for _, acct := range accounts {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
+	if ctx.Err() != nil {
+		return
+	}
+	syncInbox := func(acct config.Account) {
 		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
 			AccountID: acct.ID,
 			Folder:    inboxFolder,
 		})
 
-		oldCached, _ := config.LoadFolderEmailCache(inboxFolder)
-		oldUIDs := make(map[uint32]struct{}, len(oldCached))
-		for _, e := range oldCached {
-			if e.AccountID == acct.ID {
-				oldUIDs[e.UID] = struct{}{}
-			}
-		}
-
 		// Syncs incrementally and updates the folder cache.
-		emails, err := fetcher.SyncFolderEmails(&acct, inboxFolder)
+		total, arrived, err := d.syncFolder(&acct, inboxFolder)
 		if err != nil {
 			log.Printf("daemon: sync %s failed: %v", acct.Email, err)
 			d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncError, daemonrpc.SyncErrorEvent{
@@ -485,54 +499,36 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 				Folder:    inboxFolder,
 				Error:     err.Error(),
 			})
-			continue
+			return
 		}
 
 		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
 			AccountID:  acct.ID,
 			Folder:     inboxFolder,
-			EmailCount: len(emails),
+			EmailCount: total,
 		})
-
-		newCount := 0
-		for _, e := range emails {
-			if _, seen := oldUIDs[e.UID]; !seen {
-				newCount++
-			}
-		}
-
-		// Send desktop notification if TUI not connected.
-		noClients := len(d.server.Clients()) == 0
-
-		if noClients && newCount > 0 {
-			if !d.config.DisableNotifications {
-				go notify.Send("Matcha", fmt.Sprintf("New mail for %s", acct.FetchEmail), !d.config.SilentNotifications) //nolint:errcheck
-			}
+		if len(arrived) > 0 {
+			d.announceNewMail(&acct, inboxFolder, arrived)
 		}
 	}
+	// Side by side: a server that hangs must not hold up the other accounts.
+	var syncs sync.WaitGroup
+	for _, acct := range accounts {
+		syncs.Go(func() { syncInbox(acct) })
+	}
+	syncs.Wait()
 }
 
-// startIdleWatchers starts IMAP IDLE watchers for all accounts on INBOX.
-func (d *Daemon) startIdleWatchers() {
+// watchInboxes makes the IMAP IDLE watchers cover the INBOX of every account
+// in the current config.
+func (d *Daemon) watchInboxes() {
 	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	for i := range d.config.Accounts {
-		acct := &d.config.Accounts[i]
-		// Only IMAP accounts support IDLE.
-		protocol := acct.Protocol
-		if protocol == "" {
-			protocol = "imap"
-		}
-		if protocol != "imap" {
-			continue
-		}
-		d.idleWatcher.Watch(acct, inboxFolder)
-		log.Printf("daemon: IDLE watcher started for %s", acct.Email)
-	}
+	accounts := slices.Clone(d.config.Accounts)
+	d.mu.RUnlock()
+	d.idleWatcher.WatchAll(accounts, inboxFolder)
 }
 
-// idleEventLoop listens for IDLE updates and broadcasts them as events.
+// idleEventLoop listens for IDLE updates and syncs the folders they are for.
 func (d *Daemon) idleEventLoop() {
 	for {
 		select {
@@ -543,34 +539,16 @@ func (d *Daemon) idleEventLoop() {
 				return
 			}
 			log.Printf("daemon: IDLE update for %s/%s", update.AccountID, update.FolderName)
-
-			// Desktop notification when no clients connected.
-			noClients := len(d.server.Clients()) == 0
-
-			if noClients && !d.config.DisableNotifications {
-				accountName := update.AccountID
-				if acct := d.config.GetAccountByID(update.AccountID); acct != nil {
-					accountName = acct.Email
-				}
-				go notify.Send("Matcha", fmt.Sprintf("New mail in %s (%s)", update.FolderName, accountName), !d.config.SilentNotifications) //nolint:errcheck
-			}
-
-			// Broadcast to subscribed clients.
-			d.broadcastToSubscribers(update.AccountID, update.FolderName, daemonrpc.EventNewMail, daemonrpc.NewMailEvent{
-				AccountID: update.AccountID,
-				Folder:    update.FolderName,
-			})
-
-			// Fetch and cache emails so they're fresh when TUI next connects.
 			go d.fetchAndCache(update.AccountID, update.FolderName)
 		}
 	}
 }
 
-// fetchAndCache fetches emails for an account/folder and saves to disk cache.
+// fetchAndCache syncs a folder the server reported new mail in, so it is fresh
+// when the TUI next connects, and announces the mail.
 func (d *Daemon) fetchAndCache(accountID, folder string) {
-	// No reload on a miss here: IDLE only runs for accounts known at start,
-	// so a missing one was deleted, and every new email would reload again.
+	// No reload on a miss here: IDLE only runs for accounts of the current
+	// config, so a missing one was just deleted.
 	d.mu.RLock()
 	acct := d.config.GetAccountByID(accountID)
 	d.mu.RUnlock()
@@ -578,21 +556,30 @@ func (d *Daemon) fetchAndCache(accountID, folder string) {
 		return
 	}
 
-	// Syncs incrementally and updates the folder cache.
-	emails, err := fetcher.SyncFolderEmails(acct, folder)
-	if err != nil {
-		log.Printf("daemon: cache fetch for %s/%s failed: %v", accountID, folder, err)
+	// A sync that is still waiting for its turn will find this mail too.
+	if !d.folderMail(subscriptionKey(accountID, folder)).queued.CompareAndSwap(false, true) {
 		return
 	}
 
-	log.Printf("daemon: cached %d emails for %s/%s", len(emails), accountID, folder)
+	// Syncs incrementally and updates the folder cache.
+	total, arrived, err := d.syncFolder(acct, folder)
+	if err != nil {
+		log.Printf("daemon: cache fetch for %s/%s failed: %v", accountID, folder, err)
+		d.announceNewMail(acct, folder, nil) // it is there, even if it could not be fetched
+		return
+	}
+
+	log.Printf("daemon: cached %d emails for %s/%s", total, accountID, folder)
 
 	// Also notify subscribers that emails were updated.
 	d.broadcastToSubscribers(accountID, folder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
 		AccountID:  accountID,
 		Folder:     folder,
-		EmailCount: len(emails),
+		EmailCount: total,
 	})
+	if len(arrived) > 0 {
+		d.announceNewMail(acct, folder, arrived)
+	}
 }
 
 func (d *Daemon) processOutbox(ctx context.Context) {

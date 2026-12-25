@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -11,10 +12,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 	"uuid"
 
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/zalando/go-keyring"
 )
 
@@ -82,9 +86,17 @@ type Account struct {
 	// SendAsEmail controls the visible From header on outgoing mail.
 	// If empty, it defaults to FetchEmail, then Email.
 	SendAsEmail string `json:"send_as_email,omitempty"`
-	// CatchAll skips per-address filtering so all inbox messages are shown,
-	// regardless of which address they were delivered to.
+	// CatchAll takes every address on the account's domains for the user's:
+	// replies come from the one an email was sent to. It also shows the mail
+	// of the other accounts in SharesMailbox.
 	CatchAll bool `json:"catch_all,omitempty"`
+
+	// SharesMailbox holds the fetch addresses, joined by commas, of the other
+	// accounts with the same login, which list their mail themselves. The
+	// first of these accounts has ListsRest: it lists what is for none of
+	// them. linkMailboxes sets both.
+	SharesMailbox string `json:"-"`
+	ListsRest     bool   `json:"-"`
 
 	SC *SessionCache `json:"-"` // "-" prevents the SessionCache from being saved to config.json
 
@@ -170,6 +182,10 @@ type Config struct {
 	// composer, not only those used with the sending account. Off by default to
 	// keep accounts (for example work and personal) separate.
 	SuggestContactsFromAllAccounts bool `json:"suggest_contacts_from_all_accounts,omitempty"`
+
+	// onDisk is what the file said about this config when it was last read or
+	// written, to tell the changes made here from those made in the file.
+	onDisk []byte
 }
 
 // GetSplitPaneOrientation returns the configured split pane orientation,
@@ -205,14 +221,6 @@ func (c *Config) GetDateFormat() string {
 		f = DateFormatEU
 	}
 	return translateDateFormat(f)
-}
-
-// GetLanguage returns the configured language code, defaulting to "en".
-func (c *Config) GetLanguage() string {
-	if c.Language == "" {
-		return "en"
-	}
-	return c.Language
 }
 
 // translateDateFormat converts a human-readable format string (e.g.
@@ -305,10 +313,8 @@ func (a *Account) GetSMTPServer() string {
 		return "smtp.office365.com"
 	case ProviderICloud:
 		return "smtp.mail.me.com"
-	case ProviderCustom:
+	default: // custom, or no provider at all as for POP3 accounts
 		return a.SMTPServer
-	default:
-		return ""
 	}
 }
 
@@ -325,13 +331,11 @@ func (a *Account) GetSMTPPort() int {
 	switch a.ServiceProvider {
 	case ProviderGmail, "outlook", "icloud":
 		return 587
-	case ProviderCustom:
+	default:
 		if a.SMTPPort != 0 {
 			return a.SMTPPort
 		}
 		return 587 // Default SMTP TLS port
-	default:
-		return 587
 	}
 }
 
@@ -349,6 +353,11 @@ func (a *Account) GetSMTPPassword() string {
 		return a.SMTPPassword
 	}
 	return a.Password
+}
+
+// IsIMAP reports whether the account uses IMAP, the default protocol.
+func (a *Account) IsIMAP() bool {
+	return a.Protocol == "" || a.Protocol == "imap"
 }
 
 // GetFetchEmail returns the configured fetch identity, falling back to Email.
@@ -371,10 +380,10 @@ func (a *Account) GetSendAsEmail() string {
 func (a *Account) FormatFromHeader() string {
 	sendAs := a.GetSendAsEmail()
 	if strings.Contains(sendAs, "<") && strings.Contains(sendAs, ">") {
-		return sendAs
+		return address.Quote(sendAs)
 	}
 	if a.Name != "" && sendAs != "" {
-		return fmt.Sprintf("%s <%s>", a.Name, sendAs)
+		return address.Quote(fmt.Sprintf("%s <%s>", a.Name, sendAs))
 	}
 	return sendAs
 }
@@ -426,12 +435,6 @@ func (a *Account) ResolvePassword() string {
 			return ""
 		}
 		return pwd
-	}
-
-	// In secure mode the password lives in the encrypted config, never the
-	// keyring, so there is nothing else to try.
-	if GetSessionKey() != nil {
-		return ""
 	}
 
 	pwd, err := keyring.Get(keyringServiceName, a.Email)
@@ -602,45 +605,131 @@ type secureDiskConfig struct {
 	SuggestContactsFromAllAccounts bool                      `json:"suggest_contacts_from_all_accounts,omitempty"`
 }
 
-// SaveConfig saves the given configuration to the config file and passwords to the keyring.
-func SaveConfig(config *Config) error {
-	secureMode := GetSessionKey() != nil
+// ErrKeyring is returned when the OS keyring did not take a password.
+// SaveConfig has saved everything else then.
+var ErrKeyring = errors.New("the OS keyring did not take the passwords")
 
-	if !secureMode {
-		// Save passwords and PGP PINs to the OS keyring before writing the JSON file.
-		// A silent keyring failure here would lose the credential on restart without
-		// any hint to the user. Log the error as a warning so the misconfiguration
-		// (no keyring backend, locked keyring, etc.) is at least visible. See #616.
-		for _, acc := range config.Accounts {
-			if acc.Password != "" && acc.PassCmd == "" {
-				if err := keyring.Set(keyringServiceName, acc.Email, acc.Password); err != nil {
-					log.Printf("matcha: failed to store password for %s in keyring: %v", acc.Email, err)
-				}
+// storeSecrets saves the passwords and PGP PINs of accounts to the OS keyring.
+// A failure (no keyring backend, locked keyring, etc.) would lose them on
+// restart, so it has to reach the user. See #616.
+func storeSecrets(accounts []Account) error {
+	var refused []string
+	var firstErr error
+	set := func(email, suffix, secret string) {
+		err := keyring.Set(keyringServiceName, email+suffix, secret)
+		if err == nil {
+			return
+		}
+		log.Printf("matcha: failed to store %s in keyring: %v", email+suffix, err)
+		if firstErr == nil {
+			firstErr = err
+		}
+		if !slices.Contains(refused, email) {
+			refused = append(refused, email)
+		}
+	}
+	for _, acc := range accounts {
+		if acc.Password != "" && acc.PassCmd == "" {
+			set(acc.Email, "", acc.Password)
+		}
+		if acc.SMTPPassword != "" && acc.PassCmd == "" {
+			set(acc.Email, ":smtp-password", acc.SMTPPassword)
+		}
+		if acc.PGPPIN != "" && acc.PGPKeySource == "yubikey" {
+			set(acc.Email, ":pgp-pin", acc.PGPPIN)
+		}
+	}
+	if firstErr != nil {
+		return fmt.Errorf("%w of %s: %w", ErrKeyring, strings.Join(refused, ", "), firstErr)
+	}
+	return nil
+}
+
+// onlyPlainPasswords returns accounts without their passwords, except those
+// the config file at path has in plain text (from an old version, or written
+// by hand). found reports whether there are any.
+func onlyPlainPasswords(path string, accounts []Account) (kept []Account, found bool) {
+	var onDisk secureDiskConfig
+	if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &onDisk) != nil {
+		return nil, false
+	}
+	kept = slices.Clone(accounts)
+	for i := range kept {
+		kept[i].Password, kept[i].SMTPPassword, kept[i].PGPPIN = "", "", ""
+		for _, old := range onDisk.Accounts {
+			if old.Email != accounts[i].Email {
+				continue
 			}
-			if acc.SMTPPassword != "" && acc.PassCmd == "" {
-				if err := keyring.Set(keyringServiceName, acc.Email+":smtp-password", acc.SMTPPassword); err != nil {
-					log.Printf("matcha: failed to store SMTP password for %s in keyring: %v", acc.Email, err)
-				}
+			if old.Password != "" {
+				kept[i].Password = accounts[i].Password
+				found = true
 			}
-			if acc.PGPPIN != "" && acc.PGPKeySource == "yubikey" {
-				if err := keyring.Set(keyringServiceName, acc.Email+":pgp-pin", acc.PGPPIN); err != nil {
-					log.Printf("matcha: failed to store PGP PIN for %s in keyring: %v", acc.Email, err)
-				}
+			if old.SMTPPassword != "" {
+				kept[i].SMTPPassword = accounts[i].SMTPPassword
+				found = true
 			}
 		}
 	}
+	return kept, found
+}
+
+// SaveConfig saves the given configuration to the config file and passwords to
+// the keyring. When the keyring does not take them, it returns ErrKeyring, and
+// passwords the file already has in plain text stay there.
+func SaveConfig(config *Config) error {
+	secureMode := GetSessionKey() != nil
 
 	path, err := configFile()
 	if err != nil {
 		return err
 	}
+	accounts, passwordsInFile := config.Accounts, secureMode
+	var secretErr error
+	if !secureMode {
+		if secretErr = storeSecrets(accounts); secretErr != nil {
+			accounts, passwordsInFile = onlyPlainPasswords(path, accounts)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	config.linkMailboxes() // an account may have been added or edited
 
-	var data []byte
-	if secureMode {
-		// In secure mode, include passwords in the JSON (they'll be encrypted on disk)
+	data, err := encodeConfig(config, accounts, passwordsInFile)
+	if err != nil {
+		return err
+	}
+	if err := writeConfig(path, config, data); err != nil {
+		return err
+	}
+	return secretErr
+}
+
+// writeConfig writes data, the encoded config, over what config was read from.
+// Changes made to the file by another Matcha or by hand since then are kept.
+func writeConfig(path string, config *Config, data []byte) error {
+	defer lockFile(path)()
+	merged := data
+	// While encryption is being turned on or off, the file is not in the form
+	// that is expected: it cannot be read, or it is not text.
+	if theirs, err := SecureReadFile(path); err == nil && utf8.Valid(theirs) && config.onDisk != nil {
+		if merged, err = mergeConfig(config.onDisk, data, theirs); err != nil {
+			return fmt.Errorf("%s has an error, please correct it first: %w", path, err)
+		}
+	}
+	if err := SecureWriteFile(path, merged, 0600); err != nil {
+		return err
+	}
+	config.onDisk = data
+	return nil
+}
+
+// encodeConfig returns config as it is written to the file, with accounts for
+// its accounts, and with their passwords if withPasswords is set.
+func encodeConfig(config *Config, accounts []Account, withPasswords bool) ([]byte, error) {
+	if withPasswords {
+		// In secure mode, include passwords in the JSON (they'll be encrypted
+		// on disk). Otherwise accounts has only those the file has already.
 		sdc := secureDiskConfig{
 			DisableImages:                  config.DisableImages,
 			AutoLoadRemoteImages:           config.AutoLoadRemoteImages,
@@ -667,7 +756,7 @@ func SaveConfig(config *Config) error {
 			ShowCcBccByDefault:             config.ShowCcBccByDefault,
 			SuggestContactsFromAllAccounts: config.SuggestContactsFromAllAccounts,
 		}
-		for _, acc := range config.Accounts {
+		for _, acc := range accounts {
 			var securePassword string
 			if acc.PassCmd == "" {
 				securePassword = acc.Password
@@ -706,14 +795,9 @@ func SaveConfig(config *Config) error {
 				Signature:          acc.Signature,
 			})
 		}
-		data, err = json.MarshalIndent(sdc, "", "  ")
-	} else {
-		data, err = json.MarshalIndent(config, "", "  ")
+		return json.MarshalIndent(sdc, "", "  ")
 	}
-	if err != nil {
-		return err
-	}
-	return SecureWriteFile(path, data, 0600)
+	return json.MarshalIndent(config, "", "  ")
 }
 
 // LoadConfig loads the configuration from the config file and passwords from the keyring.
@@ -733,9 +817,12 @@ func LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseConfig(path, data, GetSessionKey() != nil)
+}
 
-	secureMode := GetSessionKey() != nil
-
+// parseConfig decodes the config file at path. In secure mode data holds the
+// passwords; otherwise they come from the keyring.
+func parseConfig(path string, data []byte, secureMode bool) (*Config, error) {
 	var config Config
 	var needsMigration bool
 
@@ -817,11 +904,12 @@ func LoadConfig() (*Config, error) {
 					},
 				},
 			}
-			// SaveConfig automatically pushes the password to the keyring and strips it from JSON
-			if saveErr := SaveConfig(&config); saveErr != nil {
-				return nil, saveErr
-			}
+			migrateConfig(&config)
 			return &config, nil
+		}
+		var syntaxErr *json.SyntaxError
+		if errors.As(err, &syntaxErr) {
+			err = fmt.Errorf("line %d: %w", 1+bytes.Count(data[:syntaxErr.Offset], []byte("\n")), err)
 		}
 		return nil, fmt.Errorf("could not parse config file %s: %w", path, err)
 	}
@@ -886,7 +974,7 @@ func LoadConfig() (*Config, error) {
 
 		// Validate PGPKeySource
 		if acc.PGPKeySource != "" && acc.PGPKeySource != "file" && acc.PGPKeySource != "yubikey" {
-			return nil, fmt.Errorf("account %q: invalid pgp_key_source %q (must be \"file\" or \"yubikey\")", acc.Name, acc.PGPKeySource)
+			return nil, fmt.Errorf("config file %s: account %q: invalid pgp_key_source %q (must be \"file\" or \"yubikey\")", path, acc.Name, acc.PGPKeySource)
 		}
 
 		switch {
@@ -900,13 +988,8 @@ func LoadConfig() (*Config, error) {
 		case secureMode:
 			// In secure mode, passwords and PINs are stored in the encrypted config JSON
 			acc.Password = rawAcc.Password
-			acc.PGPPIN = rawAcc.PGPPIN
-			acc.SMTPPassword = rawAcc.SMTPPassword
 		case rawAcc.Password != "":
 			// Found a plain-text password! Move it to the OS Keyring.
-			if err := keyring.Set(keyringServiceName, rawAcc.Email, rawAcc.Password); err != nil {
-				log.Printf("matcha: failed to migrate password for %s into keyring: %v", rawAcc.Email, err)
-			}
 			acc.Password = rawAcc.Password
 			needsMigration = true
 		default:
@@ -916,7 +999,10 @@ func LoadConfig() (*Config, error) {
 			}
 		}
 
-		if !secureMode {
+		if secureMode {
+			acc.PGPPIN = rawAcc.PGPPIN
+			acc.SMTPPassword = rawAcc.SMTPPassword
+		} else {
 			// Load YubiKey PIN from keyring if using YubiKey
 			if acc.PGPKeySource == "yubikey" {
 				if pin, err := keyring.Get(keyringServiceName, acc.Email+":pgp-pin"); err == nil {
@@ -926,9 +1012,6 @@ func LoadConfig() (*Config, error) {
 			// Load or migrate SMTP-specific password in non-secure mode.
 			if acc.PassCmd == "" {
 				if rawAcc.SMTPPassword != "" {
-					if err := keyring.Set(keyringServiceName, rawAcc.Email+":smtp-password", rawAcc.SMTPPassword); err != nil {
-						log.Printf("matcha: failed to migrate SMTP password for %s into keyring: %v", rawAcc.Email, err)
-					}
 					acc.SMTPPassword = rawAcc.SMTPPassword
 					needsMigration = true
 				} else if smtpPwd, err := keyring.Get(keyringServiceName, acc.Email+":smtp-password"); err == nil {
@@ -940,13 +1023,31 @@ func LoadConfig() (*Config, error) {
 		config.Accounts = append(config.Accounts, acc)
 	}
 
+	config.linkMailboxes()
+
+	onDisk, err := encodeConfig(&config, config.Accounts, secureMode || needsMigration)
+	if err != nil {
+		return nil, err
+	}
+	config.onDisk = onDisk
 	if needsMigration {
-		if saveErr := SaveConfig(&config); saveErr != nil {
-			return nil, saveErr
-		}
+		migrateConfig(&config)
 	}
 
 	return &config, nil
+}
+
+// migrateConfig moves plain-text passwords from the config file to the
+// keyring. Until the keyring has all of them the file stays as it is, and the
+// next load tries again.
+func migrateConfig(config *Config) {
+	err := storeSecrets(config.Accounts)
+	if err == nil {
+		err = SaveConfig(config)
+	}
+	if err != nil {
+		log.Printf("matcha: the config file keeps its passwords: %v", err)
+	}
 }
 
 // resolvePassCmd runs cmd via the shell and returns its trimmed stdout as the password.
@@ -966,6 +1067,25 @@ type legacyConfigFormat struct {
 	Name            string `json:"name"`
 }
 
+// linkMailboxes sets SharesMailbox and ListsRest of every account. Accounts
+// share a login when they were added with several fetch addresses at once.
+func (c *Config) linkMailboxes() {
+	for i := range c.Accounts {
+		a := &c.Accounts[i]
+		var others []string
+		a.ListsRest = true
+		for j := range c.Accounts {
+			b := &c.Accounts[j]
+			if i == j || !strings.EqualFold(a.Email, b.Email) || a.GetIMAPServer() != b.GetIMAPServer() || a.GetIMAPPort() != b.GetIMAPPort() {
+				continue
+			}
+			others = append(others, b.GetFetchEmail())
+			a.ListsRest = a.ListsRest && i < j
+		}
+		a.SharesMailbox = strings.Join(others, ",")
+	}
+}
+
 // AddAccount adds a new account to the configuration.
 func (c *Config) AddAccount(account Account) {
 	if account.ID == "" {
@@ -976,29 +1096,33 @@ func (c *Config) AddAccount(account Account) {
 		account.FetchEmail = account.Email
 	}
 	c.Accounts = append(c.Accounts, account)
+	c.linkMailboxes()
 }
 
 // RemoveAccount removes an account by its ID and deletes its password from the keyring.
 func (c *Config) RemoveAccount(id string) bool {
 	for i, acc := range c.Accounts {
 		if acc.ID == id {
-			// Delete password from OS Keyring when account is removed. A
-			// missing entry is expected and not worth logging (keyring.Get is
-			// what we rely on elsewhere to detect that), but any other error
-			// means we failed to clean up a still-reachable secret.
-			if err := keyring.Delete(keyringServiceName, acc.Email); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-				log.Printf("matcha: failed to delete password for %s from keyring: %v", acc.Email, err)
-			}
-			// Delete PGP PIN from OS Keyring if present
-			if err := keyring.Delete(keyringServiceName, acc.Email+":pgp-pin"); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-				log.Printf("matcha: failed to delete PGP PIN for %s from keyring: %v", acc.Email, err)
-			}
+			deleteSecret(acc.Email)
+			deleteSecret(acc.Email + ":smtp-password")
+			deleteSecret(acc.Email + ":pgp-pin")
 
 			c.Accounts = append(c.Accounts[:i], c.Accounts[i+1:]...)
+			c.linkMailboxes()
 			return true
 		}
 	}
 	return false
+}
+
+// deleteSecret deletes an entry from the OS keyring. A missing entry is
+// expected and not worth logging (keyring.Get is what we rely on elsewhere to
+// detect that), but any other error means we failed to clean up a
+// still-reachable secret.
+func deleteSecret(key string) {
+	if err := keyring.Delete(keyringServiceName, key); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		log.Printf("matcha: failed to delete %s from keyring: %v", key, err)
+	}
 }
 
 // GetAccountByID returns an account by its ID.

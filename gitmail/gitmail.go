@@ -58,6 +58,20 @@ func summarize(p *mailpatch.Patch, files []patchapply.FileResult) *Summary {
 	}
 }
 
+// checkPatch refuses what patchapply skips without an error: messages without
+// a diff and changes to binary files.
+func checkPatch(p *mailpatch.Patch) error {
+	if !p.HasDiff() && !p.IsCoverLetter() {
+		return fmt.Errorf("no patch found in %q", p.Subject)
+	}
+	for _, f := range p.Files {
+		if f.IsBinary && f.Type != mailpatch.Deleted {
+			return fmt.Errorf("%q changes %s, a binary file: use git am", p.Subject, f.Path())
+		}
+	}
+	return nil
+}
+
 // Apply parses a single format-patch email (raw RFC 5322 bytes) and applies it
 // to the working tree rooted at repoDir. A cover letter (a "0/n" message with
 // no diff) applies cleanly as a no-op.
@@ -65,6 +79,9 @@ func Apply(raw []byte, repoDir string, opts Options) (*Summary, error) {
 	p, err := mailpatch.ParseBytes(raw)
 	if err != nil {
 		return nil, fmt.Errorf("parse patch: %w", err)
+	}
+	if err := checkPatch(p); err != nil {
+		return nil, err
 	}
 	fsys := patchapply.NewDirFS(repoDir)
 	res, err := patchapply.ApplyPatch(fsys, p, opts.applyOpts())
@@ -93,6 +110,9 @@ func ApplySeries(raw []byte, repoDir string, opts Options) ([]*Summary, error) {
 		summaries = append(summaries, summarize(series.Cover, nil))
 	}
 	for _, p := range series.Patches {
+		if err := checkPatch(p); err != nil {
+			return summaries, err
+		}
 		res, err := patchapply.ApplyPatch(fsys, p, opts.applyOpts())
 		if err != nil {
 			return summaries, fmt.Errorf("apply [%d/%d] %q: %w",
@@ -130,12 +150,13 @@ type SendOptions struct {
 const gitTimeout = 30 * time.Second
 
 // GeneratePatch generates a format-patch email for a single commit (or a
-// commit range) from a local git repository.
+// commit range) from a local git repository. gitArgs are further options for
+// git format-patch.
 //
 // git's stderr is captured and returned in the error instead of being written
 // to the terminal: this runs while the TUI owns the screen.
-func GeneratePatch(repoDir, commitRange string) ([]byte, error) {
-	args := []string{"format-patch", "--stdout"}
+func GeneratePatch(repoDir, commitRange string, gitArgs ...string) ([]byte, error) {
+	args := append([]string{"format-patch", "--stdout"}, gitArgs...)
 	// A single revision formats just that commit; ranges are passed as-is.
 	if !strings.Contains(commitRange, "..") && !strings.Contains(commitRange, " ") {
 		args = append(args, "-1", commitRange)

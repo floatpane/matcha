@@ -85,7 +85,7 @@ type Credentials struct {
 	Host         string // Host (this was the previous "Email Address" field in the UI)
 	FetchEmail   string // Single email address to fetch messages for. If empty, code should default this to Host when creating the account.
 	SendAsEmail  string // Optional From header email. If empty, sending falls back to FetchEmail, then Host.
-	CatchAll     bool   // Show all inbox messages regardless of To address.
+	CatchAll     bool   // Every address on the account's domain is the user's.
 	Password     string
 	IMAPServer   string
 	IMAPPort     int
@@ -241,7 +241,7 @@ type SearchRequestedMsg struct {
 type SearchResultsMsg struct {
 	Query  backend.SearchQuery
 	Emails []fetcher.Email
-	Err    error
+	Err    error // names the accounts that are missing from Emails
 }
 
 type ApplySearchResultsMsg struct {
@@ -717,15 +717,6 @@ type MoveEmailToFolderMsg struct {
 	AccountID    string
 	SourceFolder string
 	DestFolder   string
-}
-
-// EmailMovedMsg signals that an email was moved to a folder.
-type EmailMovedMsg struct {
-	UID          uint32
-	AccountID    string
-	SourceFolder string
-	DestFolder   string
-	Err          error
 }
 
 // MarkEmailAsReadMsg signals that an email should be marked as read on the server.

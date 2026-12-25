@@ -737,6 +737,28 @@ func TestEmailViewHeaderWithoutSubjectOrDate(t *testing.T) {
 	}
 }
 
+// TestEmailViewNotesMissingText says that an email has no text, whether its
+// body is empty or HTML around nothing, unless it shows an image.
+func TestEmailViewNotesMissingText(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	RebuildStyles()
+	for _, tc := range []struct {
+		body, mimeType string
+		noted          bool
+	}{
+		{"", "", true},
+		{" \r\n\r\n", "text/plain", true},
+		{`<div dir="auto"><br></div>`, "text/html", true},
+		{`<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==">`, "text/html", false},
+		{"hello", "text/plain", false},
+	} {
+		ev := NewEmailView(fetcher.Email{Subject: "s", Body: tc.body, BodyMIMEType: tc.mimeType}, 0, 60, 12, MailboxInbox, false)
+		if noted := strings.Contains(ansi.Strip(ev.View().Content), "(no text)"); noted != tc.noted {
+			t.Errorf("body %q: noted that it has no text = %v, want %v", tc.body, noted, tc.noted)
+		}
+	}
+}
+
 // TestEmailViewCompactHeader collapses the header to "Subject — Sender" on
 // a short screen, led by the glyphs of the signature checks (a failed one
 // must not go unseen), and the body and the chrome still fill it exactly.
@@ -1467,5 +1489,22 @@ func TestShiftRRepliesAll(t *testing.T) {
 	}
 	if msg, ok := cmd().(ReplyAllEmailMsg); !ok {
 		t.Errorf("shift+r sent %T, want ReplyAllEmailMsg", msg)
+	}
+}
+
+// TestWrapBodyAsLipglossDoes compares the wrapped body with what lipgloss
+// makes of it as a whole.
+func TestWrapBodyAsLipglossDoes(t *testing.T) {
+	link := "\x1b]8;;https://example.com/a-b\a\x1b[32ma link of a few words\x1b[m\x1b]8;;\a"
+	for _, body := range []string{
+		"", "short", "two\nlines  \n\n", "a long line of text -- with dashes - that has to wrap\nand another\tone",
+		"see " + link + " and " + link + "\nend", "open \x1b[31mred\nstill red\x1b[m\nlink \x1b]8;;https://example.com\aover\nlines\x1b]8;;\a",
+		"日本語の長い文です。\n👨‍👩‍👧 1\ufe0f\u20e3 e\u0301 \u0301", strings.Repeat("-", 30) + " " + strings.Repeat("word-", 12), "a\r\nbell\a\n\xc3",
+	} {
+		for width := range 40 {
+			if got, want := wrapBodyToWidth(body, width), BodyStyle.Width(width).Render(body); got != want {
+				t.Errorf("width %d, %q:\n got %q\nwant %q", width, body, got, want)
+			}
+		}
 	}
 }

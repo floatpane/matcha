@@ -32,6 +32,10 @@ func (f *fakeFolderInbox) SetEmails(emails []fetcher.Email, accounts []config.Ac
 	f.accounts = accounts
 }
 
+func (f *fakeFolderInbox) RemoveEmails(string, []uint32, string) {}
+
+func (f *fakeFolderInbox) RestoreHits([]uint32, string) {}
+
 func (f *fakeFolderInbox) IncrementUnreadCount(folder string) {
 	f.incremented = append(f.incremented, folder)
 	f.unread[folder]++
@@ -134,6 +138,20 @@ func TestUndoDeleteRestoresFolderCounter(t *testing.T) {
 	mgr.RestorePendingAction()
 	if got := fake.GetUnreadCountsCopy()[emailstore.FolderInbox]; got != 1 {
 		t.Fatalf("after undo, folder unread count = %d, want 1", got)
+	}
+}
+
+// TestUndoOfAMoveLeavesTheFolderCounter: a move does not count unread emails
+// off its folder, so its undo must not count them back on.
+func TestUndoOfAMoveLeavesTheFolderCounter(t *testing.T) {
+	deltas := stubUnreadCache(t)
+	mgr, fake := newCounterManager([]fetcher.Email{{UID: 99, AccountID: "acct-a", IsRead: false}}, 1)
+
+	pa, notice := mgr.HandleMoveEmailMsg(tui.MoveEmailToFolderMsg{UID: 99, AccountID: "acct-a", DestFolder: "Archive"}, emailstore.FolderInbox)
+	mgr.StartActionGracePeriod(pa, notice)
+	mgr.RestorePendingAction()
+	if got := fake.GetUnreadCountsCopy()[emailstore.FolderInbox]; got != 1 || len(*deltas) != 0 {
+		t.Fatalf("after the undo the folder counts %d unread emails (cache changed by %+v), want 1", got, *deltas)
 	}
 }
 

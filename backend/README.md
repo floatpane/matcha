@@ -32,7 +32,7 @@ Native JMAP implementation (RFC 8620 / RFC 8621) using `go-jmap`. Supports OAuth
 
 ### POP3 (`backend/pop3`)
 
-POP3 + SMTP implementation. Inherently limited to a single INBOX folder, no read flags, no move/archive, and no push notifications. Uses the `sender` package for outgoing mail.
+POP3 + SMTP implementation. Inherently limited to a single INBOX folder, no move/archive, and no push notifications. POP3 has no read flags either, so what was read is remembered in the local folder cache. Uses the `sender` package for outgoing mail.
 
 ## Files
 
