@@ -899,7 +899,12 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 	if err = w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server has the email now. Waiting for its answer to QUIT could only
+	// make a sent email look unsent, and it would be sent again.
+	if err = c.Text.PrintfLine("QUIT"); err != nil {
+		loglevel.Debugf("SMTP QUIT: %v", err)
+	}
+	return nil
 }
 
 // SendCalendarReply sends an iMIP (RFC 6047) calendar reply.
