@@ -45,7 +45,6 @@ import (
 	"github.com/floatpane/matcha/internal/palette"
 	"github.com/floatpane/matcha/internal/pluginbridge"
 	"github.com/floatpane/matcha/internal/send"
-	"github.com/floatpane/matcha/notify"
 	"github.com/floatpane/matcha/plugin"
 	"github.com/floatpane/matcha/theme"
 	"github.com/floatpane/matcha/tui"
@@ -591,13 +590,16 @@ func (m *Model) updateSubordinates() {
 	m.pluginBridge.SetFolderInbox(m.folderInbox)
 }
 
-func (m *Model) notifyNewMail(accountID, folderName string) {
-	if m.config != nil && !m.config.DisableNotifications {
-		accountName := accountID
-		if acc := m.config.GetAccountByID(accountID); acc != nil {
-			accountName = acc.Email
-		}
-		go notify.Send("Matcha", fmt.Sprintf("New mail in %s (%s)", folderName, accountName), !m.config.SilentNotifications) //nolint:errcheck
+// notifyNewMail announces new mail on the desktop.
+func (m *Model) notifyNewMail(ev daemonrpc.NewMailEvent) tea.Cmd {
+	if m.config == nil {
+		return nil
+	}
+	cfg := *m.config // the UI may edit it while the command runs
+	cfg.Accounts = slices.Clone(cfg.Accounts)
+	return func() tea.Msg {
+		notifications.SendNewMail(&cfg, ev)
+		return nil
 	}
 }
 
@@ -738,7 +740,7 @@ func (m *Model) handleDaemonEvent(event *daemonrpc.Event) []tea.Cmd {
 		var ev daemonrpc.NewMailEvent
 		if err := json.Unmarshal(event.Data, &ev); err == nil {
 			// The sync that follows reports the mail and fetches the folder.
-			m.notifyNewMail(ev.AccountID, ev.Folder)
+			cmds = append(cmds, m.notifyNewMail(ev))
 		}
 	case daemonrpc.EventSendFailed:
 		var ev daemonrpc.SendFailedEvent
@@ -2130,14 +2132,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.fetchFolder(m.folderInbox.GetCurrentFolder())
 
 	case tui.IdleNewMailMsg:
-		m.notifyNewMail(msg.AccountID, msg.FolderName)
+		notifyCmd := m.notifyNewMail(daemonrpc.NewMailEvent{AccountID: msg.AccountID, Folder: msg.FolderName})
 		if m.folderInbox != nil && m.folderInbox.GetCurrentFolder() == msg.FolderName {
 			return m, tea.Batch(
+				notifyCmd,
 				m.fetchFolder(msg.FolderName),
 				idledaemon.ListenForIdleUpdates(m.idleUpdates),
 			)
 		}
-		return m, idledaemon.ListenForIdleUpdates(m.idleUpdates)
+		return m, tea.Batch(notifyCmd, idledaemon.ListenForIdleUpdates(m.idleUpdates))
 
 	case tui.DaemonEventMsg:
 		// Daemon events arrive as serviceEventMsg; handle a stray one
