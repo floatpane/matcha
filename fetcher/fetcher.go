@@ -1536,13 +1536,18 @@ func accountKey(account *config.Account) string {
 	return strings.Join([]string{account.ID, account.GetIMAPServer(), strconv.Itoa(account.GetIMAPPort()), account.Email}, "\x00")
 }
 
+// actionTimeout limits one action on the server; tests shorten it.
+var actionTimeout = time.Minute
+
 // withIMAP connects and runs fn on the connection. The connection is closed
-// when ctx is done, so a server that stops answering cannot block fn past the
-// deadline; the error then wraps ctx.Err().
+// when ctx is done or after actionTimeout, so a server that stops answering
+// cannot block fn; the error then wraps that of the context.
 //
 // Actions of one account run one at a time, so they cannot use up the
-// server's per-account connection limit. An action waiting its turn gives up
-// when ctx is done. fn must not call withIMAP for the same account.
+// server's per-account connection limit. The time an action waits for its
+// turn is not part of its actionTimeout, or the last of many quick deletes
+// would fail before it started; it only gives up when ctx is done. fn must
+// not call withIMAP for the same account.
 func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclient.Client) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1554,6 +1559,8 @@ func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclien
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
 	c, err := connectContext(ctx, account)
 	if err != nil {
 		return err
