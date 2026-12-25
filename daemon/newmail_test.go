@@ -241,8 +241,10 @@ func TestSyncFolderCountsOnlyMailThatArrived(t *testing.T) {
 		{"already read elsewhere", []fetcher.Email{mail(1, "old", false), mail(2, "two", false), mail(3, "three", true)}, 0},
 		{"moved away", []fetcher.Email{mail(2, "two", false)}, 0},
 		{"moved back under a new UID", []fetcher.Email{mail(2, "two", false), mail(4, "old", false)}, 0},
+		{"left out before", []fetcher.Email{mail(2, "two", false), mail(3, "for an alias", false), mail(4, "old", false)}, 0},
 		{"no Message-ID", []fetcher.Email{mail(2, "two", false), mail(5, "", false), mail(6, "", false)}, 2},
-		{"renumbered by the server", []fetcher.Email{mail(100, "two", false), mail(101, "old", false)}, 0},
+		{"renumbered by the server", []fetcher.Email{mail(1, "two", false), mail(2, "old", false)}, 0},
+		{"arrived after that", []fetcher.Email{mail(1, "two", false), mail(2, "old", false), mail(3, "new", false)}, 1},
 	} {
 		inbox = step.inbox
 		// The app writes the cache too; what it leaves out is not news.
@@ -252,6 +254,24 @@ func TestSyncFolderCountsOnlyMailThatArrived(t *testing.T) {
 		total, arrived, err := d.syncFolder(&testAccount, "INBOX")
 		if err != nil || total != len(step.inbox) || arrived != step.arrived {
 			t.Errorf("%s: %d of %d emails arrived (%v), want %d of %d", step.name, arrived, total, err, step.arrived, len(step.inbox))
+		}
+	}
+}
+
+// The UIDs of other protocols say nothing about when an email arrived.
+func TestSyncFolderCountsNewMailWithoutOrderedUIDs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	mail := []fetcher.Email{{UID: 9, MessageID: "old", AccountID: "a"}, {UID: 3, MessageID: "new", AccountID: "a"}}
+	var inbox []fetcher.Email
+	fakeMail(t, &inbox, nil)
+	d := New(&config.Config{})
+	account := config.Account{ID: "a", Protocol: "jmap"}
+	for i, want := range []int{0, 1} {
+		inbox = mail[:i+1]
+		if _, arrived, err := d.syncFolder(&account, "INBOX"); err != nil || arrived != want {
+			t.Errorf("sync %d: %d emails arrived (%v), want %d", i+1, arrived, err, want)
 		}
 	}
 }

@@ -28,6 +28,8 @@ type folderMail struct {
 	mu     sync.Mutex  // held while syncing, so syncs of a folder never overlap
 	queued atomic.Bool // set while a sync for new mail waits for its turn
 	seen   map[uint64]struct{}
+	// highest is the highest UID the folder had at the last sync.
+	highest uint32
 }
 
 func (d *Daemon) folderMail(key string) *folderMail {
@@ -67,6 +69,7 @@ func (d *Daemon) syncFolder(acct *config.Account, folder string) (total, arrived
 		for _, e := range cached {
 			if e.AccountID == acct.ID {
 				f.add(e.MessageID, e.UID)
+				f.highest = max(f.highest, e.UID)
 			}
 		}
 	}
@@ -79,8 +82,13 @@ func (d *Daemon) syncFolder(acct *config.Account, folder string) (total, arrived
 	if first {
 		f.seen = make(map[uint64]struct{}, len(emails)) // even if there are none
 	}
+	highest := f.highest
+	f.highest = 0
 	for _, e := range emails {
-		if f.add(e.MessageID, e.UID) && !e.IsRead && !first {
+		f.highest = max(f.highest, e.UID)
+		// The UIDs of an IMAP folder only grow: a lower one was there before,
+		// left out by other settings of the account.
+		if f.add(e.MessageID, e.UID) && !e.IsRead && !first && (e.UID > highest || !acct.IsIMAP()) {
 			arrived++
 		}
 	}
