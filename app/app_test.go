@@ -1342,7 +1342,8 @@ func TestEditAccountWithPassCmd(t *testing.T) {
 	useFreshHome(t)
 	keyring.MockInit()
 	cfg := &config.Config{HasSeenSetupGuide: true, Accounts: []config.Account{{
-		ID: "acc", Email: "me@example.com", ServiceProvider: "custom", PassCmd: "pass show me", Password: "from pass_cmd", SC: &config.SessionCache{},
+		ID: "acc", Email: "me@example.com", ServiceProvider: "custom", IMAPServer: "imap.example.com",
+		PassCmd: "pass show me", Password: "from pass_cmd", SC: &config.SessionCache{},
 	}}}
 	m := NewModel(cfg, nil, nil, false, nil, nil)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
