@@ -181,7 +181,7 @@ func (d *Daemon) Run() error {
 	// closes the listener and unblocks Serve.
 	serveCtx, serveCancel := context.WithCancel(context.Background())
 	go func() {
-		if err := d.server.Serve(serveCtx, listener); err != nil {
+		if err := d.server.Serve(serveCtx, clientListener{listener}); err != nil {
 			log.Printf("daemon: serve error: %v", err)
 		}
 	}()
@@ -470,38 +470,42 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	copy(accounts, d.config.Accounts)
 	d.mu.RUnlock()
 
+	if ctx.Err() != nil {
+		return
+	}
+	// Side by side: a server that hangs must not hold up the other accounts.
+	var syncs sync.WaitGroup
 	for _, acct := range accounts {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
+		syncs.Go(func() { d.syncInbox(&acct) })
+	}
+	syncs.Wait()
+}
 
-		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
+func (d *Daemon) syncInbox(acct *config.Account) {
+	d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent{
+		AccountID: acct.ID,
+		Folder:    inboxFolder,
+	})
+
+	// Syncs incrementally and updates the folder cache.
+	total, arrived, err := d.syncFolder(acct, inboxFolder)
+	if err != nil {
+		log.Printf("daemon: sync %s failed: %v", acct.Email, err)
+		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncError, daemonrpc.SyncErrorEvent{
 			AccountID: acct.ID,
 			Folder:    inboxFolder,
+			Error:     err.Error(),
 		})
+		return
+	}
 
-		// Syncs incrementally and updates the folder cache.
-		total, arrived, err := d.syncFolder(&acct, inboxFolder)
-		if err != nil {
-			log.Printf("daemon: sync %s failed: %v", acct.Email, err)
-			d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncError, daemonrpc.SyncErrorEvent{
-				AccountID: acct.ID,
-				Folder:    inboxFolder,
-				Error:     err.Error(),
-			})
-			continue
-		}
-
-		d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
-			AccountID:  acct.ID,
-			Folder:     inboxFolder,
-			EmailCount: total,
-		})
-		if arrived > 0 {
-			d.announceNewMail(&acct, inboxFolder)
-		}
+	d.broadcastToSubscribers(acct.ID, inboxFolder, daemonrpc.EventSyncComplete, daemonrpc.SyncCompleteEvent{
+		AccountID:  acct.ID,
+		Folder:     inboxFolder,
+		EmailCount: total,
+	})
+	if arrived > 0 {
+		d.announceNewMail(acct, inboxFolder)
 	}
 }
 
