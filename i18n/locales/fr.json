@@ -308,6 +308,7 @@
       "hide_tips": "Masquer les Conseils Contextuels",
       "disable_notifications": "Désactiver les Notifications",
       "silent_notifications": "Notifications Silencieuses",
+      "auto_fetch": "Récupérer les E-mails en Cas d'Inactivité",
       "disable_daemon": "Service en arrière-plan",
       "enable_split_pane": "Vue divisée",
       "split_pane_orientation": "Orientation de la vue divisée",

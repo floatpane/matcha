@@ -208,6 +208,15 @@ type Model struct {
 	// fetchWanted marks the folders another fetch was asked for meanwhile.
 	fetchStarted map[string]time.Time
 	fetchWanted  map[string]bool
+	// fetchedAt is when each folder was last fetched, and fetchQuietly marks
+	// the running fetches that the user did not ask for.
+	fetchedAt    map[string]time.Time
+	fetchQuietly map[string]bool
+	// lastInput is when the user last pressed a key or moved the mouse.
+	// autoFetchGen tells the checks for due mail from those of an inbox
+	// that was left.
+	lastInput    time.Time
+	autoFetchGen int
 	// inboxOpen is set from entering the inbox until the service is shut
 	// down (esc to the menu); only then do folders get watched.
 	inboxOpen bool
@@ -1098,13 +1107,17 @@ func (m *Model) fetchFolder(folderName string) tea.Cmd {
 	if m.fetchStarted == nil {
 		m.fetchStarted = make(map[string]time.Time)
 		m.fetchWanted = make(map[string]bool)
+		m.fetchedAt = make(map[string]time.Time)
+		m.fetchQuietly = make(map[string]bool)
 	}
 	if started, running := m.fetchStarted[folderName]; running && time.Since(started) < fetchStaleAfter {
 		m.fetchWanted[folderName] = true
 		return nil
 	}
 	delete(m.fetchWanted, folderName)
+	delete(m.fetchQuietly, folderName)
 	m.fetchStarted[folderName] = time.Now()
+	m.fetchedAt[folderName] = wallClock()
 	return fetchFolderEmails(m.config, folderName)
 }
 
@@ -1127,7 +1140,11 @@ func (m *Model) refreshFolderEmails(folderName string) tea.Cmd {
 func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
 	if cached, ok := m.store.FolderEmails[folderName]; ok {
 		m.setFolderInboxEmails(folderName, cached)
-		return tea.Batch(m.folderInbox.ContinueUnreadFetch(), m.pluginNotifyCmd())
+		var fetch tea.Cmd
+		if wallClock().Sub(m.fetchedAt[folderName]) >= folderFreshFor {
+			fetch = m.fetchFolder(folderName)
+		}
+		return tea.Batch(fetch, m.folderInbox.ContinueUnreadFetch(), m.pluginNotifyCmd())
 	}
 	if diskCached := emailstore.LoadFolderEmailsFromCache(folderName); len(diskCached) > 0 {
 		m.store.FolderEmails[folderName] = diskCached
@@ -1328,6 +1345,7 @@ func (m *Model) restoreView() {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer logPanic("update")
 	m.reuseView = false
+	m.noteInput(msg)
 	if cmd, ok := m.pointerShapes.Written(msg); ok {
 		// The terminal received a pointer shape: nothing else changed.
 		m.reuseView = true
@@ -1835,11 +1853,19 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			// meanwhile and new-mail notifications start once it is ready.
 			m.ensureService(),
 		}
+		m.autoFetchGen++
+		batchCmds = append(batchCmds, m.scheduleAutoFetch())
 		if !m.idleListening {
 			m.idleListening = true
 			batchCmds = append(batchCmds, idledaemon.ListenForIdleUpdates(m.idleUpdates))
 		}
 		return m, tea.Batch(batchCmds...)
+
+	case autoFetchMsg:
+		if msg.gen != m.autoFetchGen || !m.inboxOpen || m.quitting || m.config == nil || m.folderInbox == nil {
+			return m, nil // the inbox was left; entering it starts new checks
+		}
+		return m, tea.Batch(m.autoFetch(), m.scheduleAutoFetch())
 
 	case serviceReadyMsg:
 		if msg.svc != m.service {
@@ -1986,6 +2012,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, nil
 
 	case tui.FolderEmailsFetchedMsg:
+		quiet := m.fetchQuietly[msg.FolderName]
 		followUp := m.folderFetched(msg.FolderName)
 		if m.folderInbox == nil {
 			return m, followUp
@@ -2010,7 +2037,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.store.FolderEmails[msg.FolderName] = emails
 		m.cacheFolderEmailBodies(msg.FolderName, emails, msg.Errors)
 		var errCmd tea.Cmd
-		if len(msg.Errors) > 0 {
+		switch {
+		case len(msg.Errors) == 0:
+		case quiet:
+			log.Printf("automatic fetch of %s: %v", msg.FolderName, msg.Errors)
+		default:
 			errCmd = m.showErrorCmd(fmt.Sprintf("Could not refresh %s for %d account(s); showing cached mail", msg.FolderName, len(msg.Errors)))
 		}
 		if m.folderInbox.GetCurrentFolder() != msg.FolderName {

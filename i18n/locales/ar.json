@@ -319,6 +319,7 @@
       "hide_tips": "إخفاء النصائح السياقية",
       "disable_notifications": "تعطيل الإشعارات",
       "silent_notifications": "إشعارات صامتة",
+      "auto_fetch": "جلب البريد عند الخمول",
       "disable_daemon": "الخدمة الخلفية",
       "enable_split_pane": "عرض مقسم",
       "split_pane_orientation": "اتجاه العرض المقسم",

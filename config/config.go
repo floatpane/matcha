@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/zalando/go-keyring"
@@ -156,6 +157,9 @@ type Config struct {
 	Language                string        `json:"language,omitempty"` // Language code (e.g., "en", "es", "de")
 	BodyCacheThresholdMB    int           `json:"body_cache_threshold_mb,omitempty"`
 	UndoDelaySeconds        int           `json:"undo_delay_seconds,omitempty"`
+	// AutoFetchMinutes is how often mail is fetched while the user is idle.
+	// 0 means the default and a negative value never; see GetAutoFetchInterval.
+	AutoFetchMinutes int `json:"auto_fetch_minutes,omitempty"`
 	// PluginSettings stores user-configurable values for installed plugins,
 	// keyed by plugin name then setting key. Values are JSON-native types
 	// (bool, float64, string) matching the plugin's declared schema.
@@ -195,6 +199,15 @@ func (c *Config) GetUndoDelaySeconds() int {
 		return 5
 	}
 	return c.UndoDelaySeconds
+}
+
+// GetAutoFetchInterval returns how often mail is fetched while the user is
+// idle: every 5 minutes unless set, and 0 when it is turned off.
+func (c *Config) GetAutoFetchInterval() time.Duration {
+	if c.AutoFetchMinutes == 0 {
+		return 5 * time.Minute
+	}
+	return max(0, time.Duration(c.AutoFetchMinutes)*time.Minute)
 }
 
 // GetDateFormat returns the Go time reference layout translated from the
@@ -594,6 +607,7 @@ type secureDiskConfig struct {
 	Language                       string                    `json:"language,omitempty"`
 	BodyCacheThresholdMB           int                       `json:"body_cache_threshold_mb,omitempty"`
 	UndoDelaySeconds               int                       `json:"undo_delay_seconds,omitempty"`
+	AutoFetchMinutes               int                       `json:"auto_fetch_minutes,omitempty"`
 	PluginSettings                 map[string]map[string]any `json:"plugin_settings,omitempty"`
 	HasSeenSetupGuide              bool                      `json:"has_seen_setup_guide,omitempty"`
 	MouseEnabled                   *bool                     `json:"mouse_enabled,omitempty"`
@@ -660,6 +674,7 @@ func SaveConfig(config *Config) error {
 			Language:                       config.Language,
 			BodyCacheThresholdMB:           config.BodyCacheThresholdMB,
 			UndoDelaySeconds:               config.UndoDelaySeconds,
+			AutoFetchMinutes:               config.AutoFetchMinutes,
 			PluginSettings:                 config.PluginSettings,
 			HasSeenSetupGuide:              config.HasSeenSetupGuide,
 			MouseEnabled:                   config.MouseEnabled,
@@ -792,6 +807,7 @@ func LoadConfig() (*Config, error) {
 		Language                       string                    `json:"language,omitempty"`
 		BodyCacheThresholdMB           int                       `json:"body_cache_threshold_mb,omitempty"`
 		UndoDelaySeconds               int                       `json:"undo_delay_seconds,omitempty"`
+		AutoFetchMinutes               int                       `json:"auto_fetch_minutes,omitempty"`
 		PluginSettings                 map[string]map[string]any `json:"plugin_settings,omitempty"`
 		HasSeenSetupGuide              bool                      `json:"has_seen_setup_guide,omitempty"`
 		MouseEnabled                   *bool                     `json:"mouse_enabled,omitempty"`
@@ -844,6 +860,7 @@ func LoadConfig() (*Config, error) {
 	config.Language = raw.Language
 	config.BodyCacheThresholdMB = raw.BodyCacheThresholdMB
 	config.UndoDelaySeconds = raw.UndoDelaySeconds
+	config.AutoFetchMinutes = raw.AutoFetchMinutes
 	config.PluginSettings = raw.PluginSettings
 	config.HasSeenSetupGuide = raw.HasSeenSetupGuide
 	config.MouseEnabled = raw.MouseEnabled

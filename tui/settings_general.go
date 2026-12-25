@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -45,6 +46,7 @@ func (m *Settings) buildGeneralOptions() []generalOption {
 		boolOption("settings_general.show_cc_bcc_by_default", m.cfg.ShowCcBccByDefault, "Show CC/BCC fields by default when composing new emails."),
 		boolOption("settings_general.suggest_contacts_from_all_accounts", m.cfg.SuggestContactsFromAllAccounts, "Suggest contacts from all accounts when composing. Off keeps each account separate."),
 		boolOption("settings_general.silent_notifications", m.cfg.SilentNotifications, "Show new-mail notifications without a sound."),
+		{labelKey: "settings_general.auto_fetch", value: autoFetchLabel(m.cfg.GetAutoFetchInterval()), tip: "Fetch the open folder, the inbox and the unread counts on its own while you are not using Matcha."},
 	}
 
 	return opts
@@ -147,6 +149,8 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 		m.cfg.SuggestContactsFromAllAccounts = !m.cfg.SuggestContactsFromAllAccounts
 	case 18: // Silent Notifications
 		m.cfg.SilentNotifications = !m.cfg.SilentNotifications
+	case 19: // Automatic Fetch
+		m.cfg.AutoFetchMinutes = nextAutoFetchMinutes(m.cfg.GetAutoFetchInterval())
 	default:
 		return m, nil
 	}
@@ -222,6 +226,24 @@ func onOff(b bool) string {
 		return t("settings_general.on")
 	}
 	return t("settings_general.off")
+}
+
+func autoFetchLabel(interval time.Duration) string {
+	if interval == 0 {
+		return onOff(false)
+	}
+	return fmt.Sprintf("%d min", int(interval.Minutes()))
+}
+
+// nextAutoFetchMinutes is the choice after the current interval: the next
+// longer one, then off (a negative value), then the shortest.
+func nextAutoFetchMinutes(current time.Duration) int {
+	for _, minutes := range []int{1, 5, 15, 30} {
+		if current < time.Duration(minutes)*time.Minute {
+			return minutes
+		}
+	}
+	return -1
 }
 
 func getSplitPaneOrientationLabel(orientation string) string {

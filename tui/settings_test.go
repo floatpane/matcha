@@ -1011,10 +1011,10 @@ func TestSettingsNarrowScreenKeepsGeneralValues(t *testing.T) {
 		}
 		for _, w := range []int{79, 64, 56, 48} {
 			s := NewSettings(&config.Config{DateFormat: config.DateFormatUS})
-			s.Update(tea.WindowSizeMsg{Width: w, Height: 30})
+			s.Update(tea.WindowSizeMsg{Width: w, Height: 32})
 			s.openCategory(CategoryGeneral)
 			view := s.View().Content
-			assertExactSize(t, lang+" general", view, w, 30)
+			assertExactSize(t, lang+" general", view, w, 32)
 			lines := strings.Split(ansi.Strip(view), "\n")
 			f := s.frame()
 			_, iy, _, _ := f.content.Inner()
@@ -1248,6 +1248,7 @@ func TestSettingsGeneralOptionsChangeTheirOwnSetting(t *testing.T) {
 		"settings_general.show_original_on_reply":             func(c *config.Config) any { return c.ShowOriginalOnReply },
 		"settings_general.show_cc_bcc_by_default":             func(c *config.Config) any { return c.ShowCcBccByDefault },
 		"settings_general.suggest_contacts_from_all_accounts": func(c *config.Config) any { return c.SuggestContactsFromAllAccounts },
+		"settings_general.auto_fetch":                         func(c *config.Config) any { return c.AutoFetchMinutes },
 	}
 	read := func(cfg *config.Config) map[string]any {
 		values := make(map[string]any, len(settings))
@@ -1288,6 +1289,26 @@ func TestSettingsGeneralOptionsChangeTheirOwnSetting(t *testing.T) {
 		if len(changed) != 1 || changed[0] != opt.labelKey {
 			t.Errorf("option %d, %s, changed %v", i, opt.labelKey, changed)
 		}
+	}
+}
+
+// TestSettingsAutoFetchCyclesThroughIntervals starts from the default and
+// comes back to it by way of off; an interval set by hand goes to the next
+// longer one.
+func TestSettingsAutoFetchCyclesThroughIntervals(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	s := NewSettings(&config.Config{})
+	option := generalIndex(t, s, "settings_general.auto_fetch")
+	for _, want := range []string{"15 min", "30 min", onOff(false), "1 min", "5 min"} {
+		s.handleGeneralOption(option, "space")
+		if got := s.buildGeneralOptions()[option].value; got != want {
+			t.Fatalf("the option shows %q, want %q", got, want)
+		}
+	}
+	s.cfg.AutoFetchMinutes = 7
+	s.handleGeneralOption(option, "space")
+	if s.cfg.AutoFetchMinutes != 15 {
+		t.Fatalf("7 minutes became %d, want 15", s.cfg.AutoFetchMinutes)
 	}
 }
 

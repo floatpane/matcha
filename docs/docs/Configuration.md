@@ -56,7 +56,8 @@ Configuration is stored in `~/.config/matcha/config.json`.
   "mouse_enabled": true,
   "suggest_contacts_from_all_accounts": false,
   "body_cache_threshold_mb": 100,
-  "undo_delay_seconds": 5
+  "undo_delay_seconds": 5,
+  "auto_fetch_minutes": 5
 }
 ```
 
@@ -89,6 +90,8 @@ Both can also be set without editing the config: in **Settings → Accounts**, a
 `body_cache_threshold_mb` sets the maximum size (in megabytes) for the local email body cache. When this limit is reached, least recently accessed cached emails are evicted across all folders to make room for new ones. Defaults to `100` MB if not specified.
 
 `undo_delay_seconds` sets the delay (in seconds) before a sent email is actually delivered, giving you a chance to cancel mistakes. During this window, a notification titled "Message sent" offers `u: undo`. Pressing the configured undo key (or clicking the hint) cancels the send. After the delay expires, the email is transmitted and cannot be undone. Deleting, archiving and moving emails wait the same time and can be undone the same way. Defaults to `5` seconds if not specified or set to `0` or less.
+
+`auto_fetch_minutes` sets how often Matcha fetches mail on its own while you are not using it: the open folder, the inbox and the unread counts next to the folders. It starts once you have not pressed a key or used the mouse for 30 seconds, so the list does not change while you work with it. New mail in your inbox still shows up right away; this also catches up on other folders, on mail you read or deleted on another device, and on accounts whose server cannot announce new mail. Defaults to `5`; a negative value such as `-1` turns it off. Set it via Settings → General → Fetch Mail When Idle.
 
 ## Data Locations
 
