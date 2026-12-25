@@ -1282,6 +1282,23 @@ func TestCachedBodyKeepsEncryptionStatus(t *testing.T) {
 	}
 }
 
+// TestEncryptedFilesAreNotCached: an encrypted email with files is fetched and
+// decrypted each time, since its files cannot be downloaded on their own.
+func TestEncryptedFilesAreNotCached(t *testing.T) {
+	useFreshHome(t)
+	m := newTestModel(t)
+	m.config = &config.Config{}
+	status := fetcher.Attachment{Filename: "pgp-status.internal", IsPGPEncrypted: true}
+	m.cacheEmailBody("INBOX", 1, "a", "text", "text/plain", []fetcher.Attachment{status})
+	m.cacheEmailBody("INBOX", 2, "a", "text", "text/plain", []fetcher.Attachment{{Filename: "contract.pdf", Data: []byte("PDF")}, status})
+	backgroundWrites.Wait()
+	for uid, want := range map[uint32]bool{1: true, 2: false} {
+		if got := cachedEmailBody("INBOX", uid, "a", m.config.GetBodyCacheThreshold()); (got != nil) != want {
+			t.Errorf("email %d is cached as %+v", uid, got)
+		}
+	}
+}
+
 func inboxEmailCount(fi *tui.FolderInbox) int {
 	n := 0
 	for fi.GetInbox().GetEmailAtIndex(n) != nil {

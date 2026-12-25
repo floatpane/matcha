@@ -890,6 +890,10 @@ type CachedAttachment struct {
 	Data             []byte `json:"data,omitempty"`          // Decoded payload for inline attachments (e.g. CID images)
 }
 
+// bodyVersion goes up when emails are read in a better way. Those cached before
+// that are fetched again.
+const bodyVersion = 1
+
 // CachedEmailBody stores the body and attachment metadata for a single email.
 type CachedEmailBody struct {
 	UID            uint32             `json:"uid"`
@@ -897,6 +901,7 @@ type CachedEmailBody struct {
 	Body           string             `json:"body"`
 	BodyMIMEType   string             `json:"body_mime_type,omitempty"` // empty for cache rows written before MIME-type tracking; renderer falls back to legacy markdown→HTML pre-pass
 	Attachments    []CachedAttachment `json:"attachments,omitempty"`
+	Version        int                `json:"version,omitempty"` // the bodyVersion it was read with
 	CachedAt       time.Time          `json:"cached_at"`
 	LastAccessedAt time.Time          `json:"last_accessed_at"`
 	SizeBytes      int                `json:"size_bytes"`
@@ -995,7 +1000,11 @@ func updateBodyCacheFile(folderName string, fn func(cache *EmailBodyCache) bool)
 // persisted lazily (see FlushEmailBodyCache).
 func GetCachedEmailBody(folderName string, uid uint32, accountID string, threshold int) *CachedEmailBody {
 	lru := GetLRUInstance(threshold)
-	return lru.Get(folderName, uid, accountID)
+	body := lru.Get(folderName, uid, accountID)
+	if body != nil && body.Version != bodyVersion {
+		return nil
+	}
+	return body
 }
 
 func calculateEmailBodySize(body *CachedEmailBody) int {
@@ -1014,6 +1023,7 @@ func calculateEmailBodySize(body *CachedEmailBody) int {
 
 // SaveEmailBody saves or updates a cached email body for a folder.
 func SaveEmailBody(folderName string, body CachedEmailBody, threshold int) error {
+	body.Version = bodyVersion
 	body.CachedAt = time.Now()
 	body.SizeBytes = calculateEmailBodySize(&body)
 

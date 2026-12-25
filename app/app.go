@@ -831,6 +831,11 @@ func cachedAttachmentToConfig(a fetcher.Attachment) config.CachedAttachment {
 func (m *Model) cacheEmailBody(folderName string, uid uint32, accountID, body, bodyMIMEType string, attachments []fetcher.Attachment) {
 	cachedAttachments := make([]config.CachedAttachment, 0, len(attachments))
 	for _, a := range attachments {
+		if a.PartID == "" && len(a.Data) > 0 {
+			// The files of an encrypted email cannot be downloaded later, and do
+			// not belong on the disk.
+			return
+		}
 		cachedAttachments = append(cachedAttachments, cachedAttachmentToConfig(a))
 	}
 	threshold := m.config.GetBodyCacheThreshold()

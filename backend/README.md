@@ -40,6 +40,7 @@ POP3 + SMTP implementation. Inherently limited to a single INBOX folder, no move
 |------|-------------|
 | `backend.go` | Core interfaces and data types (`Provider`, `Email`, `Attachment`, `Folder`, `OutgoingEmail`, `NotifyEvent`, `Capabilities`) |
 | `factory.go` | Protocol registry and `New()` factory function |
+| `message.go` | Sorts the parts of a message into its text and its attachments, for all protocols but JMAP, and reads raw messages |
 | `imap/imap.go` | IMAP provider — adapter over `fetcher` and `sender` packages |
 | `jmap/jmap.go` | JMAP provider — native implementation with session management and mailbox caching |
 | `pop3/pop3.go` | POP3 provider — per-connection model with UIDL-based UID hashing |
