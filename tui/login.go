@@ -481,15 +481,11 @@ func (m *Login) SetEditMode(accountID, protocol, provider, name, email, fetchEma
 	} else {
 		m.inputs[inputCatchAll].SetValue("false")
 	}
+	m.inputs[inputInsecure].SetValue(strconv.FormatBool(insecure))
 	m.showCustom = provider == "custom"
 
 	if m.showCustom {
 		m.inputs[inputIMAPServer].SetValue(imapServer)
-		if insecure {
-			m.inputs[inputInsecure].SetValue("true")
-		} else {
-			m.inputs[inputInsecure].SetValue("false")
-		}
 		if imapPort != 0 {
 			m.inputs[inputIMAPPort].SetValue(strconv.Itoa(imapPort))
 		}
