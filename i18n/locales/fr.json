@@ -462,40 +462,40 @@
     "time": {
       "just_now": "à l'instant",
       "minute_ago": {
-        "one": "il y a 1 minute",
+        "one": "il y a {count} minute",
         "other": "il y a {count} minutes"
       },
       "hour_ago": {
-        "one": "il y a 1 heure",
+        "one": "il y a {count} heure",
         "other": "il y a {count} heures"
       },
       "day_ago": {
-        "one": "il y a 1 jour",
+        "one": "il y a {count} jour",
         "other": "il y a {count} jours"
       },
       "week_ago": {
-        "one": "il y a 1 semaine",
+        "one": "il y a {count} semaine",
         "other": "il y a {count} semaines"
       },
       "month_ago": {
-        "one": "il y a 1 mois",
+        "one": "il y a {count} mois",
         "other": "il y a {count} mois"
       },
       "year_ago": {
-        "one": "il y a 1 an",
+        "one": "il y a {count} an",
         "other": "il y a {count} ans"
       },
       "in_moment": "dans un instant",
       "in_minute": {
-        "one": "dans 1 minute",
+        "one": "dans {count} minute",
         "other": "dans {count} minutes"
       },
       "in_hour": {
-        "one": "dans 1 heure",
+        "one": "dans {count} heure",
         "other": "dans {count} heures"
       },
       "in_day": {
-        "one": "dans 1 jour",
+        "one": "dans {count} jour",
         "other": "dans {count} jours"
       },
       "short_now": "0 min",

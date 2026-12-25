@@ -218,14 +218,6 @@ func (c *Config) GetDateFormat() string {
 	return translateDateFormat(f)
 }
 
-// GetLanguage returns the configured language code, defaulting to "en".
-func (c *Config) GetLanguage() string {
-	if c.Language == "" {
-		return "en"
-	}
-	return c.Language
-}
-
 // translateDateFormat converts a human-readable format string (e.g.
 // "DD/MM/YYYY HH:MM") into a Go reference-time layout usable by
 // time.Format. MM is disambiguated by context: when it directly follows

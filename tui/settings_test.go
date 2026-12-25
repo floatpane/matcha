@@ -303,6 +303,24 @@ func TestSettingsLanguageCyclesThroughTranslations(t *testing.T) {
 	}
 }
 
+// Without a language in the config, matcha uses that of the system.
+func TestSettingsShowTheLanguageInUse(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.GetManager().SetLanguage("en") })
+	if err := i18n.GetManager().SetLanguage("de"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	m := NewSettings(cfg)
+	language := generalIndex(t, m, "settings_general.language")
+	if got, want := m.buildGeneralOptions()[language].value, getLanguageLabel("de"); got != want {
+		t.Errorf("the settings show %q, want %q", got, want)
+	}
+	m.handleGeneralOption(language, "enter")
+	if cfg.Language != "en" {
+		t.Errorf("the language after German is %q, want the next one, en", cfg.Language)
+	}
+}
+
 // TestSettingsHoverHighlightsWithoutMoving hovers a category: the hover
 // restyles the row but moves nothing, the same cell again reports no
 // change, and the pointer leaving clears the hover.

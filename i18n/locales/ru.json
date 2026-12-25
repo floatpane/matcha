@@ -470,56 +470,56 @@
     "time": {
       "just_now": "только что",
       "minute_ago": {
-        "one": "1 минуту назад",
+        "one": "{count} минуту назад",
         "few": "{count} минуты назад",
         "many": "{count} минут назад",
         "other": "{count} минуты назад"
       },
       "hour_ago": {
-        "one": "1 час назад",
+        "one": "{count} час назад",
         "few": "{count} часа назад",
         "many": "{count} часов назад",
         "other": "{count} часа назад"
       },
       "day_ago": {
-        "one": "1 день назад",
+        "one": "{count} день назад",
         "few": "{count} дня назад",
         "many": "{count} дней назад",
         "other": "{count} дня назад"
       },
       "week_ago": {
-        "one": "1 неделю назад",
+        "one": "{count} неделю назад",
         "few": "{count} недели назад",
         "many": "{count} недель назад",
         "other": "{count} недели назад"
       },
       "month_ago": {
-        "one": "1 месяц назад",
+        "one": "{count} месяц назад",
         "few": "{count} месяца назад",
         "many": "{count} месяцев назад",
         "other": "{count} месяца назад"
       },
       "year_ago": {
-        "one": "1 год назад",
+        "one": "{count} год назад",
         "few": "{count} года назад",
         "many": "{count} лет назад",
         "other": "{count} года назад"
       },
       "in_moment": "через мгновение",
       "in_minute": {
-        "one": "через 1 минуту",
+        "one": "через {count} минуту",
         "few": "через {count} минуты",
         "many": "через {count} минут",
         "other": "через {count} минуты"
       },
       "in_hour": {
-        "one": "через 1 час",
+        "one": "через {count} час",
         "few": "через {count} часа",
         "many": "через {count} часов",
         "other": "через {count} часа"
       },
       "in_day": {
-        "one": "через 1 день",
+        "one": "через {count} день",
         "few": "через {count} дня",
         "many": "через {count} дней",
         "other": "через {count} дня"
