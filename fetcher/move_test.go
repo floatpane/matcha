@@ -37,6 +37,10 @@ type moveServer struct {
 	// connections that were inside a SELECT at the same moment.
 	selectDelay time.Duration
 
+	// hold, if set, tells whether the answer to a command waits for the next
+	// one, so that only a client that sends both at once gets it.
+	hold func(cmd string) bool
+
 	// fetch returns the untagged replies to a FETCH, or nil to refuse it.
 	fetch func(cmd string) []string
 	// maxLogins, if set, is how many logged-in connections the server allows.
@@ -182,9 +186,12 @@ func (s *moveServer) serve(conn net.Conn, n int, cert tls.Certificate) {
 	}()
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
+	held := false
 	write := func(format string, args ...any) {
 		fmt.Fprintf(writer, format+"\r\n", args...)
-		writer.Flush()
+		if !held {
+			writer.Flush()
+		}
 	}
 
 	write("* OK matcha test server")
@@ -203,6 +210,7 @@ func (s *moveServer) serve(conn net.Conn, n int, cert tls.Certificate) {
 		s.cmds = append(s.cmds, cmd)
 		s.connOf = append(s.connOf, n)
 		s.mu.Unlock()
+		held = s.hold != nil && s.hold(cmd)
 
 		if s.reply != nil {
 			untagged, status := s.reply(cmd)

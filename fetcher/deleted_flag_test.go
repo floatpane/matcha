@@ -99,8 +99,14 @@ func uidsOf(emails []Email) []uint32 {
 // user deletes, and Matcha went on listing it. It must come back when the flag
 // is removed, whether the sync first saw it with the flag or without.
 func TestMailFlaggedDeletedElsewhereIsHidden(t *testing.T) {
+	for name, caps := range map[string]string{"with CONDSTORE": "CONDSTORE", "without CONDSTORE": ""} {
+		t.Run(name, func(t *testing.T) { testFlaggedMailIsHidden(t, caps) })
+	}
+}
+
+func testFlaggedMailIsHidden(t *testing.T, caps string) {
 	mail := &flaggedMail{}
-	account := startMoveIMAPServer(t, &moveServer{caps: "CONDSTORE", reply: mail.reply})
+	account := startMoveIMAPServer(t, &moveServer{caps: caps, reply: mail.reply})
 	account.ID = t.Name()
 
 	for _, step := range []struct {
