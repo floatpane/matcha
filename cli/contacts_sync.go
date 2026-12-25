@@ -9,6 +9,9 @@ import (
 
 // RunContactsSync handles `matcha contacts sync`.
 func RunContactsSync(args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unexpected arguments: %v", args)
+	}
 	if runtime.GOOS != "darwin" {
 		return fmt.Errorf("contacts sync is only supported on macOS")
 	}

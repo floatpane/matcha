@@ -2,6 +2,7 @@ package fetcher
 
 import (
 	"cmp"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -32,12 +33,13 @@ var syncNow = time.Now
 //
 // The result is also written to the folder's email cache and sync state.
 func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
+	began := time.Now()
 	if hasBackendProvider(account) {
 		emails, err := FetchFolderEmails(account, folder, 0, 0)
 		if err != nil {
 			return nil, err
 		}
-		if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails)); err != nil {
+		if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails), began); err != nil {
 			log.Printf("sync: could not cache %s: %v", folder, err)
 		}
 		return emails, nil
@@ -69,7 +71,7 @@ func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
 
 	// The list is written before the state: if the state write is lost, the
 	// next sync redoes some work but never misses mail.
-	if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails)); err != nil {
+	if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails), began); err != nil {
 		log.Printf("sync: could not cache %s: %v", folder, err)
 		return emails, nil
 	}
@@ -115,12 +117,13 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 		return emails, state, nil
 	}
 
-	// Every UID in the folder: what is gone and what is new.
+	// Every UID in the folder: what is gone and what is new. Mail another
+	// program flagged \Deleted counts as gone until it removes the flag.
 	var searchOpts *imap.SearchOptions
 	if caps.Has(imap.CapESearch) {
 		searchOpts = &imap.SearchOptions{ReturnAll: true}
 	}
-	search, err := c.UIDSearch(&imap.SearchCriteria{}, searchOpts).Wait()
+	search, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}}, searchOpts).Wait()
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
 	}
@@ -171,10 +174,42 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 // syncFilter names the account settings that decide which mail is skipped,
 // so a change to them refetches the folder.
 func syncFilter(account *config.Account) string {
-	if account.CatchAll {
+	if account.CatchAll || account.SharesMailbox == "" {
 		return "*"
 	}
-	return determineFetchEmail(account)
+	return fmt.Sprintf("%s|%s|%s|%t", determineFetchEmail(account), account.GetSendAsEmail(), account.SharesMailbox, account.ListsRest)
+}
+
+// listedUnread returns how many of the unread emails the server counts in a
+// folder the account lists there, as far as the last sync knows: the others are
+// for another address of a shared mailbox.
+func listedUnread(c *imapclient.Client, account *config.Account, folder string, unread uint32) uint32 {
+	if unread == 0 {
+		return 0
+	}
+	state, _ := config.LoadFolderSyncState(folder, account.ID)
+	if len(state.Skipped) == 0 || state.Filter != syncFilter(account) {
+		return unread
+	}
+	sel, err := c.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil || sel.UIDValidity != state.UIDValidity {
+		return unread
+	}
+	unseen, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen, imap.FlagDeleted}}, nil).Wait()
+	if err != nil {
+		return unread
+	}
+	skipped := make(map[imap.UID]bool, len(state.Skipped))
+	for _, uid := range state.Skipped {
+		skipped[imap.UID(uid)] = true
+	}
+	unread = 0
+	for _, uid := range unseen.AllUIDs() {
+		if !skipped[uid] {
+			unread++
+		}
+	}
+	return unread
 }
 
 func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectData, condStore bool, filter string, now time.Time) bool {

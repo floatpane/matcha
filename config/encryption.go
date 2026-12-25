@@ -247,6 +247,12 @@ func finishEncryption() error {
 // The config must be passed so passwords can be restored to the OS keyring. If
 // the process dies on the way, the next VerifyPassword encrypts all files again.
 func DisableSecureMode(cfg *Config) error {
+	if cfg != nil {
+		// The encrypted config is the only place that has the passwords.
+		if err := storeSecrets(cfg.Accounts); err != nil {
+			return err
+		}
+	}
 	// Cached email bodies are removed, not decrypted, and also when this
 	// fails: one saved meanwhile may be plain text while encryption stays on.
 	defer func() {
@@ -329,7 +335,11 @@ func decryptDataFile(v *secretbox.Vault, path string) error {
 func SecureReadFile(path string) ([]byte, error) {
 	v := getVault()
 	if !v.Locked() {
-		return v.ReadFile(path)
+		data, err := v.ReadFile(path)
+		if errors.Is(err, secretbox.ErrDecrypt) {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+		return data, err
 	}
 	if v.Initialized() {
 		return nil, fmt.Errorf("%s: %w", path, ErrLocked)

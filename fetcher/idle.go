@@ -1,12 +1,13 @@
 package fetcher
 
 import (
+	"context"
 	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/floatpane/matcha/config"
 )
@@ -28,26 +29,40 @@ type IdleWatcher struct {
 // ErrStopTimeout is returned when IDLE watcher goroutines do not stop before the timeout.
 var ErrStopTimeout = errors.New("idle watcher: stop timed out")
 
-// idleInitialBackoff is the first reconnect delay; tests shorten it.
-var idleInitialBackoff = 5 * time.Second
+// Delays and limits; tests shorten them.
+var (
+	idleInitialBackoff = 5 * time.Second
+	// idleRefusedBackoff follows a refused login or folder. It is long because
+	// servers lock accounts after repeated wrong passwords.
+	idleRefusedBackoff = 15 * time.Minute
+	// idleSetupTimeout limits connecting, and each start and end of IDLE.
+	idleSetupTimeout = time.Minute
+	// idleRoundLength is how long IDLE runs before the mailbox is selected
+	// again, and idlePollInterval the same for a server without IDLE.
+	idleRoundLength  = 10 * time.Minute
+	idlePollInterval = 2 * time.Minute
+)
 
 // accountIdle manages a single IDLE connection for one account.
 type accountIdle struct {
 	account *config.Account
-	folder  string
 	notify  chan<- IdleUpdate
 	stop    chan struct{}
 	done    chan struct{}
+	moved   chan struct{} // tells that folder changed
 
+	mu     sync.Mutex // guards the fields below
+	folder string
 	// Mailbox counters, kept across reconnects so mail that arrives while
 	// disconnected is noticed. The handlers run on the socket-reader
-	// goroutine, so mu guards them.
-	mu      sync.Mutex
+	// goroutine.
 	exists  uint32
 	uidNext uint32 // 0 until the first SELECT reports one
 	// uidValidity is the SELECT's UIDVALIDITY: UIDNEXT values only compare
 	// within one.
 	uidValidity uint32
+	// failed is set from a connection error until IDLE runs again.
+	failed bool
 }
 
 // NewIdleWatcher creates a new IDLE watcher. Updates are sent to the notify channel.
@@ -60,10 +75,8 @@ func NewIdleWatcher(notify chan<- IdleUpdate) *IdleWatcher {
 
 // Watch starts (or restarts) an IDLE connection for the given account and folder.
 func (w *IdleWatcher) Watch(account *config.Account, folder string) {
-	// IDLE is an IMAP-only concept; non-IMAP backends (maildir, etc.) have
-	// no remote socket to keep open. Skip silently rather than spinning the
-	// reconnect loop forever.
-	if account == nil || (account.Protocol != "" && account.Protocol != "imap") {
+	// Skip silently rather than spinning the reconnect loop forever.
+	if !supportsIdle(account) {
 		return
 	}
 	// Keep a private copy: callers pass &cfg.Accounts[i], and the UI edits
@@ -87,11 +100,62 @@ func (w *IdleWatcher) Watch(account *config.Account, folder string) {
 		notify:  w.notify,
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
+		moved:   make(chan struct{}, 1),
 	}
 	w.watchers[acct.ID] = a
 	w.wg.Go(func() {
 		a.run()
 	})
+}
+
+// WatchAll watches folder on each of accounts and on no other account; see
+// WatchFolders.
+func (w *IdleWatcher) WatchAll(accounts []config.Account, folder string) {
+	folders := make(map[string]string, len(accounts))
+	for i := range accounts {
+		folders[accounts[i].ID] = folder
+	}
+	w.WatchFolders(accounts, folders)
+}
+
+// WatchFolders watches the folder that folders has for the ID of each of
+// accounts, and nothing else. A working connection is kept if its account has
+// not changed, and moves to another folder without a new login. One that
+// failed starts over at once, as the reason may be gone (a password that was
+// fixed, a keyring that was unlocked).
+func (w *IdleWatcher) WatchFolders(accounts []config.Account, folders map[string]string) {
+	wanted := make(map[string]bool, len(accounts))
+	for i := range accounts {
+		acct := &accounts[i]
+		folder := folders[acct.ID]
+		if folder == "" || !supportsIdle(acct) {
+			continue
+		}
+		wanted[acct.ID] = true
+		w.mu.Lock()
+		current := w.watchers[acct.ID]
+		w.mu.Unlock()
+		if current != nil && current.canKeep(acct) {
+			current.moveTo(folder)
+		} else {
+			w.Watch(acct, folder)
+		}
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, a := range w.watchers {
+		if !wanted[id] {
+			close(a.stop)
+			delete(w.watchers, id)
+		}
+	}
+}
+
+// supportsIdle reports whether the account has IDLE. It is an IMAP-only
+// concept: other backends (maildir, etc.) have no remote socket to keep open.
+func supportsIdle(account *config.Account) bool {
+	return account != nil && (account.Protocol == "" || account.Protocol == "imap")
 }
 
 // Stop stops the IDLE watcher for a specific account.
@@ -157,6 +221,59 @@ func (w *IdleWatcher) StopAllAndWaitTimeout(d time.Duration) error {
 	}
 }
 
+// canKeep reports whether a new watcher for account would do no better than
+// this one.
+func (a *accountIdle) canKeep(account *config.Account) bool {
+	running, wanted := *a.account, *account
+	running.SC, wanted.SC = nil, nil // the TLS session cache is new on each load
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.failed && running == wanted
+}
+
+// moveTo makes the connection watch folder from now on.
+func (a *accountIdle) moveTo(folder string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.folder == folder {
+		return
+	}
+	a.folder = folder
+	a.exists, a.uidNext, a.uidValidity = 0, 0, 0
+	select {
+	case a.moved <- struct{}{}:
+	default:
+	}
+}
+
+func (a *accountIdle) setFailed(failed bool) {
+	a.mu.Lock()
+	a.failed = failed
+	a.mu.Unlock()
+}
+
+// errLogin marks a login that did not succeed, because the server refused it
+// or the connection was lost.
+var errLogin = errors.New("authentication error")
+
+// refused reports whether the server turned down the login or the folder, other
+// than for a reason it calls temporary. A connection lost while logging in is
+// not a refusal.
+func refused(err error) bool {
+	var refusal *imap.Error
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	switch refusal.Code {
+	case imap.ResponseCodeUnavailable, imap.ResponseCodeInUse, imap.ResponseCodeLimit, imap.ResponseCodeServerBug:
+		return false
+	case imap.ResponseCodeNonExistent, imap.ResponseCodeNoPerm:
+		return true
+	default:
+		return errors.Is(err, errLogin)
+	}
+}
+
 func (a *accountIdle) run() {
 	defer close(a.done)
 
@@ -185,19 +302,20 @@ func (a *accountIdle) run() {
 		default:
 		}
 
-		// Don't retry on authentication errors — they won't resolve by retrying
-		if strings.Contains(err.Error(), "authentication error") || strings.Contains(err.Error(), "XOAUTH2 authentication failed") {
-			log.Printf("IDLE stopped for account %s: %v", a.account.ID, err)
-			return
+		// Never give up, not even on a refused login: servers also refuse
+		// logins for a while, and nothing else would watch the account again.
+		a.setFailed(true)
+		wait := backoff
+		if refused(err) {
+			wait = idleRefusedBackoff
 		}
-
-		log.Printf("IDLE error for account %s: %v (reconnecting in %v)", a.account.ID, err, backoff)
+		log.Printf("IDLE error for account %s: %v (reconnecting in %v)", a.account.Email, err, wait)
 
 		// Wait with backoff before reconnecting
 		select {
 		case <-a.stop:
 			return
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 
 		backoff *= 2
@@ -207,8 +325,8 @@ func (a *accountIdle) run() {
 	}
 }
 
-// idleOnce connects, selects the mailbox, and runs IDLE until an error or stop.
-// Returns nil if stopped cleanly.
+// idleOnce watches the mailbox over one connection until an error or stop.
+// Returns nil only if stopped.
 func (a *accountIdle) idleOnce() error {
 	// Capacity 1 coalesces bursts: every wake-up is just "new mail".
 	newMail := make(chan struct{}, 1)
@@ -218,7 +336,16 @@ func (a *accountIdle) idleOnce() error {
 		default:
 		}
 	}
-	c, err := connectWithHandler(a.account, &imapclient.UnilateralDataHandler{
+	ctx, cancel := context.WithTimeout(context.Background(), idleSetupTimeout)
+	defer cancel()
+	go func() {
+		select {
+		case <-a.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	c, err := connectContext(ctx, a.account, &imapclient.UnilateralDataHandler{
 		Mailbox: func(data *imapclient.UnilateralDataMailbox) {
 			if data.NumMessages == nil {
 				return
@@ -243,46 +370,97 @@ func (a *accountIdle) idleOnce() error {
 	}
 	defer c.Close() //nolint:errcheck
 
-	// Select the mailbox in read-only mode
-	selectData, err := c.Select(a.folder, nil).Wait()
-	if err != nil {
-		return err
-	}
-	if a.resync(selectData.NumMessages, uint32(selectData.UIDNext), selectData.UIDValidity) {
-		wake()
-	}
+	// Every round selects the mailbox anew. That finds mail the server did not
+	// announce, such as after it ended IDLE by itself, and is how to watch a
+	// server without IDLE.
+	for first := true; ; first = false {
+		a.mu.Lock()
+		folder := a.folder
+		a.mu.Unlock()
+		guard := time.AfterFunc(idleSetupTimeout, func() { c.Close() }) //nolint:errcheck,gosec
+		selectData, err := c.Select(folder, nil).Wait()
+		if err != nil {
+			guard.Stop()
+			return err
+		}
+		if a.resync(selectData.NumMessages, uint32(selectData.UIDNext), selectData.UIDValidity) {
+			wake()
+		}
+		// Report it before IDLE starts: if that fails, the next connection
+		// takes the mail for known.
+		select {
+		case <-newMail:
+			if !a.report(folder) {
+				guard.Stop()
+				return nil
+			}
+		default:
+		}
 
-	// Start IDLE
-	idleCmd, err := c.Idle()
-	if err != nil {
-		return err
-	}
+		var idleCmd *imapclient.IdleCommand
+		round := idlePollInterval
+		if c.Caps().Has(imap.CapIdle) {
+			round = idleRoundLength
+			if idleCmd, err = c.Idle(); err != nil {
+				guard.Stop()
+				return err
+			}
+		}
+		guard.Stop()
+		a.setFailed(false)
+		if first {
+			log.Printf("IDLE watching %s of %s", folder, a.account.Email)
+		}
 
+		if !a.wait(c, folder, newMail, round) {
+			return nil
+		}
+		if idleCmd != nil {
+			guard.Reset(idleSetupTimeout)
+			err := idleCmd.Close()
+			if err == nil {
+				err = idleCmd.Wait()
+			}
+			guard.Stop()
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// wait reports new mail in folder until the round is over, another folder is
+// to be watched or the connection is lost. It returns false if the watcher was
+// stopped.
+func (a *accountIdle) wait(c *imapclient.Client, folder string, newMail <-chan struct{}, round time.Duration) bool {
+	timer := time.NewTimer(round)
+	defer timer.Stop()
 	for {
 		select {
 		case <-a.stop:
-			idleCmd.Close() //nolint:errcheck,gosec
-			idleCmd.Wait()  //nolint:errcheck,gosec
-			return nil
-
+			return false
 		case <-newMail:
-			select {
-			case a.notify <- IdleUpdate{
-				AccountID:  a.account.ID,
-				FolderName: a.folder,
-			}:
-			case <-a.stop:
-				idleCmd.Close() //nolint:errcheck,gosec
-				idleCmd.Wait()  //nolint:errcheck,gosec
-				return nil
+			if !a.report(folder) {
+				return false
 			}
-
+		case <-a.moved:
+			return true
+		case <-timer.C:
+			return true
 		case <-c.Closed():
-			if err := idleCmd.Close(); err != nil {
-				return err
-			}
-			return idleCmd.Wait()
+			return true
 		}
+	}
+}
+
+// report tells about new mail in folder. It returns false if the watcher was
+// stopped.
+func (a *accountIdle) report(folder string) bool {
+	select {
+	case a.notify <- IdleUpdate{AccountID: a.account.ID, FolderName: folder}:
+		return true
+	case <-a.stop:
+		return false
 	}
 }
 

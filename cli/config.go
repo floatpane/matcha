@@ -11,6 +11,10 @@ import (
 
 // RunConfig handles `matcha config [plugin_name]`.
 func RunConfig(args []string) error {
+	if len(args) > 1 {
+		return fmt.Errorf("usage: matcha config [plugin_name]")
+	}
+
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
 		editor = "vi"

@@ -20,13 +20,18 @@ import (
 // always sees either the old or the new file.
 var fileLocks sync.Map // cleaned absolute path -> *sync.Mutex
 
-// lockFile locks the mutex for path and returns the unlock function.
+// lockFile locks path, for this process and for others such as the daemon, and
+// returns the unlock function.
 func lockFile(path string) func() {
 	key := filepath.Clean(path)
 	mu, _ := fileLocks.LoadOrStore(key, &sync.Mutex{})
 	m := mu.(*sync.Mutex)
 	m.Lock()
-	return m.Unlock
+	unlock := lockProcesses(key)
+	return func() {
+		unlock()
+		m.Unlock()
+	}
 }
 
 // writeFileAtomic replaces path with data so that readers never observe a

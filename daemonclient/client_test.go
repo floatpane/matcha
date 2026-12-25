@@ -239,8 +239,8 @@ func TestClient_CallAfterConnectionClosed(t *testing.T) {
 // TestDaemonService_Reconnect verifies that daemonService transparently
 // reconnects after the socket dies.
 func TestDaemonService_Reconnect(t *testing.T) {
-	// We can't use tryConnectWithConfig (it dials the real daemon), so
-	// we build the daemonService manually with a mock client.
+	// Connecting dials the real daemon, so we build the daemonService
+	// manually with a mock client.
 
 	// Create first connection pair (original daemon).
 	serverConn1, clientConn1 := connPair(t)
@@ -330,6 +330,8 @@ func TestIsConnError(t *testing.T) {
 		{fmt.Errorf("method not found"), false},
 		{fmt.Errorf("no provider for account foo"), false},
 		{&daemonrpc.Error{Code: daemonrpc.ErrCodeNotFound, Message: "not found"}, false},
+		// The daemon answered: its connection to the mail server broke, not ours.
+		{&daemonrpc.Error{Code: daemonrpc.ErrCodeUnreachable, Message: "unexpected EOF"}, false},
 	}
 
 	for _, tt := range tests {

@@ -252,6 +252,41 @@ func TestLockedProcessCannotReadOrWriteEncryptedData(t *testing.T) {
 	}
 }
 
+// The passwords are only in the encrypted config, so without a keyring that
+// takes them encryption has to stay on.
+func TestDisableSecureModeNeedsTheKeyring(t *testing.T) {
+	freshVault(t)
+	keyring.MockInitWithError(errors.New("no Secret Service"))
+	t.Cleanup(keyring.MockInit)
+	cfg := &Config{Accounts: []Account{{ID: "a", Email: "user@example.com", Password: "imap-secret", SC: &SessionCache{}}}}
+	if err := EnableSecureMode("correct horse battery", cfg); err != nil {
+		t.Fatal(err)
+	}
+	password := func() string {
+		t.Helper()
+		got, err := LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Accounts[0].Password
+	}
+
+	if err := DisableSecureMode(cfg); !errors.Is(err, ErrKeyring) {
+		t.Errorf("DisableSecureMode: err = %v, want ErrKeyring", err)
+	}
+	if !IsSecureModeEnabled() || password() != "imap-secret" {
+		t.Fatalf("encryption on: %v, password %q; want both kept", IsSecureModeEnabled(), password())
+	}
+
+	keyring.MockInit()
+	if err := DisableSecureMode(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if IsSecureModeEnabled() || password() != "imap-secret" {
+		t.Fatalf("encryption on: %v, password %q; want it off and the password kept", IsSecureModeEnabled(), password())
+	}
+}
+
 // A cache written while EnableSecureMode runs is already encrypted; the
 // encryption pass used to encrypt it a second time, leaving it unreadable.
 func TestEncryptionPassSkipsFilesAlreadyEncrypted(t *testing.T) {
@@ -267,6 +302,23 @@ func TestEncryptionPassSkipsFilesAlreadyEncrypted(t *testing.T) {
 	}
 	if folders, _ := GetCachedFolders("a"); len(folders) != 1 || folders[0] != "INBOX" {
 		t.Fatalf("folders = %v, want [INBOX]", folders)
+	}
+}
+
+func TestDecryptionErrorNamesTheFile(t *testing.T) {
+	freshVault(t)
+	if err := getVault().Init("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("LoadConfig: err = %v, want one that names %s", err, path)
 	}
 }
 
