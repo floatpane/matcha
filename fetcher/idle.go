@@ -214,6 +214,10 @@ func (a *accountIdle) setFailed(failed bool) {
 	a.mu.Unlock()
 }
 
+// errLogin marks a login that did not succeed, because the server refused it
+// or the connection was lost.
+var errLogin = errors.New("authentication error")
+
 // loginRefused reports whether the server turned the login down, other than
 // for a reason it calls temporary. A connection lost while logging in is not
 // a refusal.

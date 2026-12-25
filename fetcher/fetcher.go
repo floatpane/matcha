@@ -453,10 +453,6 @@ func connectContext(ctx context.Context, account *config.Account) (*imapclient.C
 	}
 }
 
-// errLogin marks a login that did not succeed, because the server refused it
-// or the connection was lost.
-var errLogin = errors.New("authentication error")
-
 func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) (*imapclient.Client, error) {
 	imapServer := account.GetIMAPServer()
 	imapPort := account.GetIMAPPort()
