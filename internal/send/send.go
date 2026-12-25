@@ -19,7 +19,6 @@ import (
 	calendar "github.com/floatpane/go-icalendar"
 	mailpatch "github.com/floatpane/go-mailpatch"
 	patchapply "github.com/floatpane/go-patchapply"
-	"github.com/floatpane/matcha/clib"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonclient"
 	"github.com/floatpane/matcha/fetcher"
@@ -68,11 +67,6 @@ func ParseEmailAddress(addr string) (name, email string) {
 // SplitEmails splits a list of recipients (see address.Split).
 func SplitEmails(s string) []string {
 	return address.Split(s)
-}
-
-// MarkdownToHTML converts Markdown to HTML using the existing clib helper.
-func MarkdownToHTML(md []byte) []byte {
-	return clib.MarkdownToHTML(md)
 }
 
 // IsFlagSet returns true if the named flag was explicitly provided on the command line.
@@ -157,7 +151,10 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 
 		body := BuildSendBody(msg.Body, msg.Signature, msg.QuotedText)
 		body, images := ExtractInlineImages(body)
-		htmlBody := string(MarkdownToHTML([]byte(body)))
+		htmlBody, err := BodyToHTML(body, msg.QuotedText)
+		if err != nil {
+			return tui.EmailResultMsg{Err: err}
+		}
 
 		if HasFailedForwardedAttachments(msg.Forwarded) {
 			return tui.EmailResultMsg{Err: ErrForwardedAttachmentMissing}
@@ -171,15 +168,8 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 		} else {
 			attachments = make(map[string][]byte)
 		}
-		for _, attachPath := range msg.AttachmentPaths {
-			fileData, err := os.ReadFile(attachPath)
-			if err != nil {
-				// Fail the send rather than silently delivering the email
-				// without the attachment the user added.
-				return tui.EmailResultMsg{Err: fmt.Errorf("could not read attachment %s: %w", filepath.Base(attachPath), err)}
-			}
-			_, filename := filepath.Split(attachPath)
-			attachments[uniqueAttachmentName(attachments, filename)] = fileData
+		if err := readAttachments(attachments, msg.AttachmentPaths); err != nil {
+			return tui.EmailResultMsg{Err: err}
 		}
 
 		delaySeconds := deps.Config.GetUndoDelaySeconds()
@@ -361,24 +351,25 @@ func RunSendCLI(args []string, exitFn func(int)) {
 	}
 
 	emailBody, images := ExtractInlineImages(emailBody)
-	htmlBody := MarkdownToHTML([]byte(emailBody))
+	htmlBody, err := BodyToHTML(emailBody, "")
+	if err != nil {
+		log.Printf("Error: %v", err)
+		exitFn(1)
+		return
+	}
 
 	attachMap := make(map[string][]byte)
-	for _, attachPath := range attachments {
-		fileData, err := os.ReadFile(attachPath)
-		if err != nil {
-			log.Printf("Error reading attachment %s: %v", attachPath, err)
-			exitFn(1)
-			return
-		}
-		attachMap[filepath.Base(attachPath)] = fileData
+	if err := readAttachments(attachMap, attachments); err != nil {
+		log.Printf("Error: %v", err)
+		exitFn(1)
+		return
 	}
 
 	recipients := SplitEmails(*to)
 	ccList := SplitEmails(*cc)
 	bccList := SplitEmails(*bcc)
 
-	rawMsg, sendErr := sender.SendEmail(account, recipients, ccList, bccList, *subject, emailBody, string(htmlBody), images, attachMap, "", nil, *signSMIME, *encryptSMIME, *signPGP, false)
+	rawMsg, sendErr := sender.SendEmail(account, recipients, ccList, bccList, *subject, emailBody, htmlBody, images, attachMap, "", nil, *signSMIME, *encryptSMIME, *signPGP, false)
 	if sendErr != nil {
 		log.Printf("Error: %v", sendErr)
 		exitFn(1)
@@ -684,7 +675,7 @@ func rewriteToHeader(raw []byte, to string) []byte {
 	if to == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "To", "To: "+to)
+	return rewriteHeader(raw, "To", strings.Join(SplitEmails(to), ", "))
 }
 
 // rewriteCcHeader replaces or inserts a Cc header in a raw RFC 5322 message.
@@ -692,7 +683,7 @@ func rewriteCcHeader(raw []byte, cc string) []byte {
 	if cc == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "Cc", "Cc: "+cc)
+	return rewriteHeader(raw, "Cc", strings.Join(SplitEmails(cc), ", "))
 }
 
 // rewriteHeader replaces the first header matching name (case-insensitive) in
@@ -705,6 +696,7 @@ func rewriteHeader(raw []byte, name, value string) []byte {
 	if strings.Contains(s, "\r\n") {
 		sep = "\r\n"
 	}
+	value = strings.ReplaceAll(sender.FoldedHeader(name, value), "\r\n", sep)
 	lines := strings.Split(s, sep)
 
 	found := false

@@ -15,6 +15,11 @@ import (
 // password, and never wider than the screen.
 const promptCardWidth = 44
 
+// passwordCharLimit is shared by the prompt and the settings page that sets
+// the password: if they cut a long password at different lengths, it could
+// not be entered again to unlock the app.
+const passwordCharLimit = 256
+
 // promptLockIcon leads the card's title.
 const promptLockIcon = ""
 
@@ -38,7 +43,7 @@ func NewPasswordPrompt() *PasswordPrompt {
 	ti.EchoMode = textinput.EchoPassword
 	ti.EchoCharacter = '*'
 	ti.Prompt = "" // the card's focus marker leads the input instead
-	ti.CharLimit = 256
+	ti.CharLimit = passwordCharLimit
 	ti.Focus()
 	ti.SetStyles(ThemedTextInputStyles())
 

@@ -64,7 +64,7 @@ func runExportContacts(format, outputPath string, noHeader bool) error {
 
 		key, err := config.VerifyPassword(password)
 		if err != nil {
-			return fmt.Errorf("incorrect password")
+			return err
 		}
 
 		config.SetSessionKey(key)

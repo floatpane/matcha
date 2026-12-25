@@ -119,6 +119,17 @@ func TestEntityToEmail_To(t *testing.T) {
 	}
 }
 
+func TestEntityToEmail_ToIncludesCc(t *testing.T) {
+	var header message.Header
+	header.Set("To", "me@example.com")
+	header.Set("Cc", "Bob <bob@example.com>, carol@example.com")
+
+	email := entityToEmail(&header, pop3client.MessageID{ID: 1, UID: "test-uid"}, "test-account")
+	if want := []string{"me@example.com", "bob@example.com", "carol@example.com"}; !slices.Equal(email.To, want) {
+		t.Errorf("To = %q, want %q", email.To, want)
+	}
+}
+
 func TestSearchNotSupported(t *testing.T) {
 	p := &Provider{}
 	_, err := p.Search(context.Background(), "INBOX", backend.SearchQuery{Raw: "subject:test"})
@@ -126,6 +137,13 @@ func TestSearchNotSupported(t *testing.T) {
 		t.Fatalf("Search error = %v, want ErrNotSupported", err)
 	}
 }
+
+// koi8Header is the header of a single-part message in koi8-r.
+const koi8Header = "From: =?koi8-r?B?8NLJ18XU?= <alice@example.com>\r\n" +
+	"To: =?koi8-r?B?8NLJ18XU?= <me@example.com>\r\n" +
+	"Subject: =?koi8-r?B?8NLJ18XU?=\r\n" +
+	"Content-Type: text/plain; charset=koi8-r\r\n" +
+	"Content-Transfer-Encoding: base64\r\n\r\n"
 
 // fakePOP3 serves a single plain-TCP POP3 session holding the given UIDL
 // entries and records every command received until the connection closes.
@@ -181,6 +199,8 @@ func newFakePOP3(t *testing.T, uidls []string, deleResp string) *fakePOP3 {
 					send(strconv.Itoa(i+1) + " " + u)
 				}
 				send(".")
+			case "TOP":
+				send("+OK\r\n" + koi8Header + ".")
 			case "DELE":
 				send(deleResp)
 			case "QUIT":
@@ -268,5 +288,57 @@ func TestDeleteEmails_Success(t *testing.T) {
 	want := []string{"UIDL", "DELE 2", "DELE 1", "QUIT"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("commands = %v, want %v", got, want)
+	}
+}
+
+// TestFetchEmailsListsMailInAnyCharset: go-pop3 returns no message when
+// go-message does not know the charset of its text.
+func TestFetchEmailsListsMailInAnyCharset(t *testing.T) {
+	srv := newFakePOP3(t, []string{"a"}, "+OK")
+	p := newTestProvider(srv.port)
+
+	emails, err := p.FetchEmails(context.Background(), "INBOX", 0, 0)
+	if err != nil || len(emails) != 1 {
+		t.Fatalf("FetchEmails = %+v, %v; want one message", emails, err)
+	}
+	got := emails[0]
+	if got.Subject != "Привет" || got.From != "Привет <alice@example.com>" || !slices.Equal(got.To, []string{"me@example.com"}) {
+		t.Errorf("listed %q from %q to %q", got.Subject, got.From, got.To)
+	}
+}
+
+func TestParseMessageBodyDecodesAnyCharset(t *testing.T) {
+	for name, tt := range map[string]struct{ raw, want string }{
+		"single part":     {koi8Header + "8NLJ18XU", "Привет"},
+		"unknown charset": {"Content-Type: text/html; charset=x-nobody-knows\r\n\r\n<p>caf\xe9</p>", "<p>café</p>"},
+		"no content type": {"Subject: hi\r\n\r\ncaf\xe9", "café"},
+		"broken type":     {"Content-Type: text/plain; charset=iso-8859-1; broken\r\n\r\ncaf\xe9", "café"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, _, _, err := parseMessageBody(strings.NewReader(tt.raw))
+			if err != nil || body != tt.want {
+				t.Errorf("body = %q, %v; want %q", body, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTextAttachmentIsKeptAsSent(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/plain; charset=windows-1251\r\nContent-Transfer-Encoding: base64\r\n\r\nz/Do4uXy\r\n" +
+		"--b\r\nContent-Type: text/csv; charset=windows-1251\r\nContent-Transfer-Encoding: base64\r\n" +
+		"Content-Disposition: attachment; filename=\"=?windows-1251?B?z/Do4uXy?=.csv\"\r\n\r\nz/Do4uXy\r\n--b--\r\n"
+	const sent = "\xcf\xf0\xe8\xe2\xe5\xf2"
+
+	body, _, atts, err := parseMessageBody(strings.NewReader(raw))
+	if err != nil || body != "Привет" {
+		t.Errorf("body = %q, %v; want Привет", body, err)
+	}
+	if len(atts) != 1 || atts[0].Filename != "Привет.csv" || string(atts[0].Data) != sent {
+		t.Fatalf("attachments = %+v, want Привет.csv as sent", atts)
+	}
+	data, err := findAttachmentData(strings.NewReader(raw), atts[0].PartID)
+	if err != nil || string(data) != sent {
+		t.Errorf("findAttachmentData = %x, %v; want %x", data, err, sent)
 	}
 }

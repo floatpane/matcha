@@ -158,7 +158,7 @@ func rewriteToHeader(raw []byte, to string) []byte {
 	if to == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "To", "To: "+to)
+	return rewriteHeader(raw, "To", strings.Join(splitEmailAddrs(to), ", "))
 }
 
 // rewriteCcHeader replaces or inserts a Cc header in a raw RFC 5322 message.
@@ -166,7 +166,7 @@ func rewriteCcHeader(raw []byte, cc string) []byte {
 	if cc == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "Cc", "Cc: "+cc)
+	return rewriteHeader(raw, "Cc", strings.Join(splitEmailAddrs(cc), ", "))
 }
 
 // rewriteHeader replaces the first header matching name (case-insensitive) in
@@ -179,6 +179,7 @@ func rewriteHeader(raw []byte, name, value string) []byte {
 	if strings.Contains(s, "\r\n") {
 		sep = "\r\n"
 	}
+	value = strings.ReplaceAll(sender.FoldedHeader(name, value), "\r\n", sep)
 	lines := strings.Split(s, sep)
 
 	found := false

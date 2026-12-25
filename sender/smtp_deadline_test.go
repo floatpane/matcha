@@ -26,7 +26,9 @@ type fakeSMTPServer struct {
 
 // startFakeSMTP starts a plain-TCP SMTP server that advertises neither
 // STARTTLS nor AUTH. With stallAt "MAIL" it stops responding at MAIL FROM;
-// with "DATA" it stops responding after the message body has been received.
+// with "DATA" it stops responding after the message body has been received;
+// with "QUIT" it does not answer QUIT, and with "HANGUP" it closes the
+// connection there.
 func startFakeSMTP(t *testing.T, stallAt string) *fakeSMTPServer {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -110,7 +112,13 @@ func (s *fakeSMTPServer) serve(conn net.Conn, stallAt string) {
 			}
 			reply("250 queued")
 		case cmd == "QUIT":
-			reply("221 bye")
+			switch stallAt {
+			case "QUIT":
+			case "HANGUP":
+				conn.Close()
+			default:
+				reply("221 bye")
+			}
 			return
 		default:
 			reply("500 unknown")
@@ -158,6 +166,35 @@ func TestDeliverRawTimesOutOnStalledServer(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("DeliverRaw did not return: SMTP session has no deadline")
+			}
+		})
+	}
+}
+
+// Once the server has accepted an email it is sent, whatever happens to the
+// connection. Reported as failed, it would be sent a second time.
+func TestDeliverRawSucceedsOnceTheServerHasTheEmail(t *testing.T) {
+	for _, atQuit := range []string{"QUIT", "HANGUP"} {
+		t.Run(atQuit, func(t *testing.T) {
+			srv := startFakeSMTP(t, atQuit)
+			raw := []byte("Subject: hi\r\n\r\nbody\r\n")
+			done := make(chan error, 1)
+			go func() {
+				done <- DeliverRaw(srv.account(t), []string{"you@example.com"}, raw)
+			}()
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("a delivered email is reported as failed: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("DeliverRaw waits for an answer to QUIT")
+			}
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if !bytes.Equal(srv.data, raw) {
+				t.Errorf("the server received %q, want %q", srv.data, raw)
 			}
 		})
 	}

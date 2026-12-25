@@ -4,10 +4,12 @@ package backend
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ErrNotSupported is returned when a provider does not support an operation.
@@ -111,7 +113,10 @@ type Attachment struct {
 
 // SearchQuery is the parsed form of a user query string.
 type SearchQuery struct {
-	Raw        string
+	Raw string
+	// Text holds the plain words and quoted phrases. Each must be in the
+	// subject, the sender, the recipients or the body.
+	Text       []string
 	From       string
 	To         string
 	Subject    string
@@ -125,12 +130,11 @@ type SearchQuery struct {
 // ParseSearchQuery parses a compact search DSL into a SearchQuery.
 func ParseSearchQuery(s string) SearchQuery {
 	query := SearchQuery{Raw: s}
-	var bodyTerms []string
 
 	for _, term := range tokenizeSearchQuery(s) {
 		key, value, ok := strings.Cut(term, ":")
 		if !ok || value == "" {
-			bodyTerms = append(bodyTerms, term)
+			query.Text = append(query.Text, term)
 			continue
 		}
 
@@ -156,15 +160,20 @@ func ParseSearchQuery(s string) SearchQuery {
 				query.LargerThan = n
 			}
 		default:
-			bodyTerms = append(bodyTerms, term)
+			query.Text = append(query.Text, term)
 		}
 	}
 
-	if query.Body == "" && len(bodyTerms) > 0 {
-		query.Body = strings.Join(bodyTerms, " ")
-	}
-
 	return query
+}
+
+// singleQuoted matches a phrase in single quotes, which ends at the end of a
+// word. Any other single quote is an apostrophe, as in O'Brien.
+var singleQuoted = regexp.MustCompile(`^'.*?'(\s|$)`)
+
+func endsWord(rest string) bool {
+	next, size := utf8.DecodeRuneInString(rest)
+	return size == 0 || unicode.IsSpace(next)
 }
 
 func tokenizeSearchQuery(s string) []string {
@@ -172,16 +181,17 @@ func tokenizeSearchQuery(s string) []string {
 	var b strings.Builder
 	var quote rune
 
-	for _, r := range s {
+	for i, r := range s {
 		if quote != 0 {
-			if r == quote {
+			if r == quote && (r == '"' || endsWord(s[i+1:])) {
 				quote = 0
 				continue
 			}
 			b.WriteRune(r)
 			continue
 		}
-		if r == '"' || r == '\'' {
+		starts := b.Len() == 0 || strings.HasSuffix(b.String(), ":")
+		if starts && (r == '"' || singleQuoted.MatchString(s[i:])) {
 			quote = r
 			continue
 		}
