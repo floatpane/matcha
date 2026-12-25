@@ -145,9 +145,9 @@ func NewSettings(cfg *config.Config) *Settings {
 		t := textinput.New()
 		t.Placeholder = placeholder
 		t.Prompt = prompt
-		t.CharLimit = 256
 		t.SetStyles(tiStyles)
 		if isPassword {
+			t.CharLimit = passwordCharLimit
 			t.EchoMode = textinput.EchoPassword
 			t.EchoCharacter = '*'
 		}

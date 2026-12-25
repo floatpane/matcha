@@ -214,19 +214,20 @@ func normalizeMessageIDs(ids ...string) []string {
 	return out
 }
 
-// foldedHeader renders "name: <id1> <id2> ..." folding before any ID that would push
-// the line past 78 characters (RFC 5322 2.2.3).
-func foldedHeader(name string, ids []string) string {
+// FoldedHeader renders "name: value", folding at a space of value before any
+// word that would push the line past 78 characters (RFC 5322 2.2.3). It does not
+// fold between spaces in a row: RFC 5322 forbids lines of only spaces.
+func FoldedHeader(name, value string) string {
 	var b strings.Builder
 	b.WriteString(name + ":")
 	lineLen := len(name) + 1
-	for i, id := range ids {
-		if i > 0 && lineLen+1+len(id) > 78 {
+	for i, word := range strings.Split(value, " ") {
+		if i > 0 && word != "" && lineLen+1+len(word) > 78 {
 			b.WriteString("\r\n")
 			lineLen = 0
 		}
-		b.WriteString(" " + id)
-		lineLen += 1 + len(id)
+		b.WriteString(" " + word)
+		lineLen += 1 + len(word)
 	}
 	return b.String()
 }
@@ -235,13 +236,12 @@ func foldedHeader(name string, ids []string) string {
 // MIME-Version and threading headers shared by every message the sender builds.
 // Values are sanitised and RFC 2047 encoded where needed.
 func writeMessageHeaders(msg *bytes.Buffer, account *config.Account, to, cc []string, subject, inReplyTo string, references []string) {
-	fmt.Fprintf(msg, "From: %s\r\n", formatAddressList([]string{account.FormatFromHeader()}))
-	fmt.Fprintf(msg, "To: %s\r\n", formatAddressList(to))
+	fmt.Fprintf(msg, "%s\r\n", FoldedHeader("From", formatAddressList([]string{account.FormatFromHeader()})))
+	fmt.Fprintf(msg, "%s\r\n", FoldedHeader("To", formatAddressList(to)))
 	if cc := formatAddressList(cc); cc != "" {
-		fmt.Fprintf(msg, "Cc: %s\r\n", cc)
+		fmt.Fprintf(msg, "%s\r\n", FoldedHeader("Cc", cc))
 	}
-	encodedSubject := mime.QEncoding.Encode("utf-8", headerNewlineReplacer.Replace(subject))
-	fmt.Fprintf(msg, "Subject: %s\r\n", strings.ReplaceAll(encodedSubject, "?= =?", "?=\r\n =?"))
+	fmt.Fprintf(msg, "%s\r\n", FoldedHeader("Subject", mime.QEncoding.Encode("utf-8", headerNewlineReplacer.Replace(subject))))
 	fmt.Fprintf(msg, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
 	fmt.Fprintf(msg, "Message-ID: %s\r\n", generateMessageID(account.GetSendAsEmail()))
 	msg.WriteString("MIME-Version: 1.0\r\n")
@@ -249,7 +249,7 @@ func writeMessageHeaders(msg *bytes.Buffer, account *config.Account, to, cc []st
 	if parent := normalizeMessageIDs(inReplyTo); len(parent) > 0 {
 		fmt.Fprintf(msg, "In-Reply-To: %s\r\n", parent[0])
 		refs := slices.DeleteFunc(normalizeMessageIDs(references...), func(id string) bool { return id == parent[0] })
-		fmt.Fprintf(msg, "%s\r\n", foldedHeader("References", append(refs, parent[0])))
+		fmt.Fprintf(msg, "%s\r\n", FoldedHeader("References", strings.Join(append(refs, parent[0]), " ")))
 	}
 }
 
