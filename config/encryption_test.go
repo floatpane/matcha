@@ -252,6 +252,41 @@ func TestLockedProcessCannotReadOrWriteEncryptedData(t *testing.T) {
 	}
 }
 
+// The passwords are only in the encrypted config, so without a keyring that
+// takes them encryption has to stay on.
+func TestDisableSecureModeNeedsTheKeyring(t *testing.T) {
+	freshVault(t)
+	keyring.MockInitWithError(errors.New("no Secret Service"))
+	t.Cleanup(keyring.MockInit)
+	cfg := &Config{Accounts: []Account{{ID: "a", Email: "user@example.com", Password: "imap-secret", SC: &SessionCache{}}}}
+	if err := EnableSecureMode("correct horse battery", cfg); err != nil {
+		t.Fatal(err)
+	}
+	password := func() string {
+		t.Helper()
+		got, err := LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Accounts[0].Password
+	}
+
+	if err := DisableSecureMode(cfg); !errors.Is(err, ErrKeyring) {
+		t.Errorf("DisableSecureMode: err = %v, want ErrKeyring", err)
+	}
+	if !IsSecureModeEnabled() || password() != "imap-secret" {
+		t.Fatalf("encryption on: %v, password %q; want both kept", IsSecureModeEnabled(), password())
+	}
+
+	keyring.MockInit()
+	if err := DisableSecureMode(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if IsSecureModeEnabled() || password() != "imap-secret" {
+		t.Fatalf("encryption on: %v, password %q; want it off and the password kept", IsSecureModeEnabled(), password())
+	}
+}
+
 // A cache written while EnableSecureMode runs is already encrypted; the
 // encryption pass used to encrypt it a second time, leaving it unreadable.
 func TestEncryptionPassSkipsFilesAlreadyEncrypted(t *testing.T) {

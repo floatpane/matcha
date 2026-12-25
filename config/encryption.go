@@ -237,6 +237,12 @@ func finishEncryption() error {
 // The config must be passed so passwords can be restored to the OS keyring. If
 // the process dies on the way, the next VerifyPassword encrypts all files again.
 func DisableSecureMode(cfg *Config) error {
+	if cfg != nil {
+		// The encrypted config is the only place that has the passwords.
+		if err := storeSecrets(cfg.Accounts); err != nil {
+			return err
+		}
+	}
 	v := getVault()
 	if v.Locked() {
 		return ErrLocked

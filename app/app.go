@@ -963,14 +963,6 @@ func (m *Model) shutdownService() {
 	m.eventsListening = false
 }
 
-func (m *Model) saveConfigAfterCredentials() bool {
-	if err := config.SaveConfig(m.config); err != nil {
-		log.Printf("could not save config: %v", err)
-		return false
-	}
-	return true
-}
-
 func (m *Model) runOAuth2Flow(account config.Account) tea.Cmd {
 	ch := make(chan tea.Msg, 16)
 	m.oauthCh = ch
@@ -1760,8 +1752,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 
 	case tui.Credentials:
 		m.updateConfigFromCredentials(msg)
-		if !m.saveConfigAfterCredentials() {
-			return m, m.showErrorCmd("Could not save the account configuration; see the log for details")
+		if err := config.SaveConfig(m.config); err != nil {
+			log.Printf("could not save config: %v", err)
+			cmd = m.showErrorCmd(tui.SaveErrorText("account", err))
+			if !errors.Is(err, config.ErrKeyring) {
+				return m, cmd
+			}
 		}
 		m.reloadService()
 		lastAccount := m.config.Accounts[len(m.config.Accounts)-1]
@@ -1773,7 +1769,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		}
 		if lastAccount.IsOAuth2() {
-			return m, m.runOAuth2Flow(lastAccount)
+			return m, tea.Batch(m.runOAuth2Flow(lastAccount), cmd)
 		}
 		if isEdit {
 			m.current = m.newSettings()
@@ -2456,7 +2452,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			if err := config.SaveConfig(m.config); err != nil {
 				log.Printf("could not save config: %v", err)
-				return m, m.showErrorCmd(fmt.Sprintf("Could not save mailing list: %v", err))
+				cmd = m.showErrorCmd(tui.SaveErrorText("mailing list", err))
+				if !errors.Is(err, config.ErrKeyring) {
+					return m, cmd
+				}
 			}
 		}
 		s := m.newSettings()
@@ -2466,7 +2465,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		})
 		m.current = s
 		m.updateCurrentWindowSize()
-		return m, m.current.Init()
+		return m, tea.Batch(m.current.Init(), cmd)
 
 	case tui.GoToSignatureEditorMsg:
 		m.current = tui.NewSignatureEditor(msg.AccountID)
@@ -2565,7 +2564,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			config.MouseEnabled = &enabled
 			if err := config.SaveConfig(m.config); err != nil {
 				log.Printf("could not save mouse-enabled flag: %v", err)
-				return m, m.showErrorCmd(fmt.Sprintf("Could not save settings: %v", err))
+				return m, m.showErrorCmd(tui.SaveErrorText("settings", err))
 			}
 		}
 		return m, nil
@@ -2575,14 +2574,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.config.HasSeenSetupGuide = true
 			if err := config.SaveConfig(m.config); err != nil {
 				log.Printf("could not save setup-guide flag: %v", err)
-				return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(fmt.Sprintf("Could not save settings: %v", err)))
+				return m, tea.Batch(m.setChoiceMenu(), m.showErrorCmd(tui.SaveErrorText("settings", err)))
 			}
 		}
 		return m, m.setChoiceMenu()
 
 	case tui.DeleteAccountMsg:
 		if err := m.deleteAccount(msg.AccountID); err != nil {
-			return m, tea.Batch(m.current.Init(), m.showErrorCmd(fmt.Sprintf("Could not save settings: %v", err)))
+			return m, tea.Batch(m.current.Init(), m.showErrorCmd(tui.SaveErrorText("settings", err)))
 		}
 		return m, m.current.Init()
 

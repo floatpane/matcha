@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -261,6 +262,106 @@ func TestConfigAddRemoveAccount(t *testing.T) {
 	removed = cfg.RemoveAccount("non-existent")
 	if removed {
 		t.Error("RemoveAccount should return false for non-existent account")
+	}
+}
+
+// A keyring that does not work used to lose passwords without a word.
+func TestSaveConfigReportsPasswordsTheKeyringRefused(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	keyring.MockInitWithError(errors.New("no Secret Service"))
+	t.Cleanup(keyring.MockInit)
+	cfg := &Config{Accounts: []Account{
+		{ID: "1", Email: "me@example.com", Password: "secret", SMTPPassword: "secret"},
+		{ID: "2", Email: "cmd@example.com", Password: "secret", PassCmd: "echo secret"},
+	}}
+	err := SaveConfig(cfg)
+	if !errors.Is(err, ErrKeyring) {
+		t.Fatalf("SaveConfig: err = %v, want ErrKeyring", err)
+	}
+	if want := "of me@example.com: no Secret Service"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("err = %q, want it to end with %q", err, want)
+	}
+	loaded, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Accounts) != 2 {
+		t.Errorf("%d accounts saved, want both", len(loaded.Accounts))
+	}
+}
+
+// The passwords an old version, or the user, left in config.json used to be
+// deleted there although the keyring had not taken them.
+func TestPlainPasswordsStayUntilTheKeyringTakesThem(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	path, err := configFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plain := `{"accounts":[{"id":"1","email":"me@example.com","password":"imap-secret","smtp_password":"smtp-secret"}]}`
+	if err := os.WriteFile(path, []byte(plain), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *Config {
+		t.Helper()
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acc := cfg.Accounts[0]; acc.Password != "imap-secret" || acc.SMTPPassword != "smtp-secret" {
+			t.Fatalf("passwords = %q, %q", acc.Password, acc.SMTPPassword)
+		}
+		return cfg
+	}
+
+	keyring.MockInitWithError(errors.New("keyring is locked"))
+	t.Cleanup(keyring.MockInit)
+	load()
+	cfg := load() // the next start
+
+	// Saving something else keeps them, but writes no other password.
+	cfg.Theme = "Rose"
+	cfg.AddAccount(Account{ID: "2", Email: "new@example.com", Password: "new-secret"})
+	if err := SaveConfig(cfg); !errors.Is(err, ErrKeyring) {
+		t.Errorf("SaveConfig: err = %v, want ErrKeyring", err)
+	}
+	if saved := load(); saved.Theme != "Rose" || len(saved.Accounts) != 2 {
+		t.Errorf("saved config = %+v, want the theme and both accounts", saved)
+	}
+	if got, err := os.ReadFile(path); err != nil || strings.Contains(string(got), "new-secret") {
+		t.Errorf("config.json = %s, %v; want no new password in plain text", got, err)
+	}
+
+	keyring.MockInit()
+	load()
+	if got, err := os.ReadFile(path); err != nil || strings.Contains(string(got), "secret") {
+		t.Fatalf("config.json = %s, %v; want the passwords moved to the keyring", got, err)
+	}
+	load()
+}
+
+// The SMTP password of a removed account used to stay, and was used again
+// when the address was added later.
+func TestRemoveAccountDeletesItsPasswords(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	keyring.MockInit()
+	cfg := &Config{Accounts: []Account{
+		{ID: "1", Email: "me@example.com", Password: "secret", SMTPPassword: "secret", PGPKeySource: "yubikey", PGPPIN: "123456"},
+		{ID: "2", Email: "other@example.com", Password: "secret"},
+	}}
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.RemoveAccount("1")
+	left, err := keyring.ListUsers(keyringServiceName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(left, []string{"other@example.com"}) {
+		t.Errorf("the keyring still has %v", left)
 	}
 }
 

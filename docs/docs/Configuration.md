@@ -125,6 +125,14 @@ Cache data is stored in `~/.cache/matcha/`:
 
 Cache files are automatically refreshed from the server on each app launch and manual refresh. If an email is removed from the server, its cache entry is cleaned up on the next refresh.
 
+## Passwords
+
+Matcha stores account passwords in the OS keyring, not in `config.json`. If you write a `password` or `smtp_password` into the file yourself, Matcha moves it to the keyring the next time it starts.
+
+If there is no keyring, or it is locked, Matcha tells you that it could not store a password you entered, and you have to enter it again later. A password that is already in `config.json` stays there until the keyring takes it. [Encryption](/Features/Encryption) can also only be turned off while the keyring works.
+
+Without a keyring, use a [password command](/Features/PassCmd) or turn on [encryption](/Features/Encryption).
+
 ## Encryption
 
 All data files can optionally be encrypted with a password. See [Encryption](/Features/Encryption) for details.

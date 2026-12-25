@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -652,9 +653,19 @@ func (m *Settings) View() tea.View {
 // that surfaces the error instead of silently dropping it.
 func (m *Settings) saveConfig() tea.Cmd {
 	if err := config.SaveConfig(m.cfg); err != nil {
-		return settingsErrorCmd("Could not save settings", err)
+		text := SaveErrorText("settings", err)
+		return func() tea.Msg { return NotifyMsg{Message: text} }
 	}
 	return nil
+}
+
+// SaveErrorText words err, which config.SaveConfig returned when saving what
+// (such as "settings"), for the user.
+func SaveErrorText(what string, err error) string {
+	if errors.Is(err, config.ErrKeyring) {
+		return "Saved, but " + err.Error()
+	}
+	return "Could not save " + what + ": " + err.Error()
 }
 
 // settingsErrorCmd reports err to the user through the app's notification.
