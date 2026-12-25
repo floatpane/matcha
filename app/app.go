@@ -2744,6 +2744,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		inReplyTo := msg.Email.MessageID
 		references := append(msg.Email.References, msg.Email.MessageID) //nolint:gocritic
 		composer.SetReplyContext(inReplyTo, references)
+		composer.SetEncryption(msg.EncryptSMIME, msg.EncryptPGP)
 		m.applySpellcheckOptions(composer)
 		if m.config != nil && m.config.ShowOriginalOnReply {
 			sz := m.currentWindowSize()
@@ -2871,6 +2872,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		inReplyTo := msg.Email.MessageID
 		references := append(msg.Email.References, msg.Email.MessageID) //nolint:gocritic
 		composer.SetReplyContext(inReplyTo, references)
+		composer.SetEncryption(msg.EncryptSMIME, msg.EncryptPGP)
 
 		m.applySpellcheckOptions(composer)
 		if m.config != nil && m.config.ShowOriginalOnReply {
@@ -2923,6 +2925,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			composer.SetShowCcBcc(m.config.ShowCcBccByDefault)
 		}
 		composer.SetForwarded(&msg.Forwarded)
+		composer.SetEncryption(msg.EncryptSMIME, msg.EncryptPGP)
 		m.applySpellcheckOptions(composer)
 		m.current = composer
 		m.updateCurrentWindowSize()

@@ -303,11 +303,11 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	kb := config.Keybinds
 	switch key {
 	case kb.Email.Reply:
-		return ReplyToEmailMsg{Email: m.email}, true
+		return ReplyToEmailMsg{Email: m.email, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	case kb.Email.ReplyAll:
-		return ReplyAllEmailMsg{Email: m.email}, true
+		return ReplyAllEmailMsg{Email: m.email, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	case kb.Email.Forward:
-		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
+		return ForwardEmailMsg{Email: m.email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	}
 	return nil, false
 }

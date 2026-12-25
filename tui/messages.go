@@ -285,10 +285,14 @@ type EmailsAppendedMsg struct {
 
 type ReplyToEmailMsg struct {
 	Email fetcher.Email
+	// Whether Email was encrypted, so that what repeats its text is as well.
+	EncryptSMIME, EncryptPGP bool
 }
 
 type ReplyAllEmailMsg struct {
 	Email fetcher.Email
+	// See ReplyToEmailMsg.
+	EncryptSMIME, EncryptPGP bool
 }
 
 type ForwardEmailMsg struct {
@@ -296,6 +300,8 @@ type ForwardEmailMsg struct {
 	AccountID string
 	Mailbox   MailboxKind
 	Folder    string // see ViewEmailMsg.Folder
+	// See ReplyToEmailMsg.
+	EncryptSMIME, EncryptPGP bool
 }
 
 // ForwardReadyMsg opens a composer with the original message attached.
@@ -303,6 +309,8 @@ type ForwardReadyMsg struct {
 	Subject   string
 	AccountID string
 	Forwarded config.ForwardedMessage
+	// See ReplyToEmailMsg.
+	EncryptSMIME, EncryptPGP bool
 	// Failed lists attachments that could not be loaded; they stay in
 	// Forwarded.Attachments with Err set so the user can remove them.
 	Failed []string

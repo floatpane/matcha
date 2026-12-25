@@ -185,7 +185,7 @@ func SendEmailCmd(deps *Dependencies, msg tui.SendEmailMsg) tea.Cmd {
 		delaySeconds := deps.Config.GetUndoDelaySeconds()
 
 		var prebuiltRaw []byte
-		if msg.SignPGP || msg.EncryptPGP || fromOverridden {
+		if msg.SignPGP || msg.EncryptPGP || msg.EncryptSMIME || fromOverridden {
 			var buildErr error
 			prebuiltRaw, buildErr = sender.BuildEmail(account, recipients, cc, bcc, msg.Subject, body, htmlBody, images, attachments, msg.InReplyTo, msg.References, msg.SignSMIME, msg.EncryptSMIME, msg.SignPGP, msg.EncryptPGP)
 			if buildErr != nil {
