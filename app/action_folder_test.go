@@ -317,3 +317,59 @@ func TestViewEmailDoesNotLoadTheBodyCacheInUpdate(t *testing.T) {
 	}
 	t.Fatal("view request never issued the cached body")
 }
+
+// TestQuickFolderSwitchesListOnlyTheLastFolder: a folder that was only passed
+// on the way must not have its emails listed under the next one, where a key
+// would act on another email with the same UID.
+func TestQuickFolderSwitchesListOnlyTheLastFolder(t *testing.T) {
+	useFreshHome(t)
+	useFetchRecorder(t)
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	m := newTestModel(t)
+	m.config = &config.Config{Accounts: accounts}
+	m.folderInbox = tui.NewFolderInbox([]string{"INBOX", "Bills", "Contracts"}, accounts)
+	m.current = m.folderInbox
+	m.updateSubordinates()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.store.FolderEmails["Bills"] = []fetcher.Email{{UID: 7, AccountID: "a", Subject: "a bill", IsRead: true}}
+
+	tab := tea.KeyPressMsg{Code: tea.KeyTab}
+	_, toBills := m.Update(tab)
+	_, toContracts := m.Update(tab) // Contracts has no emails yet: it is still loading
+	for _, cmd := range []tea.Cmd{toContracts, toBills} {
+		for _, msg := range runBatch(cmd) {
+			m.Update(msg)
+		}
+	}
+	if got := m.folderInbox.GetCurrentFolder(); got != "Contracts" {
+		t.Fatalf("showing %q, want Contracts", got)
+	}
+	if e := m.folderInbox.GetInbox().GetSelectedEmail(); e != nil {
+		t.Fatalf("%q of Bills is listed under Contracts", e.Subject)
+	}
+}
+
+// TestFolderListWithoutTheOpenFolder: when the open folder is missing from a
+// new list, because it was removed or its account could not be reached, the
+// app used to take the listed emails for the first folder's.
+func TestFolderListWithoutTheOpenFolder(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	m.Update(tui.FoldersFetchedMsg{
+		MergedFolders:    []fetcher.Folder{{Name: "INBOX"}, {Name: "Work"}},
+		FoldersByAccount: map[string][]fetcher.Folder{"a": {{Name: "INBOX"}, {Name: "Work"}}},
+	})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	var deletedIn []string
+	for _, msg := range runBatch(cmd) {
+		if del, ok := msg.(tui.DeleteEmailMsg); ok {
+			deletedIn = append(deletedIn, del.Folder)
+		}
+	}
+	if !slices.Equal(deletedIn, []string{"Trash"}) {
+		t.Fatalf("delete on an email of Trash acts on %q", deletedIn)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := m.folderInbox.GetCurrentFolder(); got != "INBOX" {
+		t.Errorf("the next folder key opens %q, want the first folder", got)
+	}
+}
