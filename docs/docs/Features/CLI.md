@@ -5,7 +5,7 @@ sidebar_position: 10
 
 # CLI Commands
 
-Matcha provides several subcommands for non-interactive use. These work without launching the TUI and are ideal for scripts, cron jobs, and AI agent integration.
+Matcha provides several subcommands for non-interactive use. These work without launching the TUI and are ideal for scripts, cron jobs, and AI agent integration. A command that cannot do what you asked, or does not know one of its arguments, prints the reason to stderr and exits with a status other than `0`.
 
 ## matcha send
 
@@ -162,6 +162,8 @@ matcha apply --reverse fix.patch --repo ~/src/myproject
   matcha will not silently patch the wrong place.
 - **Path-confined.** Patches whose paths try to escape `--repo` (via `../` or
   an absolute path) are rejected before any file is touched.
+- **Text files only.** Patches that change a binary file are rejected. Use
+  `git am` for them.
 - **Series caveat.** `--series` is transactional per patch, not across the
   whole series: if patch 3 of 5 conflicts, patches 1–2 are already written.
   Use `--check --series` first to validate the whole set.
@@ -196,7 +198,7 @@ matcha send-patch [flags]
 
 | Flag | Description |
 |------|-------------|
-| `--to` | Recipient email address **(required)** |
+| `--to` | Recipient(s), comma-separated **(required)** |
 | `--repo` | Path to the git repository (default: current directory) |
 | `--range` | Git commit range (default: `HEAD~1..HEAD`; e.g. `origin/main..HEAD`) |
 | `--cc` | CC recipient(s), comma-separated |

@@ -294,6 +294,12 @@ func RunSendCLI(args []string, exitFn func(int)) {
 		return
 	}
 
+	if fs.NArg() > 0 {
+		log.Printf("Error: unexpected arguments: %v", fs.Args())
+		exitFn(1)
+		return
+	}
+
 	if *to == "" || *subject == "" {
 		log.Println("Error: --to and --subject are required")
 		fs.Usage()
