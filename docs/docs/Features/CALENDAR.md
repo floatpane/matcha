@@ -8,6 +8,7 @@ Matcha can parse and display calendar invites (`.ics` attachments) directly in t
 - **📋 Event Details Card**: Displays a styled card with the event title, date/time, location, and organizer.
 - **✅ RSVP Support**: Accept, decline, or tentatively accept meeting invites with a single keypress.
 - **📧 Standards-Compliant Replies**: Sends RFC 6047 (iMIP) compliant RSVP emails with proper `METHOD:REPLY` and `PARTSTAT` updates.
+- **📤 Forwarding**: Forwarding an invite sends its `.ics` file along.
 - **💾 Cache Persistence**: Calendar invite details are preserved when emails are cached for offline viewing.
 
 ## How It Works

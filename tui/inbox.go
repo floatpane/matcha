@@ -215,6 +215,7 @@ type Inbox struct {
 	searchActive       bool
 	searchQuery        string
 	searchResults      []fetcher.Email
+	removedHits        map[string]bool // Search results that RemoveEmails took off the list, by inboxEmailID
 	unreadOnly         bool
 	unreadFillPages    int
 	pendingPages       int
@@ -283,13 +284,18 @@ type Inbox struct {
 type rowAccount struct {
 	id, email, address string
 	catchAll           bool
+	// The other addresses that fetcher.CatchAllAddress goes by.
+	login, sendAs, provider string
 }
 
 func rowAccountsOf(accounts []config.Account) []rowAccount {
 	rows := make([]rowAccount, len(accounts))
 	for i, acc := range accounts {
 		email := accountDisplayEmail(acc)
-		rows[i] = rowAccount{id: acc.ID, email: email, address: extractEmailAddress(email), catchAll: acc.CatchAll}
+		rows[i] = rowAccount{
+			id: acc.ID, email: email, address: extractEmailAddress(email), catchAll: acc.CatchAll,
+			login: acc.Email, sendAs: acc.SendAsEmail, provider: acc.ServiceProvider,
+		}
 	}
 	return rows
 }
@@ -534,12 +540,9 @@ func (m *Inbox) displayEmails() []fetcher.Email {
 }
 
 func (m *Inbox) filteredSearchResults() []fetcher.Email {
-	if m.currentAccountID == "" {
-		return m.searchResults
-	}
 	filtered := make([]fetcher.Email, 0, len(m.searchResults))
 	for _, email := range m.searchResults {
-		if email.AccountID == m.currentAccountID {
+		if (m.currentAccountID == "" || email.AccountID == m.currentAccountID) && !m.removedHits[inboxEmailID(email)] {
 			filtered = append(filtered, email)
 		}
 	}
@@ -548,8 +551,10 @@ func (m *Inbox) filteredSearchResults() []fetcher.Email {
 
 func (m *Inbox) accountLabelForEmail(email fetcher.Email) string {
 	owner := slices.IndexFunc(m.rowAccounts, func(acc rowAccount) bool { return acc.id == email.AccountID })
-	if owner >= 0 && m.rowAccounts[owner].catchAll && len(email.To) > 0 {
-		return extractEmailAddress(email.To[0])
+	if owner >= 0 {
+		if addr := fetcher.CatchAllAddress(email.To, &m.accounts[owner]); addr != "" {
+			return addr
+		}
 	}
 
 	// The first account among the recipients.
@@ -1070,7 +1075,11 @@ func (m *Inbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.updateListModel(msg.rows)
 	}
-	return m, m.updateListModel(msg)
+	cmd := m.updateListModel(msg)
+	if m.searchOverlay != nil { // pasted text
+		cmd = tea.Batch(cmd, m.searchOverlay.Update(msg, m.mailbox, m.currentAccountID))
+	}
+	return m, cmd
 }
 
 // filterResultMsg are the rows a filter matches, with the number of the search
@@ -1351,6 +1360,7 @@ func (m *Inbox) applySearchResults(query backend.SearchQuery, emails []fetcher.E
 	m.searchActive = true
 	m.searchQuery = query.Raw
 	m.searchResults = dedupeEmailsForAccounts(emails, m.accounts)
+	m.removedHits = make(map[string]bool)
 	m.exitVisualMode()
 	m.list.ResetFilter()
 	m.updateList()
@@ -1495,8 +1505,17 @@ func (m *Inbox) IsFiltering() bool {
 	return m != nil && m.list.FilterState() == list.Filtering
 }
 
+// TakesText implements TextTaker.
+func (m *Inbox) TakesText() bool { return m.IsSearchOverlayOpen() || m.IsFiltering() }
+
 func (m *Inbox) IsFilterActive() bool {
 	return m != nil && (m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied)
+}
+
+// CancelCloses reports whether the cancel key closes or ends something in the
+// list, rather than leave it.
+func (m *Inbox) CancelCloses() bool {
+	return m.visualMode || m.IsSearchActive() || m.IsFilterActive()
 }
 
 // GetEmailAtIndex returns the email at the given index for the current view
@@ -1513,10 +1532,11 @@ func (m *Inbox) GetMailbox() MailboxKind {
 	return m.mailbox
 }
 
-// GetSelectedEmail returns the currently selected email, or nil if none is selected.
+// GetSelectedEmail returns the currently selected email, or nil if none is
+// selected: the row that closes a thread is no email.
 func (m *Inbox) GetSelectedEmail() *fetcher.Email {
 	selectedItem, ok := m.list.SelectedItem().(item)
-	if !ok {
+	if !ok || selectedItem.uid == 0 {
 		return nil
 	}
 	return m.GetEmailAtIndex(selectedItem.originalIndex)
@@ -1536,13 +1556,18 @@ func (m *Inbox) MarkEmailAsUnread(uid uint32, accountID string) {
 // and updates its row. The list is rebuilt only where more than that changes:
 // an unread-only list loses the row, and a conversation's sums up its emails.
 func (m *Inbox) setRead(uid uint32, accountID string, read bool) {
+	listed := false
 	for _, emails := range [][]fetcher.Email{m.allEmails, m.emailsByAccount[accountID], m.searchResults} {
 		for i := range emails {
 			if emails[i].UID == uid && emails[i].AccountID == accountID {
 				emails[i].IsRead = read
+				listed = true
 				break
 			}
 		}
+	}
+	if !listed {
+		return
 	}
 	if m.unreadOnly || m.isThreaded() {
 		m.updateList()
@@ -1610,58 +1635,16 @@ func (m *Inbox) updateVisualSelection() {
 	}
 }
 
-// RemoveEmails removes multiple emails by UID and account ID (batch operation)
+// RemoveEmails takes emails off the list and off the results of a search.
 func (m *Inbox) RemoveEmails(uids []uint32, accountID string) {
-	uidSet := make(map[uint32]bool)
-	for _, uid := range uids {
-		uidSet[uid] = true
-	}
-
-	// Remove from account-specific list
-	if emails, ok := m.emailsByAccount[accountID]; ok {
-		var filtered []fetcher.Email
-		for _, e := range emails {
-			if !uidSet[e.UID] {
-				filtered = append(filtered, e)
-			}
-		}
-		m.emailsByAccount[accountID] = filtered
-	}
-
-	// Remove from all emails list
-	var filteredAll []fetcher.Email
-	for _, e := range m.allEmails {
-		if !uidSet[e.UID] || e.AccountID != accountID {
-			filteredAll = append(filteredAll, e)
+	removed := func(e fetcher.Email) bool { return e.AccountID == accountID && slices.Contains(uids, e.UID) }
+	m.emailsByAccount[accountID] = slices.DeleteFunc(slices.Clone(m.emailsByAccount[accountID]), removed)
+	m.allEmails = slices.DeleteFunc(slices.Clone(m.allEmails), removed)
+	for _, e := range m.searchResults {
+		if removed(e) {
+			m.removedHits[inboxEmailID(e)] = true
 		}
 	}
-	m.allEmails = filteredAll
-
-	m.updateList()
-}
-
-// RemoveEmail removes an email by UID and account ID
-func (m *Inbox) RemoveEmail(uid uint32, accountID string) {
-	// Remove from account-specific list
-	if emails, ok := m.emailsByAccount[accountID]; ok {
-		var filtered []fetcher.Email
-		for _, e := range emails {
-			if e.UID != uid {
-				filtered = append(filtered, e)
-			}
-		}
-		m.emailsByAccount[accountID] = filtered
-	}
-
-	// Remove from all emails list
-	var filteredAll []fetcher.Email
-	for _, e := range m.allEmails {
-		if e.UID != uid || e.AccountID != accountID {
-			filteredAll = append(filteredAll, e)
-		}
-	}
-	m.allEmails = filteredAll
-
 	m.updateList()
 }
 

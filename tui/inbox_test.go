@@ -328,6 +328,21 @@ func TestInboxAccountLabelUsesMatchingRecipient(t *testing.T) {
 	}
 }
 
+func TestInboxCatchAllLabelIsAnAddressOfTheAccount(t *testing.T) {
+	accounts := []config.Account{{ID: "account-1", Email: "me@mine.example", CatchAll: true}}
+	emails := []fetcher.Email{
+		{UID: 1, From: "a@example.com", To: []string{"bob@elsewhere.example", "sales@mine.example"}, Subject: "Alias", AccountID: "account-1"},
+		{UID: 2, From: "b@example.com", To: []string{"list@lists.example"}, Subject: "Mailing list", AccountID: "account-1"},
+	}
+
+	inbox := NewInbox(emails, accounts)
+	for i, want := range []string{"sales@mine.example", "me@mine.example"} {
+		if row := inbox.list.Items()[i].(item); row.accountEmail != want {
+			t.Errorf("%s: the row names %q, want %q", row.title, row.accountEmail, want)
+		}
+	}
+}
+
 func TestInboxOpenSearchResultEmbedsEmailInViewMsg(t *testing.T) {
 	accounts := []config.Account{
 		{ID: "account-1", Email: "mail.example.com", FetchEmail: "first@example.com"},
@@ -479,7 +494,7 @@ func TestInboxRemoveEmail(t *testing.T) {
 	inbox := NewInbox(emails, accounts)
 
 	// Remove the first email
-	inbox.RemoveEmail(1, "account-1")
+	inbox.RemoveEmails([]uint32{1}, "account-1")
 
 	// Check that only one email remains
 	if len(inbox.allEmails) != 1 {

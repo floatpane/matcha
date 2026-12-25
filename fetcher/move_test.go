@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 )
 
@@ -23,11 +24,20 @@ type moveServer struct {
 	copyFails bool
 	hang      bool
 	hangLogin bool
+	hangReads bool
 	listFails bool
+	dropAt    string // closes the connection when it receives this command
+
+	// reply answers a command with untagged lines and a status, such as "NO
+	// [TRYCREATE] no such folder". Without a status the server goes on.
+	reply func(cmd string) (untagged []string, status string)
 
 	// selectDelay holds every SELECT for this long; maxBusy is the most
 	// connections that were inside a SELECT at the same moment.
 	selectDelay time.Duration
+
+	// fetch returns the untagged replies to a FETCH.
+	fetch func(cmd string) []string
 
 	mu      sync.Mutex
 	cmds    []string
@@ -152,12 +162,27 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 		s.cmds = append(s.cmds, cmd)
 		s.mu.Unlock()
 
+		if s.reply != nil {
+			untagged, status := s.reply(cmd)
+			for _, line := range untagged {
+				write("* %s", line)
+			}
+			if status != "" {
+				write("%s %s", tag, status)
+				continue
+			}
+		}
+
 		verb := fields[0]
 		if verb == "UID" && len(fields) > 1 {
 			verb = fields[1]
 		}
-		if (s.hang && (verb == "STORE" || verb == "MOVE")) || (s.hangLogin && verb == "LOGIN") {
+		if (s.hang && (verb == "STORE" || verb == "MOVE")) || (s.hangLogin && verb == "LOGIN") ||
+			(s.hangReads && (verb == "LIST" || verb == "SELECT")) {
 			continue
+		}
+		if verb == s.dropAt {
+			return
 		}
 		switch verb {
 		case "CAPABILITY":
@@ -193,12 +218,26 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 				write("* LIST %s", entry)
 			}
 			write("%s OK LIST completed", tag)
+		case "APPEND":
+			size, _ := strconv.Atoi(strings.Trim(fields[len(fields)-1], "{}"))
+			write("+ go ahead")
+			if _, err := reader.Discard(size + len("\r\n")); err != nil {
+				return
+			}
+			write("%s OK APPEND completed", tag)
 		case "COPY":
 			if s.copyFails {
-				write("%s NO [TRYCREATE] no such mailbox", tag)
+				write("%s NO [OVERQUOTA] mailbox is full", tag)
 				continue
 			}
 			write("%s OK COPY completed", tag)
+		case "FETCH":
+			if s.fetch != nil {
+				for _, reply := range s.fetch(cmd) {
+					write("%s", reply)
+				}
+			}
+			write("%s OK FETCH completed", tag)
 		case "LOGOUT":
 			write("* BYE logging out")
 			write("%s OK LOGOUT completed", tag)
@@ -369,5 +408,41 @@ func TestArchiveFallsBackToDefaultMailboxWithoutArchiveAttribute(t *testing.T) {
 	assertSequence(t, got, "UID MOVE")
 	if !strings.HasSuffix(got[0], ` "Archive"`) {
 		t.Errorf("command = %q, want destination Archive", got[0])
+	}
+}
+
+// TestLostConnectionIsNotARefusal: a move that never reached the server is
+// tried again later, one that the server refused is not.
+func TestLostConnectionIsNotARefusal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		srv         *moveServer
+		unreachable bool
+	}{
+		"closed at login":    {&moveServer{dropAt: "LOGIN"}, true},
+		"closed at the move": {&moveServer{caps: "MOVE UIDPLUS", dropAt: "MOVE"}, true},
+		"no answer":          {&moveServer{caps: "MOVE UIDPLUS", hang: true}, true},
+		"nobody listens":     {nil, true},
+		"refused":            {&moveServer{caps: "UIDPLUS", copyFails: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var account *config.Account
+			if tc.srv != nil {
+				account = startMoveIMAPServer(t, tc.srv)
+			} else {
+				account = startMoveIMAPServer(t, &moveServer{})
+				free, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				account.IMAPPort = free.Addr().(*net.TCPAddr).Port
+				free.Close()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			err := MoveEmailsToFolder(ctx, account, []uint32{5}, "INBOX", "Projects")
+			if err == nil || backend.IsUnreachable(err) != tc.unreachable {
+				t.Fatalf("error %v: unreachable = %v, want %v", err, backend.IsUnreachable(err), tc.unreachable)
+			}
+		})
 	}
 }

@@ -1,14 +1,20 @@
 package cli
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"log"
+	"mime"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/gitmail"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/sender"
 )
 
@@ -17,7 +23,7 @@ import (
 func RunSendPatch(args []string) error {
 	fs := flag.NewFlagSet("send-patch", flag.ExitOnError)
 	repo := fs.String("repo", ".", "path to the git repository")
-	to := fs.String("to", "", "recipient email address (required)")
+	to := fs.String("to", "", "recipient(s), comma-separated (required)")
 	cc := fs.String("cc", "", "cc recipient(s), comma-separated")
 	subject := fs.String("subject", "", "override patch subject (defaults to commit subject)")
 	version := fs.Int("version", 1, "patch series version (e.g. 2 for v2)")
@@ -45,12 +51,20 @@ func RunSendPatch(args []string) error {
 		return nil
 	}
 
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+
 	if *to == "" {
 		return fmt.Errorf("--to is required")
 	}
 
 	// Generate the patch
-	rawPatch, err := gitmail.GeneratePatch(*repo, *rangeArg)
+	var gitArgs []string
+	if *version > 1 {
+		gitArgs = append(gitArgs, "-v", strconv.Itoa(*version))
+	}
+	rawPatch, err := gitmail.GeneratePatch(*repo, *rangeArg, gitArgs...)
 	if err != nil {
 		return fmt.Errorf("failed to generate patch: %w", err)
 	}
@@ -58,43 +72,41 @@ func RunSendPatch(args []string) error {
 	// If subject override is set, we need to reformat the patch email.
 	// For simplicity, we just override the Subject header in the raw bytes.
 	if *subject != "" {
-		rawPatch = overrideSubject(rawPatch, *subject, *version)
+		rawPatch = overrideSubject(rawPatch, *subject)
 	}
 
-	// Load config to get the sending account
-	cfg, err := config.LoadConfig()
+	_, account, err := resolveAccount(*from)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
-	}
-	if !cfg.HasAccounts() {
-		return fmt.Errorf("no accounts configured. Run matcha to set up an account first")
+		return err
 	}
 
-	account := cfg.GetAccountByEmail(*from)
-	if account == nil {
-		account = cfg.GetFirstAccount()
+	emails, err := gitmail.PatchEmails(rawPatch, account.FormatFromHeader())
+	if err != nil {
+		return err
 	}
-	if account == nil {
-		return fmt.Errorf("no account found matching %q", *from)
+	if *subject != "" && len(emails) > 1 {
+		return fmt.Errorf("--subject needs a single patch, but %s has %d", *rangeArg, len(emails))
+	}
+	for i, email := range emails {
+		if err := sendPatchEmail(account, *to, *cc, email); err != nil {
+			if i > 0 {
+				err = fmt.Errorf("sent %d of %d patches, then: %w", i, len(emails), err)
+			}
+			return err
+		}
 	}
 
-	// Rewrite the From header to use the configured account's sending
-	// identity. SMTP servers reject messages whose From address doesn't
-	// match the authenticated account.
-	fromAddr := account.SendAsEmail
-	if fromAddr == "" {
-		fromAddr = account.FetchEmail
-	}
-	if fromAddr == "" {
-		fromAddr = account.Email
-	}
-	rawPatch = rewriteFromHeader(rawPatch, account.Name, fromAddr)
+	fmt.Println("Patch sent successfully.")
+	return nil
+}
 
+// sendPatchEmail sends one of the emails of PatchEmails.
+func sendPatchEmail(account *config.Account, to, cc string, rawPatch []byte) error {
 	// Inject the To and Cc headers from the CLI into the raw message so the
 	// delivered and sent copies actually contain the recipients. git
 	// format-patch --stdout does not emit To or Cc headers by default.
-	rawPatch = rewriteToHeader(rawPatch, *to)
-	rawPatch = rewriteCcHeader(rawPatch, *cc)
+	rawPatch = rewriteToHeader(rawPatch, to)
+	rawPatch = rewriteCcHeader(rawPatch, cc)
 
 	// Parse the patch to extract recipients
 	p, err := gitmail.ParsePatch(rawPatch)
@@ -102,25 +114,8 @@ func RunSendPatch(args []string) error {
 		return fmt.Errorf("failed to parse generated patch: %w", err)
 	}
 
-	// Collect all recipients (To + Cc from the patch + CLI cc override)
-	var recipients []string
-	recipients = append(recipients, splitEmailAddrs(p.Header.Get("To"))...)
-	recipients = append(recipients, splitEmailAddrs(p.Header.Get("Cc"))...)
-	if *cc != "" {
-		recipients = append(recipients, splitEmailAddrs(*cc)...)
-	}
-	// Add the --to recipient if not already in the list
-	toInList := false
-	for _, r := range recipients {
-		if strings.EqualFold(strings.TrimSpace(r), strings.TrimSpace(*to)) {
-			toInList = true
-			break
-		}
-	}
-	if !toInList {
-		recipients = append(recipients, *to)
-	}
-
+	// Collect all recipients from the To and Cc headers
+	recipients := slices.Concat(splitEmailAddrs(p.Header.Get("To")), splitEmailAddrs(p.Header.Get("Cc")))
 	if len(recipients) == 0 {
 		return fmt.Errorf("no recipients found")
 	}
@@ -137,62 +132,26 @@ func RunSendPatch(args []string) error {
 			log.Printf("Warning: patch sent, but could not copy to Sent folder: %v", err)
 		}
 	}
-
-	fmt.Println("Patch sent successfully.")
 	return nil
 }
 
-// overrideSubject replaces the Subject header in a raw patch email.
-func overrideSubject(raw []byte, subject string, version int) []byte {
-	lines := strings.Split(string(raw), "\r\n")
-	prefix := fmt.Sprintf("[PATCH v%d] ", version)
-	if version <= 1 {
-		prefix = "[PATCH] "
+// subjectHeader matches a Subject header from git, which folds long titles.
+var subjectHeader = regexp.MustCompile(`(?m)^Subject: (\[[^]\n]*\] )?.*(?:\n .*)*`)
+
+// overrideSubject replaces the title in the Subject header of a patch email
+// from git and keeps the "[PATCH v2]" before it.
+func overrideSubject(raw []byte, subject string) []byte {
+	header := subjectHeader.FindSubmatch(raw)
+	if header == nil {
+		return raw
 	}
-	newSubject := prefix + subject
-	for i, line := range lines {
-		if strings.HasPrefix(strings.ToLower(line), "subject:") {
-			lines[i] = "Subject: " + newSubject
-			break
-		}
-	}
-	return []byte(strings.Join(lines, "\r\n"))
+	title := strings.ReplaceAll(mime.QEncoding.Encode("utf-8", subject), "?= =?", "?=\n =?")
+	return bytes.Replace(raw, header[0], slices.Concat([]byte("Subject: "), header[1], []byte(title)), 1)
 }
 
-// splitEmailAddrs splits a comma-separated list of email addresses.
+// splitEmailAddrs splits a list of recipients (see address.Split).
 func splitEmailAddrs(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	var res []string
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			res = append(res, trimmed)
-		}
-	}
-	return res
-}
-
-// rewriteFromHeader replaces the From header in a raw RFC 5322 message with
-// the given name and email address. Handles both \r\n and \n line endings.
-func rewriteFromHeader(raw []byte, name, email string) []byte {
-	var newFrom string
-	if name != "" {
-		newFrom = "From: " + name + " <" + email + ">"
-	} else {
-		newFrom = "From: " + email
-	}
-	for _, sep := range []string{"\r\n", "\n"} {
-		lines := strings.Split(string(raw), sep)
-		for i, line := range lines {
-			if strings.HasPrefix(strings.ToLower(line), "from:") {
-				lines[i] = newFrom
-				return []byte(strings.Join(lines, sep))
-			}
-		}
-	}
-	return raw
+	return address.Split(s)
 }
 
 // rewriteToHeader replaces or inserts a To header in a raw RFC 5322 message.
@@ -200,7 +159,7 @@ func rewriteToHeader(raw []byte, to string) []byte {
 	if to == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "To", "To: "+to)
+	return rewriteHeader(raw, "To", strings.Join(splitEmailAddrs(to), ", "))
 }
 
 // rewriteCcHeader replaces or inserts a Cc header in a raw RFC 5322 message.
@@ -208,7 +167,7 @@ func rewriteCcHeader(raw []byte, cc string) []byte {
 	if cc == "" {
 		return raw
 	}
-	return rewriteHeader(raw, "Cc", "Cc: "+cc)
+	return rewriteHeader(raw, "Cc", strings.Join(splitEmailAddrs(cc), ", "))
 }
 
 // rewriteHeader replaces the first header matching name (case-insensitive) in
@@ -221,10 +180,14 @@ func rewriteHeader(raw []byte, name, value string) []byte {
 	if strings.Contains(s, "\r\n") {
 		sep = "\r\n"
 	}
+	value = strings.ReplaceAll(sender.FoldedHeader(name, value), "\r\n", sep)
 	lines := strings.Split(s, sep)
 
 	found := false
 	for i, line := range lines {
+		if line == "" {
+			break // the text may have such lines too
+		}
 		if strings.HasPrefix(strings.ToLower(line), lowerName+":") {
 			lines[i] = value
 			found = true
