@@ -464,11 +464,14 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 
 	case PreviewBodyFetchedMsg:
 		// Stale fetch or no preview active
-		if msg.UID != m.previewedUID {
+		if msg.UID != m.previewedUID || msg.AccountID != m.previewedAccountID {
 			return m, nil
 		}
 		if msg.Err != nil {
-			// Show error in preview pane
+			// The app shows the error; a preview that has arrived stays.
+			if m.previewPane == nil {
+				m.closeSplitPreview()
+			}
 			return m, nil
 		}
 		// Find email and create preview
