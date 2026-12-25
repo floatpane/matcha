@@ -428,12 +428,6 @@ func (a *Account) ResolvePassword() string {
 		return pwd
 	}
 
-	// In secure mode the password lives in the encrypted config, never the
-	// keyring, so there is nothing else to try.
-	if GetSessionKey() != nil {
-		return ""
-	}
-
 	pwd, err := keyring.Get(keyringServiceName, a.Email)
 	if err != nil {
 		log.Printf("matcha: keyring lookup for %s failed: %v", a.Email, err)
@@ -733,9 +727,12 @@ func LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseConfig(path, data, GetSessionKey() != nil)
+}
 
-	secureMode := GetSessionKey() != nil
-
+// parseConfig decodes the config file at path. In secure mode data holds the
+// passwords; otherwise they come from the keyring.
+func parseConfig(path string, data []byte, secureMode bool) (*Config, error) {
 	var config Config
 	var needsMigration bool
 
@@ -900,8 +897,6 @@ func LoadConfig() (*Config, error) {
 		case secureMode:
 			// In secure mode, passwords and PINs are stored in the encrypted config JSON
 			acc.Password = rawAcc.Password
-			acc.PGPPIN = rawAcc.PGPPIN
-			acc.SMTPPassword = rawAcc.SMTPPassword
 		case rawAcc.Password != "":
 			// Found a plain-text password! Move it to the OS Keyring.
 			if err := keyring.Set(keyringServiceName, rawAcc.Email, rawAcc.Password); err != nil {
@@ -916,7 +911,10 @@ func LoadConfig() (*Config, error) {
 			}
 		}
 
-		if !secureMode {
+		if secureMode {
+			acc.PGPPIN = rawAcc.PGPPIN
+			acc.SMTPPassword = rawAcc.SMTPPassword
+		} else {
 			// Load YubiKey PIN from keyring if using YubiKey
 			if acc.PGPKeySource == "yubikey" {
 				if pin, err := keyring.Get(keyringServiceName, acc.Email+":pgp-pin"); err == nil {
@@ -982,23 +980,25 @@ func (c *Config) AddAccount(account Account) {
 func (c *Config) RemoveAccount(id string) bool {
 	for i, acc := range c.Accounts {
 		if acc.ID == id {
-			// Delete password from OS Keyring when account is removed. A
-			// missing entry is expected and not worth logging (keyring.Get is
-			// what we rely on elsewhere to detect that), but any other error
-			// means we failed to clean up a still-reachable secret.
-			if err := keyring.Delete(keyringServiceName, acc.Email); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-				log.Printf("matcha: failed to delete password for %s from keyring: %v", acc.Email, err)
-			}
-			// Delete PGP PIN from OS Keyring if present
-			if err := keyring.Delete(keyringServiceName, acc.Email+":pgp-pin"); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-				log.Printf("matcha: failed to delete PGP PIN for %s from keyring: %v", acc.Email, err)
-			}
+			deleteSecret(acc.Email)
+			deleteSecret(acc.Email + ":smtp-password")
+			deleteSecret(acc.Email + ":pgp-pin")
 
 			c.Accounts = append(c.Accounts[:i], c.Accounts[i+1:]...)
 			return true
 		}
 	}
 	return false
+}
+
+// deleteSecret deletes an entry from the OS keyring. A missing entry is
+// expected and not worth logging (keyring.Get is what we rely on elsewhere to
+// detect that), but any other error means we failed to clean up a
+// still-reachable secret.
+func deleteSecret(key string) {
+	if err := keyring.Delete(keyringServiceName, key); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		log.Printf("matcha: failed to delete %s from keyring: %v", key, err)
+	}
 }
 
 // GetAccountByID returns an account by its ID.
