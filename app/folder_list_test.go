@@ -19,7 +19,11 @@ func newTwoAccountInbox(t *testing.T, cached map[string][]string) *Model {
 	t.Helper()
 	useFreshHome(t)
 	for account, folders := range cached {
-		if err := config.SaveAccountFolders(account, folders, map[string]int{"INBOX": 2, "Receipts": 1}); err != nil {
+		unread := map[string]int{"INBOX": 2}
+		if slices.Contains(folders, "Receipts") {
+			unread["Receipts"] = 1
+		}
+		if err := config.SaveAccountFolders(account, folders, unread); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,7 +78,12 @@ func TestFailedFolderFetchKeepsTheKnownFolders(t *testing.T) {
 			if got := m.folderInbox.GetFolders(); !slices.Equal(got, tc.folders) {
 				t.Errorf("the sidebar lists %q, want %q", got, tc.folders)
 			}
-			unread := m.folderInbox.GetUnreadCountsCopy()
+			unread := make(map[string]int)
+			for _, counts := range m.store.Unread {
+				for folder, n := range counts {
+					unread[folder] += n
+				}
+			}
 			maps.DeleteFunc(unread, func(_ string, n int) bool { return n == 0 })
 			if !maps.Equal(unread, tc.unread) {
 				t.Errorf("unread counts are %v, want %v", unread, tc.unread)

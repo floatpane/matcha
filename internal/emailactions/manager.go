@@ -31,19 +31,8 @@ type FolderInboxView interface {
 	SetEmails(emails []fetcher.Email, accounts []config.Account)
 	RemoveEmails(folder string, uids []uint32, accountID string)
 	RestoreHits(uids []uint32, accountID string)
-	IncrementUnreadCount(folder string)
-	DecrementUnreadCount(folder string)
 	GetFolders() []string
-	GetUnreadCountsCopy() map[string]int
 	GetCurrentFolder() string
-}
-
-// adjustCachedUnread persists a per-account unread delta in the background.
-// It is a variable so tests can observe it without touching the disk.
-var adjustCachedUnread = func(accountID, folder string, delta int) {
-	go func() {
-		_ = config.AdjustCachedUnread(accountID, folder, delta)
-	}()
 }
 
 // heldTimeout is how long after its server call finished an action keeps
@@ -64,7 +53,7 @@ const maxAttempts = 3
 // moment it is taken until a fetch shows the server caught up.
 type heldAction struct {
 	*emailstore.PendingAction
-	unread   int       // unread emails it took off the folder's counter
+	unread   int       // unread emails it took off the folder's list
 	attempts int       // server calls that did not reach the mail server
 	waiting  time.Time // since when it waits to be tried again, zero if it does not
 	doneAt   time.Time // zero until the server call has finished
@@ -97,11 +86,33 @@ func NewManager(deps Dependencies, store *emailstore.Store, folderInbox FolderIn
 	}
 }
 
-// hold starts keeping the emails of pa out of fetched folder lists. unread
-// is the number of unread emails the action took off the folder's counter.
-func (m *Manager) hold(pa *emailstore.PendingAction, unread int) *emailstore.PendingAction {
-	m.held[pa.JobID] = &heldAction{PendingAction: pa, unread: unread}
+// hold starts keeping the emails of pa out of fetched folder lists, and counts
+// the unread ones in the folder a move takes them to.
+func (m *Manager) hold(pa *emailstore.PendingAction) *emailstore.PendingAction {
+	h := &heldAction{PendingAction: pa, unread: emailstore.CountUnread(pa.Emails)[pa.AccountID]}
+	m.held[pa.JobID] = h
+	if pa.Kind == actionKindMove {
+		m.store.AddUnread(pa.AccountID, pa.DestFolder, h.unread)
+	}
 	return pa
+}
+
+// HeldUnread returns how many unread emails held actions take out of an
+// account's folder and bring into it that the mail server did not know of when
+// it was asked: before they were done.
+func (m *Manager) HeldUnread(accountID, folder string, asked time.Time) (leaving, arriving int) {
+	for _, h := range m.held {
+		if h.AccountID != accountID || (!h.doneAt.IsZero() && asked.After(h.doneAt)) {
+			continue
+		}
+		if h.FolderName == folder {
+			leaving += h.unread
+		}
+		if h.DestFolder == folder {
+			arriving += h.unread
+		}
+	}
+	return leaving, arriving
 }
 
 // ActionDone settles the held action a finished server call belongs to. After
@@ -288,39 +299,25 @@ func (m *Manager) RestoreWaiting() bool {
 
 // restore puts the emails of an action back where take took them from.
 func (m *Manager) restore(pa *emailstore.PendingAction) {
-	h := m.held[pa.JobID]
+	if h := m.held[pa.JobID]; h != nil && pa.Kind == actionKindMove {
+		m.store.AddUnread(pa.AccountID, pa.DestFolder, -h.unread)
+	}
 	delete(m.held, pa.JobID)
-
-	// Only the action's own emails go back, into the list as it is now: a
-	// fetch may have changed the rest of it meanwhile.
-	list := slices.Concat(m.store.FolderEmails[pa.FolderName], pa.Emails)
-	emailstore.SortNewestFirst(list)
 
 	// The folder's own list is always restored. store.Emails/EmailsByAcct and
 	// the visible list mirror the folder currently shown, so they are only
 	// rebuilt from it when that folder is on screen: the action may have
 	// been handled while another folder was shown, and restoring the mirrors
 	// after a folder switch put INBOX's emails under, e.g., Archive.
-	stillInFolder := m.shows(pa.FolderName)
-	if stillInFolder {
-		m.store.SetFolder(pa.FolderName, list)
-	} else {
-		m.store.FolderEmails[pa.FolderName] = list
+	list := m.store.RestoreFolderEmails(pa.FolderName, pa.AccountID, pa.Emails)
+	if !m.shows(pa.FolderName) {
+		return
 	}
-
+	m.store.SetFolder(pa.FolderName, list)
 	if m.folderInbox != nil {
-		if stillInFolder {
-			m.folderInbox.RestoreHits(pa.UIDs, pa.AccountID)
-			m.folderInbox.SetEmails(list, m.deps.Config.Accounts)
-		}
-		if h != nil && h.unread > 0 {
-			for range h.unread {
-				m.folderInbox.IncrementUnreadCount(pa.FolderName)
-			}
-			adjustCachedUnread(pa.AccountID, pa.FolderName, h.unread)
-		}
+		m.folderInbox.RestoreHits(pa.UIDs, pa.AccountID)
+		m.folderInbox.SetEmails(list, m.deps.Config.Accounts)
 	}
-	emailstore.SaveFolderEmailsAsync(pa.FolderName, list)
 }
 
 func (m *Manager) OnGracePeriodExpired(msg tui.ActionGracePeriodExpiredMsg) tea.Cmd {
@@ -354,8 +351,6 @@ func (m *Manager) take(folderName, accountID string, uids []uint32) []fetcher.Em
 }
 
 func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string) (*emailstore.PendingAction, string) {
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
-
 	pa := emailstore.NewPendingAction(
 		actionKindDelete,
 		msg.AccountID,
@@ -366,12 +361,10 @@ func (m *Manager) HandleDeleteEmailMsg(msg tui.DeleteEmailMsg, folderName string
 		m.take(folderName, msg.AccountID, []uint32{msg.UID}),
 	)
 	notice := fmt.Sprintf("Email deleted (%s to undo)", config.Keybinds.Composer.UndoSend)
-	return m.hold(pa, unread), notice
+	return m.hold(pa), notice
 }
 
 func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName string) (*emailstore.PendingAction, string) {
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, []uint32{msg.UID})
-
 	pa := emailstore.NewPendingAction(
 		actionKindArchive,
 		msg.AccountID,
@@ -382,7 +375,7 @@ func (m *Manager) HandleArchiveEmailMsg(msg tui.ArchiveEmailMsg, folderName stri
 		m.take(folderName, msg.AccountID, []uint32{msg.UID}),
 	)
 	notice := fmt.Sprintf("Email archived (%s to undo)", config.Keybinds.Composer.UndoSend)
-	return m.hold(pa, unread), notice
+	return m.hold(pa), notice
 }
 
 func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName string) (*emailstore.PendingAction, string) {
@@ -396,12 +389,10 @@ func (m *Manager) HandleMoveEmailMsg(msg tui.MoveEmailToFolderMsg, folderName st
 		m.take(folderName, msg.AccountID, []uint32{msg.UID}),
 	)
 	notice := fmt.Sprintf("Email moved to %s (%s to undo)", msg.DestFolder, config.Keybinds.Composer.UndoSend)
-	return m.hold(pa, 0), notice
+	return m.hold(pa), notice
 }
 
 func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
-
 	pa := emailstore.NewPendingAction(
 		actionKindDelete,
 		msg.AccountID,
@@ -415,12 +406,10 @@ func (m *Manager) HandleBatchDeleteEmailsMsg(msg tui.BatchDeleteEmailsMsg, folde
 	if len(msg.UIDs) == 1 {
 		notice = fmt.Sprintf("Email deleted (%s to undo)", config.Keybinds.Composer.UndoSend)
 	}
-	return m.hold(pa, unread), notice
+	return m.hold(pa), notice
 }
 
 func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
-	unread := m.decrementFolderUnreadForRemoved(folderName, msg.AccountID, msg.UIDs)
-
 	pa := emailstore.NewPendingAction(
 		actionKindArchive,
 		msg.AccountID,
@@ -434,7 +423,7 @@ func (m *Manager) HandleBatchArchiveEmailsMsg(msg tui.BatchArchiveEmailsMsg, fol
 	if len(msg.UIDs) == 1 {
 		notice = fmt.Sprintf("Email archived (%s to undo)", config.Keybinds.Composer.UndoSend)
 	}
-	return m.hold(pa, unread), notice
+	return m.hold(pa), notice
 }
 
 func (m *Manager) HandleBatchMoveEmailsMsg(msg tui.BatchMoveEmailsMsg, folderName string) (*emailstore.PendingAction, string) {
@@ -451,7 +440,7 @@ func (m *Manager) HandleBatchMoveEmailsMsg(msg tui.BatchMoveEmailsMsg, folderNam
 	if len(msg.UIDs) == 1 {
 		notice = fmt.Sprintf("Email moved to %s (%s to undo)", msg.DestFolder, config.Keybinds.Composer.UndoSend)
 	}
-	return m.hold(pa, 0), notice
+	return m.hold(pa), notice
 }
 
 func (m *Manager) BatchDeleteEmailsCmd(jobID string, uids []uint32, accountID, folderName string, mailbox tui.MailboxKind, count int) tea.Cmd {
@@ -551,40 +540,6 @@ func (m *Manager) BatchMoveEmailsCmd(jobID string, uids []uint32, accountID, sou
 			Err:          err,
 		}
 	}
-}
-
-// decrementFolderUnreadForRemoved takes the unread emails among uids off the
-// folder's counter and returns how many there were.
-func (m *Manager) decrementFolderUnreadForRemoved(folderName, accountID string, uids []uint32) int {
-	if m.folderInbox == nil || len(uids) == 0 || m.store == nil {
-		return 0
-	}
-
-	emails, ok := m.store.FolderEmails[folderName]
-	if !ok {
-		return 0
-	}
-
-	decremented := 0
-	for _, uid := range uids {
-		for _, e := range emails {
-			if e.UID == uid && e.AccountID == accountID {
-				if !e.IsRead {
-					m.folderInbox.DecrementUnreadCount(folderName)
-					decremented++
-				}
-				break
-			}
-		}
-	}
-
-	// Persist only this account's delta. Saving the folder inbox's merged
-	// folder list and summed counts as this account's cache entry inflated the
-	// unread counts on the next start (they are summed across accounts).
-	if decremented > 0 {
-		adjustCachedUnread(accountID, folderName, -decremented)
-	}
-	return decremented
 }
 
 func (m *Manager) SetFolderInbox(folderInbox FolderInboxView) {

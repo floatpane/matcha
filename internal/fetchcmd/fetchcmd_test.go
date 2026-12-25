@@ -134,18 +134,18 @@ func TestFetchFolderEmailsSkipsAccountsWithoutFolder(t *testing.T) {
 	}
 }
 
-func TestMergeFoldersSumsUnread(t *testing.T) {
+func TestMergeFoldersNamesEachFolderOnce(t *testing.T) {
 	accounts := testConfig("a", "b").Accounts
 	merged := MergeFolders(accounts, map[string][]fetcher.Folder{
-		"a": {{Name: "INBOX", Unread: 3}, {Name: "Work", Unread: 1}},
-		"b": {{Name: "INBOX", Unread: 4}},
+		"a": {{Name: "INBOX"}, {Name: "Work"}},
+		"b": {{Name: "INBOX"}, {Name: "Family"}},
 	})
-	got := map[string]uint32{}
-	for _, f := range merged {
-		got[f.Name] = f.Unread
+	names := make([]string, len(merged))
+	for i, f := range merged {
+		names[i] = f.Name
 	}
-	if len(merged) != 2 || got["INBOX"] != 7 || got["Work"] != 1 {
-		t.Fatalf("MergeFolders = %+v", merged)
+	if want := []string{"INBOX", "Work", "Family"}; !slices.Equal(names, want) {
+		t.Fatalf("MergeFolders lists %q, want %q", names, want)
 	}
 }
 

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -31,7 +30,7 @@ type FolderInbox struct {
 	folders         []string
 	allFolders      []string
 	accountFolders  map[string][]string
-	unread          map[string]int
+	unread          map[string]map[string]int // by account and folder, see SetUnreadCounts
 	activeFolderIdx int
 	currentFolder   string
 	inbox           *Inbox
@@ -133,15 +132,6 @@ func (m *FolderInbox) GetPreviewedUID() uint32 {
 // in the split preview pane, or "" when no preview is open.
 func (m *FolderInbox) GetPreviewedAccountID() string {
 	return m.previewedAccountID
-}
-
-func (m *FolderInbox) GetUnreadCountsCopy() map[string]int {
-	if m.unread == nil {
-		return make(map[string]int)
-	}
-	result := make(map[string]int)
-	maps.Copy(result, m.unread)
-	return result
 }
 
 // sortFolders sorts folder names with INBOX always first, then alphabetically.
@@ -883,26 +873,24 @@ func (m *FolderInbox) showFolders() {
 	m.ensureActiveFolderVisible()
 }
 
-func (m *FolderInbox) SetUnreadCounts(counts map[string]int) {
+// SetUnreadCounts sets the numbers of unread emails, by account and folder. The
+// sidebar draws them as they are at that moment: the caller goes on changing
+// the map.
+func (m *FolderInbox) SetUnreadCounts(counts map[string]map[string]int) {
 	m.unread = counts
 }
 
-func (m *FolderInbox) DecrementUnreadCount(folder string) {
-	if m.unread == nil {
-		return
+// unreadIn returns the number of unread emails in a folder: the selected
+// account's, or those of all accounts on the ALL tab.
+func (m *FolderInbox) unreadIn(folder string) int {
+	if accountID := m.inbox.currentAccountID; accountID != "" {
+		return m.unread[accountID][folder]
 	}
-	if m.unread[folder] > 0 {
-		m.unread[folder]--
+	total := 0
+	for _, account := range m.accounts {
+		total += m.unread[account.ID][folder]
 	}
-}
-
-// IncrementUnreadCount increases the unread counter for a folder. It is used to
-// restore the counter when a delete/archive action is undone.
-func (m *FolderInbox) IncrementUnreadCount(folder string) {
-	if m.unread == nil {
-		m.unread = make(map[string]int)
-	}
-	m.unread[folder]++
+	return total
 }
 
 // SetEmails updates the inbox emails.
