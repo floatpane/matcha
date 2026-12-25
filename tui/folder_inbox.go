@@ -267,14 +267,16 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		}
 		return m, nil
 	}
-	// If move overlay is active, handle its input
-	if m.movingEmail {
-		return m.updateMoveOverlay(msg)
-	}
-
-	// If jump-to-folder overlay is active, handle its input
-	if m.jumpingToFolder {
-		return m.updateJumpOverlay(msg)
+	// An open overlay takes what the user types, pastes and clicks. The rest,
+	// such as a new size or mail that arrives, is for the screen under it.
+	switch msg.(type) {
+	case tea.KeyMsg, tea.PasteMsg, tea.MouseMsg:
+		if m.movingEmail {
+			return m.updateMoveOverlay(msg)
+		}
+		if m.jumpingToFolder {
+			return m.updateJumpOverlay(msg)
+		}
 	}
 
 	switch msg := msg.(type) {
@@ -341,7 +343,7 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 			return m, m.switchFolder()
 		case kb.Global.Cancel:
 			// Close split preview if open
-			if m.previewPane != nil {
+			if m.hasSplit() {
 				m.closeSplitPreview()
 				return m, nil
 			}
@@ -400,6 +402,7 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 
 	case JumpToFolderMsg:
 		// Start jump-to-folder flow from command palette
+		m.movingEmail = false
 		m.jumpingToFolder = true
 		m.clearHover()
 		m.jumpTargetIdx = 0
@@ -936,14 +939,15 @@ func (m *FolderInbox) RemoveEmail(uid uint32, accountID string) {
 // footerContext is what the folder screen adds to the inbox's footer (see
 // inboxFooterContext): the next-folder key while the sidebar shows more
 // than one folder, the pane keys while a split preview is open (its focus
-// keys and the cancel key act only once the preview has arrived), and no
-// keys at all while the move or jump overlay lists its own.
+// keys act only once the preview has arrived), and no keys at all while the
+// move or jump overlay lists its own.
 func (m *FolderInbox) footerContext() inboxFooterContext {
 	preview := m.previewPane != nil
 	return inboxFooterContext{
 		folders:        m.effectiveSidebarWidth() > 0 && len(m.folders) > 1,
 		preview:        preview,
 		previewFocused: preview && m.focusedPane == FocusPreview,
+		split:          m.hasSplit(),
 		overlay:        m.movingEmail || m.jumpingToFolder,
 	}
 }
@@ -976,6 +980,12 @@ func (r paneRect) contains(x, y int) bool {
 // hasSplit reports whether the split preview (or its loading placeholder) is shown.
 func (m *FolderInbox) hasSplit() bool {
 	return m.previewPane != nil || m.previewedUID != 0
+}
+
+// CancelCloses reports whether the cancel key closes or ends something on the
+// mail screen, rather than leave it.
+func (m *FolderInbox) CancelCloses() bool {
+	return m.movingEmail || m.jumpingToFolder || m.hasSplit() || m.inbox.CancelCloses()
 }
 
 // contentRect is the area right of the sidebar.
