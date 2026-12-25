@@ -91,6 +91,12 @@ type sendFinishedMsg struct {
 	result tea.Msg
 }
 
+// sendInFlight is an email being sent.
+type sendInFlight struct {
+	screen tea.Model // where it was sent from
+	send   tea.Cmd   // sends it once, however often it is called
+}
+
 // undoFailedMsg reports that the mail service could not cancel the email
 // being undone, which usually means it was already sent.
 type undoFailedMsg struct{}
@@ -212,15 +218,18 @@ type Model struct {
 	// saved with no service to tell. The next daemon connection reloads them.
 	daemonMayBeStale bool
 
-	// sendsInFlight holds, by send id, the screen that each email whose send
-	// command has not reported back yet was sent from.
-	sendsInFlight map[uint64]tea.Model
+	// sendsInFlight holds, by send id, the emails whose send command has not
+	// reported back yet.
+	sendsInFlight map[uint64]sendInFlight
 	nextSendID    uint64
 	// quitAfterSend is set when the user quit while emails were in flight;
 	// the program quits as soon as they have been handed off. quitWaitGen
 	// tells the wait's timer from those of earlier, abandoned waits.
 	quitAfterSend bool
 	quitWaitGen   int
+	// quitNow is set when the user did not want to wait for that, nor for
+	// removals.
+	quitNow bool
 
 	// Track body fetch retries to prevent infinite loops
 	pendingBodyFetchUID   uint32
@@ -1512,10 +1521,11 @@ func (m *Model) trackSend(screen tea.Model, sendCmd tea.Cmd) tea.Cmd {
 	m.nextSendID++
 	id := m.nextSendID
 	if m.sendsInFlight == nil {
-		m.sendsInFlight = make(map[uint64]tea.Model)
+		m.sendsInFlight = make(map[uint64]sendInFlight)
 	}
-	m.sendsInFlight[id] = screen
-	return func() tea.Msg { return sendFinishedMsg{id: id, result: sendCmd()} }
+	once := sync.OnceValue(sendCmd)
+	m.sendsInFlight[id] = sendInFlight{screen: screen, send: once}
+	return func() tea.Msg { return sendFinishedMsg{id: id, result: once()} }
 }
 
 // sendFailed says why an email did not go out and brings the screen it was
@@ -1540,45 +1550,86 @@ func (m *Model) sendFailed(screen tea.Model, failed tui.EmailResultMsg) tea.Cmd 
 // service: closing it then would lose them, so the quit waits for them (up
 // to quitSendWait). Asking again quits at once and keeps them as drafts.
 func (m *Model) requestQuit() tea.Cmd {
-	if m.quitting {
-		// Asked again while quitting (a pending delete/archive/move may be
-		// stuck talking to the server): exit now, keeping what is being
-		// written (draft ids are stable, so this updates the same draft).
+	if m.quitting || m.quitAfterSend {
+		// Asked again while quitting (a server may not answer): exit now,
+		// keeping what is being written or sent (draft ids are stable, so this
+		// updates the same drafts).
+		m.quitNow = true
+		m.saveUnsentDrafts()
 		m.saveDrafts()
 		return m.quitCmd()
 	}
-	if len(m.sendsInFlight) > 0 && !m.quitAfterSend {
+	if len(m.sendsInFlight) > 0 {
 		m.quitAfterSend = true
 		m.quitWaitGen++
 		gen := m.quitWaitGen
 		m.palette.Close()
 		m.sendNotice = "Finishing sending before quitting… (ctrl+c again to quit now)"
-		return tea.Tick(quitSendWait, func(time.Time) tea.Msg { return quitWaitExpiredMsg{gen: gen} })
+		// A removal in its undo window starts right away: asking again would
+		// quit without it.
+		return tea.Batch(m.batchActionCmd(), tea.Tick(quitSendWait, func(time.Time) tea.Msg { return quitWaitExpiredMsg{gen: gen} }))
 	}
-	m.saveUnsentDrafts()
 	return m.quit()
 }
 
 // saveUnsentDrafts keeps emails that are still in flight as drafts.
 func (m *Model) saveUnsentDrafts() {
-	for id, screen := range m.sendsInFlight {
-		_ = m.saveDraft(screen)
+	for id, email := range m.sendsInFlight {
+		_ = m.saveDraft(email.screen)
 		delete(m.sendsInFlight, id)
 	}
 }
 
-// quit saves the message being written, commits a delete/archive/move that is
-// still in its undo window or waits for the mail server, shuts the mail service
-// down and quits.
+// quit saves the message being written and quits once the removals that are not
+// done have ended. The mail service stays open for them: closing it would make
+// those still to start wait for those under way.
 func (m *Model) quit() tea.Cmd {
 	m.saveDrafts()
-	flush := m.actionManager.Flush()
-	m.shutdownService()
-	if flush != nil {
+	removals := tea.Batch(m.actionManager.Flush()...)
+	if removals != nil {
 		m.actionManager.ActionNotice = "Finishing removals before quitting… (ctrl+c again to quit now)"
-		return tea.Sequence(flush, m.quitCmd())
 	}
-	return m.quitCmd()
+	return tea.Sequence(removals, m.quitCmd())
+}
+
+// finishWait bounds how long Finish waits for the mail server. It is a
+// variable so tests can shorten it.
+var finishWait = 5 * time.Second
+
+// Finish completes what the user started. Call it once the program has ended,
+// whatever ended it: a quit, a signal, the terminal closing or a crash. It
+// saves the email being written and, unless the user asked to quit now, waits
+// for the removals that are not done and for the emails being sent. It writes
+// nothing to the terminal, which may be gone.
+func (m *Model) Finish() {
+	m.saveDrafts()
+	if m.quitNow {
+		return
+	}
+	calls := m.actionManager.Flush()
+	for _, email := range m.sendsInFlight {
+		calls = append(calls, email.send)
+	}
+
+	var running sync.WaitGroup
+	for _, call := range calls {
+		running.Go(func() {
+			defer func() { _ = recover() }() // the crash that ended the program
+			if done, ok := call().(tui.BatchEmailActionDoneMsg); ok && done.Err != nil {
+				log.Printf("Batch %s failed: %v", done.Action, done.Err)
+			}
+		})
+	}
+	finished := make(chan struct{})
+	go func() {
+		running.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(finishWait):
+		log.Print("quit before the mail server had answered")
+	}
 }
 
 // viewChanged reports whether the active view is a different model. Views
@@ -1621,8 +1672,8 @@ func selfRouted(msg tea.Msg) bool {
 // started last, so the others ignore it.
 func (m *Model) updateParkedViews(msg tea.Msg) tea.Cmd {
 	parked := []tea.Model{m.previousModel, m.sentFrom}
-	for _, screen := range m.sendsInFlight {
-		parked = append(parked, screen)
+	for _, email := range m.sendsInFlight {
+		parked = append(parked, email.screen)
 	}
 	if m.folderInbox != nil && viewChanged(m.folderInbox, m.previousModel) {
 		parked = append(parked, m.folderInbox)
@@ -3154,7 +3205,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, tea.Batch(m.current.Init(), serviceCmd, m.trackSend(screen, sendCmd))
 
 	case sendFinishedMsg:
-		screen := m.sendsInFlight[msg.id]
+		screen := m.sendsInFlight[msg.id].screen
 		delete(m.sendsInFlight, msg.id)
 		if failed, ok := msg.result.(tui.EmailResultMsg); ok {
 			m.quitAfterSend = false // stay to show why it failed
