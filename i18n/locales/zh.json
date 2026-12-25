@@ -304,6 +304,7 @@
       "hide_tips": "隐藏上下文提示",
       "disable_notifications": "禁用通知",
       "silent_notifications": "静音通知",
+      "auto_fetch": "空闲时自动收取邮件",
       "disable_daemon": "后台守护进程",
       "enable_split_pane": "分屏视图",
       "split_pane_orientation": "分屏方向",

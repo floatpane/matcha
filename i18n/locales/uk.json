@@ -313,6 +313,7 @@
       "hide_tips": "Приховати контекстні підказки",
       "disable_notifications": "Вимкнути сповіщення",
       "silent_notifications": "Сповіщення без звуку",
+      "auto_fetch": "Отримувати пошту під час бездіяльності",
       "disable_daemon": "Фонова служба",
       "enable_split_pane": "Розділений вигляд",
       "split_pane_orientation": "Орієнтація розділеного вигляду",

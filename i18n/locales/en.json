@@ -308,6 +308,7 @@
       "hide_tips": "Hide Contextual Tips",
       "disable_notifications": "Disable Notifications",
       "silent_notifications": "Silent Notifications",
+      "auto_fetch": "Fetch Mail When Idle",
       "disable_daemon": "Background Daemon",
       "enable_split_pane": "Split Pane View",
       "split_pane_orientation": "Split Pane Orientation",
