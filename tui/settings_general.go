@@ -44,7 +44,7 @@ func (m *Settings) buildGeneralOptions() []generalOption {
 		boolOption("settings_general.show_original_on_reply", m.cfg.ShowOriginalOnReply, "Show the original email alongside the composer when replying."),
 		boolOption("settings_general.show_cc_bcc_by_default", m.cfg.ShowCcBccByDefault, "Show CC/BCC fields by default when composing new emails."),
 		boolOption("settings_general.suggest_contacts_from_all_accounts", m.cfg.SuggestContactsFromAllAccounts, "Suggest contacts from all accounts when composing. Off keeps each account separate."),
-		boolOption("settings_general.silent_notifications", m.cfg.SilentNotifications, "Show desktop notifications without a sound."),
+		boolOption("settings_general.silent_notifications", m.cfg.SilentNotifications, "Show new-mail notifications without a sound."),
 	}
 
 	return opts
