@@ -29,7 +29,7 @@ type defaultFlagCmdBuilder struct{}
 
 func (defaultFlagCmdBuilder) MarkEmailAsReadCmd(account *config.Account, uid uint32, accountID string, folderName string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 		defer cancel()
 		err := fetcher.MarkEmailsAsReadInMailbox(ctx, account, folderName, []uint32{uid})
 		return tui.EmailMarkedReadMsg{UID: uid, AccountID: accountID, Err: err}
@@ -38,7 +38,7 @@ func (defaultFlagCmdBuilder) MarkEmailAsReadCmd(account *config.Account, uid uin
 
 func (defaultFlagCmdBuilder) MarkEmailAsUnreadCmd(account *config.Account, uid uint32, accountID string, folderName string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), httpclient.IMAPBatchActionTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), httpclient.MailActionTimeout)
 		defer cancel()
 		err := fetcher.MarkEmailsAsUnreadInMailbox(ctx, account, folderName, []uint32{uid})
 		return tui.EmailMarkedUnreadMsg{UID: uid, AccountID: accountID, Err: err}
