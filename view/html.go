@@ -461,8 +461,8 @@ func expandImageRowPlaceholders(text string) string {
 }
 
 type InlineImage struct {
-	CID    string
-	Base64 string
+	CID  string
+	Data []byte
 }
 
 // ImagePlacement describes an inline image that is painted out-of-band
@@ -528,6 +528,10 @@ type RenderOptions struct {
 	// Bounds limits inline images, in cells. Zero values derive limits from
 	// the terminal size; views should pass their own viewport size.
 	Bounds ImageBounds
+	// Drawn, if set, keeps the render from decoding embedded images, which
+	// takes long: it draws those that this earlier render of the same email
+	// has and leaves room for the others (see RenderedBody.ImagesMissing).
+	Drawn *RenderedBody
 }
 
 // RenderedBody is a processed email body that still carries image markers.
@@ -536,6 +540,11 @@ type RenderOptions struct {
 type RenderedBody struct {
 	Text   string
 	images map[int]*preparedImage
+	// embedded holds the embedded images by their source, nil for one that
+	// cannot be drawn. ImagesMissing is set when RenderOptions.Drawn lacked
+	// some in the size they have here: a render without it draws them.
+	embedded      map[string]*preparedImage
+	ImagesMissing bool
 	// RemoteImages counts the distinct remote images the body refers to;
 	// FailedRemoteImages lists the URLs of those a render with
 	// AllowRemoteImages could not show.
@@ -551,16 +560,16 @@ func (r *RenderedBody) HasImages() bool {
 // RenderBody renders rawBody to styled terminal text, keeping image markers
 // in place. See RenderedBody.Finalize.
 func RenderBody(rawBody, mimeType string, inline []InlineImage, h1Style, h2Style, bodyStyle lipgloss.Style, opts RenderOptions) (*RenderedBody, error) {
-	inlineMap := make(map[string]string, len(inline))
+	inlineMap := make(map[string][]byte, len(inline))
 	for _, img := range inline {
 		cid := strings.TrimSpace(img.CID)
 		cid = strings.TrimPrefix(cid, "<")
 		cid = strings.TrimSuffix(cid, ">")
 		cid = strings.TrimPrefix(cid, "cid:")
-		if cid == "" || img.Base64 == "" {
+		if cid == "" || len(img.Data) == 0 {
 			continue
 		}
-		inlineMap[cid] = img.Base64
+		inlineMap[cid] = img.Data
 	}
 	return processBody(rawBody, mimeType, inlineMap, h1Style, h2Style, bodyStyle, opts)
 }
@@ -617,12 +626,15 @@ func (r *RenderedBody) Finalize(text string) (string, []ImagePlacement) {
 				PixelH:   img.pixelH,
 			})
 		case ImageProtocolNone:
+			if img.data != "" {
+				lines[i] = img.data
+			}
 		}
 	}
 	return strings.Join(lines, "\n"), placements
 }
 
-func processBody(rawBody, mimeType string, inline map[string]string, h1Style, h2Style, bodyStyle lipgloss.Style, opts RenderOptions) (*RenderedBody, error) {
+func processBody(rawBody, mimeType string, inline map[string][]byte, h1Style, h2Style, bodyStyle lipgloss.Style, opts RenderOptions) (*RenderedBody, error) {
 	// Bodies arrive already transfer-decoded: the IMAP fetcher decodes each
 	// part per its BODYSTRUCTURE encoding, go-message decodes Maildir, POP3
 	// and raw messages, and JMAP returns decoded text. Decoding
@@ -642,7 +654,7 @@ func processBody(rawBody, mimeType string, inline map[string]string, h1Style, h2
 	}
 	htmlBody = htmlSanitizer.SanitizeBytes(htmlBody)
 
-	result, images, remote, err := renderHTMLToText(htmlBody, inline, h1Style, h2Style, opts)
+	rendered, err := renderHTMLToText(htmlBody, inline, h1Style, h2Style, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -652,21 +664,16 @@ func processBody(rawBody, mimeType string, inline map[string]string, h1Style, h2
 	// c11de45, every body went through markdownToHTML first, which happened to
 	// keep these alive. Retry through the markdown pre-pass when the direct
 	// HTML path produces nothing.
-	if directHTML && strings.TrimSpace(result) == "" {
+	if directHTML && strings.TrimSpace(rendered.Text) == "" {
 		fallbackHTML := htmlSanitizer.SanitizeBytes(markdownToHTML([]byte(decodedBody)))
-		result, images, remote, err = renderHTMLToText(fallbackHTML, inline, h1Style, h2Style, opts)
+		rendered, err = renderHTMLToText(fallbackHTML, inline, h1Style, h2Style, opts)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	result = styleQuotedReplies(result)
-	return &RenderedBody{
-		Text:               bodyStyle.Render(result),
-		images:             images,
-		RemoteImages:       remote.requested,
-		FailedRemoteImages: remote.failedURLs(),
-	}, nil
+	rendered.Text = bodyStyle.Render(styleQuotedReplies(rendered.Text))
+	return rendered, nil
 }
 
 // imageMarkerPrefix starts the marker line that records where an inline
@@ -741,16 +748,16 @@ func loadRemoteImages(elements []clib.HTMLElement, skip map[string]bool) remoteI
 	return set
 }
 
-func renderHTMLToText(htmlBody []byte, inline map[string]string, h1Style, h2Style lipgloss.Style, opts RenderOptions) (string, map[int]*preparedImage, remoteImageSet, error) {
+func renderHTMLToText(htmlBody []byte, inline map[string][]byte, h1Style, h2Style lipgloss.Style, opts RenderOptions) (*RenderedBody, error) {
 	// Parse HTML into structured elements using C parser.
 	elements, ok := clib.HTMLToElements(string(htmlBody))
 	if !ok {
-		return "", nil, remoteImageSet{}, fmt.Errorf("could not parse email body")
+		return nil, fmt.Errorf("could not parse email body")
 	}
 
 	// Process elements: apply styles and collect image markers.
 	var text strings.Builder
-	images := make(map[int]*preparedImage)
+	rendered := &RenderedBody{images: make(map[int]*preparedImage), embedded: make(map[string]*preparedImage)}
 	protocol := ImageProtocolNone
 	if !opts.DisableImages {
 		protocol = ActiveImageProtocol()
@@ -801,7 +808,7 @@ func renderHTMLToText(htmlBody []byte, inline map[string]string, h1Style, h2Styl
 			}
 
 		case clib.HElemImage:
-			renderImageElement(&text, images, elem, inline, &remote, protocol, opts)
+			renderImageElement(&text, rendered, elem, inline, &remote, protocol, opts)
 
 		case clib.HElemTable:
 			headerRows := 0
@@ -845,45 +852,40 @@ func renderHTMLToText(htmlBody []byte, inline map[string]string, h1Style, h2Styl
 	result = re.ReplaceAllString(result, "\n\n")
 
 	// Now expand the image row placeholders to actual newlines
-	result = expandImageRowPlaceholders(result)
-
-	return result, images, remote, nil
+	rendered.Text = expandImageRowPlaceholders(result)
+	rendered.RemoteImages, rendered.FailedRemoteImages = remote.requested, remote.failedURLs()
+	return rendered, nil
 }
 
-func renderImageElement(text *strings.Builder, images map[int]*preparedImage, elem clib.HTMLElement, inline map[string]string, remote *remoteImageSet, protocol ImageProtocol, opts RenderOptions) {
+func renderImageElement(text *strings.Builder, rendered *RenderedBody, elem clib.HTMLElement, inline map[string][]byte, remote *remoteImageSet, protocol ImageProtocol, opts RenderOptions) {
 	src := strings.TrimSpace(elem.Attr1)
 	alt := stripTerminalControls(elem.Attr2)
 	if hasTerminalControls(src) {
 		return
 	}
 
+	label := fmt.Sprintf("[Image: %s, %s]", alt, imageSourceLabel(src))
 	isRemote := isRemoteImageURL(src)
 	if protocol != ImageProtocolNone && (opts.AllowRemoteImages || !isRemote) {
-		var payload string
+		var img *preparedImage
 		if isRemote {
-			payload = remote.payloads[src]
+			data, _ := decodeBase64Payload(remote.payloads[src])
+			img = drawImage(src, data, protocol, opts.Bounds)
 		} else {
-			payload = resolveImagePayload(src, inline)
+			img = rendered.embeddedImage(src, label, inline, protocol, opts)
 		}
+		if img != nil {
+			debugImageProtocol("collected image src=%s protocol=%s cols=%d rows=%d", src, protocol, img.cols, img.rows)
 
-		if payload != "" {
-			img, err := prepareImage(payload, protocol, opts.Bounds)
-			if err != nil {
-				debugImageProtocol("prepare failed for src=%s: %v", src, err)
-			} else {
-				debugImageProtocol("collected image src=%s protocol=%s cols=%d rows=%d", src, protocol, img.cols, img.rows)
+			idx := len(rendered.images)
+			rendered.images[idx] = img
 
-				idx := len(images)
-				images[idx] = img
-
-				// The marker line is the image's first row; the placeholder
-				// expands to the remaining rows plus one blank spacer line.
-				fmt.Fprintf(text, "\n%s%d]]", imageMarkerPrefix, idx)
-				fmt.Fprintf(text, "\n%s%d%s\n", imageRowPlaceholderPrefix, img.rows, imageRowPlaceholderSuffix)
-				return
-			}
+			// The marker line is the image's first row; the placeholder
+			// expands to the remaining rows plus one blank spacer line.
+			fmt.Fprintf(text, "\n%s%d]]", imageMarkerPrefix, idx)
+			fmt.Fprintf(text, "\n%s%d%s\n", imageRowPlaceholderPrefix, img.rows, imageRowPlaceholderSuffix)
+			return
 		}
-		debugImageProtocol("no payload for src=%s", src)
 		if isRemote {
 			remote.fail(src)
 		}
@@ -891,8 +893,64 @@ func renderImageElement(text *strings.Builder, images map[int]*preparedImage, el
 	if isRemote && hyperlinkSupported() {
 		fmt.Fprintf(text, "\n %s \n", hyperlink(src, fmt.Sprintf("[Click here to view image: %s]", alt)))
 	} else {
-		fmt.Fprintf(text, "\n %s \n", linkStyle().Render(fmt.Sprintf("[Image: %s, %s]", alt, imageSourceLabel(src))))
+		fmt.Fprintf(text, "\n %s \n", linkStyle().Render(label))
 	}
+}
+
+// drawImage decodes and encodes the image src names, or returns nil when it
+// cannot be drawn.
+func drawImage(src string, data []byte, protocol ImageProtocol, bounds ImageBounds) *preparedImage {
+	if len(data) == 0 {
+		debugImageProtocol("no payload for src=%s", src)
+		return nil
+	}
+	img, err := prepareImage(data, protocol, bounds)
+	if err != nil {
+		debugImageProtocol("prepare failed for src=%s: %v", src, err)
+		return nil
+	}
+	return img
+}
+
+// largeImagePixels is the size from which decoding an image takes long enough
+// for the reader to wonder what the room for it is.
+const largeImagePixels = 1 << 20
+
+// embeddedImage returns what to draw for the embedded image src names, nil
+// for its label. With opts.Drawn, that is the image or room of its size.
+func (r *RenderedBody) embeddedImage(src, label string, inline map[string][]byte, protocol ImageProtocol, opts RenderOptions) *preparedImage {
+	if opts.Drawn == nil {
+		img := drawImage(src, resolveImagePayload(src, inline), protocol, opts.Bounds)
+		r.embedded[src] = img
+		return img
+	}
+	if drawn, ok := opts.Drawn.embedded[src]; ok {
+		if drawn == nil {
+			return nil
+		}
+		key := imageRoom(drawn.srcW, drawn.srcH, protocol, opts.Bounds)
+		key.hash = drawn.key.hash
+		if key == drawn.key {
+			return drawn
+		}
+		r.ImagesMissing = true
+		return &preparedImage{cols: key.cols, rows: key.rows}
+	}
+	data := resolveImagePayload(src, inline)
+	format, w, h, ok := clib.ImageFormat(data)
+	if len(data) == 0 || format == "webp" {
+		return nil // not in the email, or in a format the decoder does not read
+	}
+	r.ImagesMissing = true
+	if !ok {
+		return nil // only the decoder can tell its size
+	}
+	key := imageRoom(w, h, protocol, opts.Bounds)
+	room := &preparedImage{cols: key.cols, rows: key.rows}
+	if int64(w)*int64(h) >= largeImagePixels {
+		room.data = linkStyle().Render(ansi.Truncate(strings.Join(strings.Fields(label), " "), opts.Bounds.resolve().MaxCols, "…"))
+	}
+	return room
 }
 
 // imageSourceLabel describes an image source for the text fallback. Inline
@@ -913,28 +971,29 @@ func imageSourceLabel(src string) string {
 	return src
 }
 
-// resolveImagePayload returns the base64 payload of an image embedded in
-// the email (data: URI or cid: reference). Remote images are downloaded by
+// resolveImagePayload returns the data of an image embedded in the email
+// (data: URI or cid: reference). Remote images are downloaded by
 // loadRemoteImages.
-func resolveImagePayload(src string, inline map[string]string) string {
+func resolveImagePayload(src string, inline map[string][]byte) []byte {
 	// URI schemes are case-insensitive. Only the prefix is lowered: data:
 	// URIs can be megabytes long.
 	lower := strings.ToLower(src[:min(len(src), len("data:image/"))])
 	switch {
 	case strings.HasPrefix(lower, "data:image/"):
-		return dataURIBase64(src)
+		data, _ := decodeBase64Payload(dataURIBase64(src))
+		return data
 	case strings.HasPrefix(lower, "cid:"):
 		cid := src[len("cid:"):]
 		cid = strings.Trim(cid, "<>")
 		if inline != nil {
 			payload := inline[cid]
-			debugImageProtocol("cid lookup for %s found=%t len=%d", cid, payload != "", len(payload))
+			debugImageProtocol("cid lookup for %s found=%t len=%d", cid, len(payload) > 0, len(payload))
 			return payload
 		}
 		debugImageProtocol("cid lookup skipped inline map nil for %s", cid)
-		return ""
+		return nil
 	}
-	return ""
+	return nil
 }
 
 func isRemoteImageURL(src string) bool {

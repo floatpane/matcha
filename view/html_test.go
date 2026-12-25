@@ -51,7 +51,7 @@ func TestRemoteImagesRequireOptInWhileInlineImagesRender(t *testing.T) {
 	t.Cleanup(func() { remoteImageClient = previousClient })
 
 	body := `<img src="cid:logo" alt="embedded"><img src="http://images.example/pixel.png" alt="remote">`
-	inline := []InlineImage{{CID: "logo", Base64: pngBase64}}
+	inline := []InlineImage{{CID: "logo", Data: pngData}}
 	style := lipgloss.NewStyle()
 	_, placements, err := ProcessBodyWithInline(body, BodyMIMETypeHTML, inline, style, style, style, false)
 	if err != nil {

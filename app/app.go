@@ -181,6 +181,8 @@ type Model struct {
 
 	// graphics keeps out-of-band (Kitty/Sixel) images in sync with the view.
 	graphics *tui.GraphicsPainter
+	// sizeCmd is what updateCurrentWindowSize left for reconcile to send.
+	sizeCmd tea.Cmd
 	// quitting is set once quitCmd has removed the images for good;
 	// finalQuit is the command it returned, reused to force the quit.
 	quitting  bool
@@ -1280,8 +1282,12 @@ func (m *Model) batchActionCmd() tea.Cmd {
 	return nil
 }
 
+// updateCurrentWindowSize sizes the current view. An email then may have to
+// draw its images, with a command that reconcile sends.
 func (m *Model) updateCurrentWindowSize() {
-	m.current, _ = m.current.Update(m.currentWindowSize())
+	var cmd tea.Cmd
+	m.current, cmd = m.current.Update(m.currentWindowSize())
+	m.sizeCmd = tea.Batch(m.sizeCmd, cmd)
 }
 
 // setChoiceMenu shows a new home screen at the current size. It is hovered
@@ -1405,7 +1411,8 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.opening = emailRef{}
 	}
 
-	cmds := []tea.Cmd{pre, cmd}
+	cmds := []tea.Cmd{pre, cmd, m.sizeCmd}
+	m.sizeCmd = nil
 	switch {
 	case viewChanged(previous, m.current):
 		if m.width > 0 {
@@ -1554,7 +1561,7 @@ func selfRouted(msg tea.Msg) bool {
 	return false
 }
 
-// updateParkedViews hands msg, the result of a remote image load, to the
+// updateParkedViews hands msg, the result of an image load, to the
 // views kept off screen to come back: the one behind a file picker or a
 // sent email's undo window (previousModel), and the folder screen, whose
 // split preview may be loading, behind another screen. Otherwise only the
@@ -1656,7 +1663,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.current, cmd = m.current.Update(msg)
 		cmds = append(cmds, cmd)
 	}
-	if tui.IsRemoteImagesResult(msg) {
+	if tui.IsImagesResult(msg) {
 		cmds = append(cmds, m.updateParkedViews(msg))
 	}
 

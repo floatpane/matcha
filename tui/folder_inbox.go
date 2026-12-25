@@ -248,7 +248,7 @@ func (m *FolderInbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // screen, which passes on to the inbox what it does not handle itself.
 func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	switch msg := msg.(type) {
-	case remoteImagesLoadedMsg, LoadRemoteImagesMsg, ImageProtocolChangedMsg:
+	case remoteImagesLoadedMsg, inlineImagesDrawnMsg, LoadRemoteImagesMsg, ImageProtocolChangedMsg:
 		if m.previewPane != nil {
 			_, cmd := m.previewPane.Update(msg)
 			return m, cmd
