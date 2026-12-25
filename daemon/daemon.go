@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,10 @@ type Daemon struct {
 	// IMAP IDLE watcher for push notifications.
 	idleWatcher idleWatching
 	idleUpdates chan fetcher.IdleUpdate
+	// openWatcher does the same for the folders that are open in apps.
+	// openChanged, guarded by subMu, runs watchOpenFolders after a change.
+	openWatcher idleWatching
+	openChanged *time.Timer
 
 	// Background sync cancellation.
 	syncCancel context.CancelFunc
@@ -59,6 +64,7 @@ type Daemon struct {
 // over *fetcher.IdleWatcher.
 type idleWatching interface {
 	WatchAll(accounts []config.Account, folder string)
+	WatchFolders(accounts []config.Account, folders map[string]string)
 	StopAllAndWaitTimeout(d time.Duration) error
 }
 
@@ -76,6 +82,7 @@ func New(cfg *config.Config) *Daemon {
 		providers:     make(map[string]backend.Provider),
 		subscriptions: make(map[*daemonrpc.Conn]map[string]struct{}),
 		idleWatcher:   fetcher.NewIdleWatcher(idleUpdates),
+		openWatcher:   fetcher.NewIdleWatcher(idleUpdates),
 		idleUpdates:   idleUpdates,
 		shutdown:      make(chan struct{}),
 		done:          make(chan struct{}),
@@ -91,6 +98,7 @@ func New(cfg *config.Config) *Daemon {
 	d.server.OnDisconnect(func(conn *daemonrpc.Conn) {
 		d.subMu.Lock()
 		delete(d.subscriptions, conn)
+		d.openFoldersChanged()
 		d.subMu.Unlock()
 		log.Println("daemon: client disconnected")
 	})
@@ -205,8 +213,10 @@ func (d *Daemon) Run() error {
 	for _, conn := range d.server.Clients() {
 		conn.Close() //nolint:errcheck,gosec
 	}
-	if err := d.idleWatcher.StopAllAndWaitTimeout(5 * time.Second); err != nil {
-		log.Printf("daemon: %v", err)
+	for _, watcher := range []idleWatching{d.idleWatcher, d.openWatcher} {
+		if err := watcher.StopAllAndWaitTimeout(5 * time.Second); err != nil {
+			log.Printf("daemon: %v", err)
+		}
 	}
 	cancel()
 	d.closeProviders()
@@ -246,6 +256,7 @@ func (d *Daemon) ReloadConfig() error {
 
 	// Watch new and changed accounts, and stop watching removed ones.
 	d.watchInboxes()
+	d.watchOpenFolders()
 
 	// Reinitialize providers for new/changed accounts.
 	d.initProviders()
@@ -523,6 +534,41 @@ func (d *Daemon) watchInboxes() {
 	accounts := slices.Clone(d.config.Accounts)
 	d.mu.RUnlock()
 	d.idleWatcher.WatchAll(accounts, inboxFolder)
+}
+
+// openFolderDelay is how long a folder has to stay open to be watched: users
+// often pass through several. Tests shorten it.
+var openFolderDelay = 2 * time.Second
+
+// openFoldersChanged lets the watched folders follow the subscriptions, whose
+// lock the caller holds.
+func (d *Daemon) openFoldersChanged() {
+	if d.openChanged == nil {
+		d.openChanged = time.AfterFunc(openFolderDelay, d.watchOpenFolders)
+		return
+	}
+	d.openChanged.Reset(openFolderDelay)
+}
+
+// watchOpenFolders watches the folder that apps have open for each account,
+// besides INBOX, which is always watched. When two apps show different folders
+// of an account, only one is, as servers limit the connections.
+func (d *Daemon) watchOpenFolders() {
+	d.subMu.Lock() // also keeps an older state from being applied last
+	defer d.subMu.Unlock()
+	folders := make(map[string]string)
+	for _, keys := range d.subscriptions {
+		for key := range keys {
+			accountID, folder, _ := strings.Cut(key, ":")
+			if current := folders[accountID]; folder != inboxFolder && (current == "" || folder < current) {
+				folders[accountID] = folder
+			}
+		}
+	}
+	d.mu.RLock()
+	accounts := slices.Clone(d.config.Accounts)
+	d.mu.RUnlock()
+	d.openWatcher.WatchFolders(accounts, folders)
 }
 
 // idleEventLoop listens for IDLE updates and syncs the folders they are for.

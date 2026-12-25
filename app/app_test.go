@@ -890,43 +890,53 @@ func TestFailedSubscribeIsStillUnsubscribed(t *testing.T) {
 	}
 }
 
-// recordingIdle records the direct IDLE watches the app starts.
+// recordingIdle records what the app wants direct IDLE to watch.
 type recordingIdle struct{ watched []string }
 
-func (r *recordingIdle) Watch(account *config.Account, folder string) {
-	r.watched = append(r.watched, account.ID+"/"+folder)
+func (r *recordingIdle) WatchFolders(accounts []config.Account, folders map[string]string) {
+	for _, account := range accounts {
+		r.watched = append(r.watched, account.Password+"@"+folders[account.ID])
+	}
 }
 func (r *recordingIdle) Stop(string) {}
 func (r *recordingIdle) StopAll()    {}
 
-func TestDirectIdleRestartsWhenSettingsChangeOrInboxReopens(t *testing.T) {
+// The watcher keeps a connection that works and starts over one that failed or
+// whose account changed, so it has to hear of every occasion.
+func TestDirectIdleFollowsFolderAndSettings(t *testing.T) {
 	fake := newFakeService(false) // no daemon: IDLE runs in the app
 	useSlowService(t, fake)()
 	m := newConfiguredModel(t)
+	m.config.Accounts[0].Password = "old"
 	idle := &recordingIdle{}
 	m.idleWatcher = idle
+	expect := func(when string, want ...string) {
+		t.Helper()
+		if !slices.Equal(idle.watched, want) {
+			t.Fatalf("%s, IDLE watches %q, want %q", when, idle.watched, want)
+		}
+		idle.watched = nil
+	}
 	m.Update(tui.GoToInboxMsg{})
 	<-m.service.(*daemonclient.StartingService).Ready()
 	m.Update(serviceReadyMsg{svc: m.service})
-	if len(idle.watched) != 1 || idle.watched[0] != "acct/INBOX" {
-		t.Fatalf("IDLE watches after opening the inbox = %v, want [acct/INBOX]", idle.watched)
-	}
+	expect("after opening the inbox", "old@INBOX")
 
-	m.Update(serviceReadyMsg{svc: m.service}) // nothing changed: no reconnect
-	if len(idle.watched) != 1 {
-		t.Fatalf("IDLE reconnected without a reason: %v", idle.watched)
-	}
+	m.config.Accounts[0].Password = "new"
+	m.reloadService()
+	expect("after a config reload", "new@INBOX")
 
-	m.reloadService() // an account was edited: IDLE holds the old settings
-	if len(idle.watched) != 2 {
-		t.Fatalf("IDLE watches after a config reload = %v, want a restart", idle.watched)
-	}
-
-	m.Update(tui.GoToInboxMsg{}) // back to the inbox without esc
+	m.Update(tui.GoToInboxMsg{})
 	m.Update(serviceReadyMsg{svc: m.service})
-	if len(idle.watched) != 3 {
-		t.Fatalf("IDLE watches after re-entering the inbox = %v, want a restart", idle.watched)
+	expect("after entering the inbox again", "new@INBOX")
+
+	if err := config.SaveAccountFolders("acct", []string{"INBOX", "Work"}, nil); err != nil {
+		t.Fatal(err)
 	}
+	m.folderInbox.SetFolders([]string{"INBOX", "Work"})
+	m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m.Update(tui.SwitchFolderMsg{FolderName: "Work", PreviousFolder: "INBOX"})
+	expect("after a folder switch", "new@Work")
 }
 
 func countPreviewBodies(rec *recordingView) int {

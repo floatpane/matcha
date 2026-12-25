@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -354,6 +355,7 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 type fakeIdle struct {
 	watched []string
 	folder  string
+	folders chan map[string]string // gets the folders of every WatchFolders
 }
 
 func (f *fakeIdle) WatchAll(accounts []config.Account, folder string) {
@@ -364,7 +366,57 @@ func (f *fakeIdle) WatchAll(accounts []config.Account, folder string) {
 	f.folder = folder
 }
 
+func (f *fakeIdle) WatchFolders(_ []config.Account, folders map[string]string) {
+	if f.folders != nil {
+		f.folders <- folders
+	}
+}
+
 func (f *fakeIdle) StopAllAndWaitTimeout(time.Duration) error { return nil }
+
+// TestDaemon_WatchesOpenFolders: new mail in a folder that an app shows used to
+// appear only with the next periodic sync, unless the folder was INBOX.
+func TestDaemon_WatchesOpenFolders(t *testing.T) {
+	previous := openFolderDelay
+	openFolderDelay = 20 * time.Millisecond
+	t.Cleanup(func() { openFolderDelay = previous })
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}, {ID: "b"}}})
+	idle := &fakeIdle{folders: make(chan map[string]string, 8)}
+	d.openWatcher = idle
+	conn := serveDaemon(t, d)
+	call := func(method, account, folder string) {
+		t.Helper()
+		params, _ := json.Marshal(daemonrpc.SubscribeParams{AccountID: account, Folder: folder})
+		roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: params})
+	}
+	expect := func(want map[string]string) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for { // a slow test machine may also report a state in between
+			select {
+			case got := <-idle.folders:
+				if maps.Equal(got, want) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("never watched %v", want)
+			}
+		}
+	}
+
+	call(daemonrpc.MethodSubscribe, "a", "INBOX")
+	expect(map[string]string{})
+	call(daemonrpc.MethodUnsubscribe, "a", "INBOX")
+	call(daemonrpc.MethodSubscribe, "a", "Work")
+	call(daemonrpc.MethodSubscribe, "b", "Work: old")
+	expect(map[string]string{"a": "Work", "b": "Work: old"})
+	call(daemonrpc.MethodUnsubscribe, "b", "Work: old")
+	expect(map[string]string{"a": "Work"})
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	expect(map[string]string{})
+}
 
 // TestDaemon_ReloadConfigWatchesInboxes: only the accounts known at start used
 // to be watched for new mail, so one added later never sent a notification.
