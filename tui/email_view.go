@@ -750,6 +750,9 @@ func (m *EmailView) regenerateBody() {
 	m.renderedProtocol = view.ActiveImageProtocol()
 	m.remoteImageCount = rendered.RemoteImages
 	body := applyBodyTransform(rendered.Text, m.email)
+	if strings.TrimSpace(body) == "" {
+		body = emailViewStyles.faint.Render(t("email_view.no_text"))
+	}
 	m.links = bodyLinks(body)
 	wrapped := wrapBodyToWidth(body, width)
 	text, placements := rendered.Finalize(wrapped)

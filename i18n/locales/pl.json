@@ -404,6 +404,7 @@
       "archive": "Archiwizuj",
       "help": "r: odpowiedz • f: przekaż • d: usuń • a: archiwizuj • esc: wstecz",
       "no_subject": "(brak tematu)",
+      "no_text": "(brak treści)",
       "encrypted": "zaszyfrowana",
       "verified": "zweryfikowana",
       "untrusted": "niezaufana",
