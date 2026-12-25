@@ -29,6 +29,7 @@ import (
 	"github.com/emersion/go-pgpmail"
 	"github.com/floatpane/matcha/clib"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/floatpane/matcha/internal/httpclient"
 	"github.com/floatpane/matcha/internal/loglevel"
 	"github.com/floatpane/matcha/pgp"
@@ -136,12 +137,12 @@ func extractBareEmail(addr string) string {
 	if addr == "" {
 		return ""
 	}
-	parsed, err := mail.ParseAddress(addr)
+	bare, err := address.Bare(addr)
 	if err != nil {
 		// If parsing fails, return as-is (it might already be bare)
 		return addr
 	}
-	return parsed.Address
+	return bare
 }
 
 // generateMessageID creates a unique Message-ID header whose domain is the
@@ -807,6 +808,15 @@ func buildEmailMsg(account *config.Account, to, cc, bcc []string, subject, plain
 
 // deliverSMTP sends rawMsg to allRecipients via SMTP using account credentials.
 func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRecipients []string, rawMsg []byte) error {
+	recipients := make([]string, len(allRecipients))
+	for i, r := range allRecipients {
+		bare, err := address.Bare(r)
+		if err != nil {
+			return fmt.Errorf("invalid recipient %q: %w", r, err)
+		}
+		recipients[i] = bare
+	}
+
 	addr := net.JoinHostPort(smtpServer, fmt.Sprintf("%d", smtpPort))
 
 	smtpUser := account.GetSMTPUsername()
@@ -896,7 +906,7 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 	if err = c.Mail(extractBareEmail(account.GetSendAsEmail())); err != nil {
 		return err
 	}
-	for _, r := range allRecipients {
+	for _, r := range recipients {
 		if err = c.Rcpt(r); err != nil {
 			return err
 		}

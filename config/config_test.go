@@ -814,6 +814,17 @@ func TestAccountSendIdentityHelpers(t *testing.T) {
 	})
 }
 
+func TestFormatFromHeaderQuotesNames(t *testing.T) {
+	for want, account := range map[string]Account{
+		`"Doe, Jane" <me@example.com>`:       {Name: "Doe, Jane", Email: "me@example.com"},
+		`"ACME: Support" <help@example.com>`: {Name: "Me", Email: "me@example.com", SendAsEmail: "ACME: Support <help@example.com>"},
+	} {
+		if got := account.FormatFromHeader(); got != want {
+			t.Errorf("FormatFromHeader() = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestTranslateDateFormat(t *testing.T) {
 	testCases := []struct {
 		name   string

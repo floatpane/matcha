@@ -17,6 +17,7 @@ import (
 	"sync"
 	"uuid"
 
+	"github.com/floatpane/matcha/internal/address"
 	"github.com/zalando/go-keyring"
 )
 
@@ -386,10 +387,10 @@ func (a *Account) GetSendAsEmail() string {
 func (a *Account) FormatFromHeader() string {
 	sendAs := a.GetSendAsEmail()
 	if strings.Contains(sendAs, "<") && strings.Contains(sendAs, ">") {
-		return sendAs
+		return address.Quote(sendAs)
 	}
 	if a.Name != "" && sendAs != "" {
-		return fmt.Sprintf("%s <%s>", a.Name, sendAs)
+		return address.Quote(fmt.Sprintf("%s <%s>", a.Name, sendAs))
 	}
 	return sendAs
 }

@@ -53,6 +53,13 @@ matcha send --to alice@example.com,bob@example.com --cc manager@example.com \
   --subject "Project update" --body "The project is on track."
 ```
 
+**Recipients with names (separated by commas or semicolons):**
+
+```bash
+matcha send --to "Jane Doe <jane@example.com>; Smith, Bob <bob@example.com>" \
+  --subject "Hello" --body "Hi both!"
+```
+
 **Read body from stdin (useful for piping):**
 
 ```bash
