@@ -3,6 +3,7 @@ package emailactions
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -54,6 +55,7 @@ const maxAttempts = 3
 type heldAction struct {
 	*emailstore.PendingAction
 	unread   int       // unread emails it took off the folder's list
+	call     tea.Cmd   // the latest server call
 	attempts int       // server calls that did not reach the mail server
 	waiting  time.Time // since when it waits to be tried again, zero if it does not
 	doneAt   time.Time // zero until the server call has finished
@@ -72,6 +74,7 @@ type Manager struct {
 	folderInbox   FolderInboxView
 	pendingAction *emailstore.PendingAction
 	held          map[string]*heldAction // by PendingAction.JobID
+	ending        bool                   // see Flush
 	ActionNotice  string
 }
 
@@ -116,9 +119,9 @@ func (m *Manager) HeldUnread(accountID, folder string, asked time.Time) (leaving
 // ActionDone settles the held action a finished server call belongs to. After
 // a success the action keeps hiding its emails until a fetch no longer lists
 // them. If the mail server could not be reached it goes on hiding them and
-// waits for Retry, up to maxAttempts. Any other failure puts them back. After
-// a failure it returns the folder to refetch and what to tell the user, if
-// anything.
+// waits for Retry, up to maxAttempts. Any other failure, and one after Flush,
+// puts them back. After a failure it returns the folder to refetch and what to
+// tell the user, if anything.
 func (m *Manager) ActionDone(msg tui.BatchEmailActionDoneMsg) (refetchFolder, notice string) {
 	h, ok := m.held[msg.JobID]
 	if !ok {
@@ -132,7 +135,7 @@ func (m *Manager) ActionDone(msg tui.BatchEmailActionDoneMsg) (refetchFolder, no
 	if len(h.UIDs) > 1 {
 		what = fmt.Sprintf("%d emails", len(h.UIDs))
 	}
-	if daemonclient.IsUnreachable(msg.Err) {
+	if daemonclient.IsUnreachable(msg.Err) && !m.ending {
 		h.attempts++
 		if h.attempts < maxAttempts {
 			h.waiting = now()
@@ -244,29 +247,43 @@ func (m *Manager) FlushPendingAction() tea.Cmd {
 	return m.ExecutePendingAction(pa)
 }
 
-// Flush runs the pending action and, one last time, those that wait for the
-// mail server, before the program ends.
-func (m *Manager) Flush() tea.Cmd {
-	cmds := []tea.Cmd{m.FlushPendingAction()}
+// Flush returns the server calls of the actions that are not done, for a
+// program that is about to end: of the pending one, of those under way and, one
+// last time, of those that wait for the mail server. An action whose call fails
+// from now on is not tried again.
+func (m *Manager) Flush() []tea.Cmd {
+	m.ending = true
+	m.FlushPendingAction()
+	var calls []tea.Cmd
 	for _, h := range m.held {
 		if !h.waiting.IsZero() {
 			h.waiting = time.Time{}
-			cmds = append(cmds, m.ExecutePendingAction(h.PendingAction))
+			m.ExecutePendingAction(h.PendingAction)
+		}
+		if h.doneAt.IsZero() {
+			calls = append(calls, h.call)
 		}
 	}
-	return tea.Batch(cmds...)
+	return calls
 }
 
+// ExecutePendingAction returns the server call of an action. That of a held one
+// is made once, however often it is called: one under way is waited for.
 func (m *Manager) ExecutePendingAction(pa *emailstore.PendingAction) tea.Cmd {
+	var call tea.Cmd
 	switch pa.Kind {
 	case actionKindDelete:
-		return m.BatchDeleteEmailsCmd(pa.JobID, pa.UIDs, pa.AccountID, pa.FolderName, pa.Mailbox, len(pa.UIDs))
+		call = m.BatchDeleteEmailsCmd(pa.JobID, pa.UIDs, pa.AccountID, pa.FolderName, pa.Mailbox, len(pa.UIDs))
 	case actionKindArchive:
-		return m.BatchArchiveEmailsCmd(pa.JobID, pa.UIDs, pa.AccountID, pa.FolderName, pa.Mailbox, len(pa.UIDs))
+		call = m.BatchArchiveEmailsCmd(pa.JobID, pa.UIDs, pa.AccountID, pa.FolderName, pa.Mailbox, len(pa.UIDs))
 	case actionKindMove:
-		return m.BatchMoveEmailsCmd(pa.JobID, pa.UIDs, pa.AccountID, pa.FolderName, pa.DestFolder, len(pa.UIDs))
+		call = m.BatchMoveEmailsCmd(pa.JobID, pa.UIDs, pa.AccountID, pa.FolderName, pa.DestFolder, len(pa.UIDs))
 	}
-	return nil
+	if h, ok := m.held[pa.JobID]; ok {
+		call = sync.OnceValue(call)
+		h.call = call
+	}
+	return call
 }
 
 func (m *Manager) RestorePendingAction() {

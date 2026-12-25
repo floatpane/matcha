@@ -1,7 +1,6 @@
 package emailactions
 
 import (
-	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -157,21 +156,30 @@ func TestRestoreWaitingTakesBackTheLastRemoval(t *testing.T) {
 	}
 }
 
-func TestFlushRunsPendingAndWaitingRemovals(t *testing.T) {
-	mgr, _, svc := newRetryManager(t)
-	if mgr.Flush() != nil {
-		t.Fatal("nothing to do, but a command")
+// TestFlushReturnsWhatIsNotDone: a removal that waits needs another call, as its
+// last one has failed, and one under way must not be sent twice.
+func TestFlushReturnsWhatIsNotDone(t *testing.T) {
+	mgr, fake, svc := newRetryManager(t)
+	hold := func(uid uint32) *emailstore.PendingAction {
+		pa, _ := mgr.HandleDeleteEmailMsg(tui.DeleteEmailMsg{UID: uid, AccountID: "acct-a"}, emailstore.FolderInbox)
+		return pa
 	}
-	remove(mgr, 1)
-	pa, notice := mgr.HandleDeleteEmailMsg(tui.DeleteEmailMsg{UID: 2, AccountID: "acct-a"}, emailstore.FolderInbox)
-	_ = mgr.StartActionGracePeriod(pa, notice)
+	remove(mgr, 1) // waits
+	svc.err = nil
+	remove(mgr, 4) // done
+	mgr.ExecutePendingAction(hold(3))()
+	_ = mgr.StartActionGracePeriod(hold(2), "")
 
-	svc.deleted, svc.err = nil, errors.New("not this time either")
-	for _, cmd := range mgr.Flush()().(tea.BatchMsg) {
-		cmd()
+	svc.deleted, svc.err = nil, errOffline
+	calls := mgr.Flush()
+	for _, call := range calls {
+		settle(mgr, call)
 	}
 	slices.SortFunc(svc.deleted, slices.Compare)
-	if len(svc.deleted) != 2 || svc.deleted[0][0] != 1 || svc.deleted[1][0] != 2 {
-		t.Fatalf("deleted %v, want the waiting 1 and the pending 2", svc.deleted)
+	if len(calls) != 3 || len(svc.deleted) != 2 || svc.deleted[0][0] != 1 || svc.deleted[1][0] != 2 {
+		t.Fatalf("%d calls deleted %v, want 3: the waiting 1, the pending 2 and the one under way, sent before", len(calls), svc.deleted)
+	}
+	if again := mgr.Flush(); len(again) != 0 || len(fake.emails) != 2 {
+		t.Fatalf("after the last try %d calls are left and the list shows %d emails, want none and the 2 that stay", len(again), len(fake.emails))
 	}
 }

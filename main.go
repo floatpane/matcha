@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,10 +9,12 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -104,8 +107,13 @@ func main() {
 	// UI goroutine, rather than on the first email with images.
 	go view.PrimeImageDetection()
 
-	p := tea.NewProgram(initialModel)
-	if _, err := p.Run(); err != nil {
+	// Closing the terminal window sends SIGHUP, which would kill matcha on the
+	// spot. Bubble Tea handles SIGINT and SIGTERM itself.
+	hangup, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
+	defer stop()
+	_, err := tea.NewProgram(initialModel, tea.WithContext(hangup)).Run()
+	initialModel.Finish()
+	if err != nil && hangup.Err() == nil {
 		plugins.Close()
 		if errors.Is(err, tea.ErrProgramPanic) {
 			// Bubble Tea may still be printing the panic report from the
