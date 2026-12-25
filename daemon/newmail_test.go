@@ -275,3 +275,27 @@ func TestSyncFolderCountsNewMailWithoutOrderedUIDs(t *testing.T) {
 		}
 	}
 }
+
+// The first email in a folder that was empty is news, in one that Matcha has
+// never synced it is not.
+func TestSyncFolderAnnouncesTheFirstEmail(t *testing.T) {
+	for name, synced := range map[string]bool{"empty before": true, "never synced": false} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			want := 0
+			if synced {
+				want = 1
+				if err := config.SaveFolderSyncState("Work", "a", config.FolderSyncState{UIDValidity: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mail := []fetcher.Email{{UID: 1, MessageID: "first", AccountID: "a"}}
+			fakeMail(t, &mail, nil)
+			if _, arrived, err := New(&config.Config{}).syncFolder(&testAccount, "Work"); err != nil || arrived != want {
+				t.Errorf("%d emails arrived (%v), want %d", arrived, err, want)
+			}
+		})
+	}
+}
