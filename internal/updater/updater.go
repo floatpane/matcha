@@ -4,9 +4,13 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +49,7 @@ type githubRelease struct {
 	Assets  []struct {
 		Name               string `json:"name"`
 		BrowserDownloadURL string `json:"browser_download_url"`
+		Digest             string `json:"digest"`
 	} `json:"assets"`
 }
 
@@ -244,7 +249,7 @@ func DetectInstalledVersion() string {
 // installed version. This runs in the background when the TUI initializes.
 func CheckForUpdatesCmd() tea.Cmd {
 	return func() tea.Msg {
-		resp, err := httpClient.Get(githubLatestReleaseAPI)
+		resp, err := httpGet(githubLatestReleaseAPI)
 		if err != nil {
 			return nil
 		}
@@ -264,12 +269,27 @@ func CheckForUpdatesCmd() tea.Cmd {
 	}
 }
 
+// httpGet treats every answer other than 200 OK as an error. GitHub answers a
+// rate-limited request with JSON too, which would pass for a release without a
+// version.
+func httpGet(url string) (*http.Response, error) {
+	resp, err := httpClient.Get(url) //nolint:noctx
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("server returned status %s", resp.Status)
+	}
+	return resp, nil
+}
+
 // RunUpdateCLI implements the CLI entrypoint for `matcha update`.
 // It detects the likely installation method and attempts the appropriate
 // update path (Homebrew, Snap, Flatpak, AUR, Nix, WinGet, Scoop, or manual
 // GitHub release binary extract).
 func RunUpdateCLI() (err error) {
-	resp, err := httpClient.Get(githubLatestReleaseAPI)
+	resp, err := httpGet(githubLatestReleaseAPI)
 	if err != nil {
 		return fmt.Errorf("could not query releases: %w", err)
 	}
@@ -329,11 +349,24 @@ func RunUpdateCLI() (err error) {
 		}
 	}
 
-	return runUpdateCLIManual(latestTag, rel)
+	execPath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("could not determine executable path: %w", err)
+	}
+	return runUpdateCLIManual(execPath, latestTag, rel)
 }
 
 func tryHomebrewUpgrade() bool {
 	if _, err := exec.LookPath("brew"); err != nil {
+		return false
+	}
+
+	cask := "matcha"
+	if isRC(version) {
+		cask = "matcha@v1"
+	}
+	cmdCheck := exec.Command("brew", "list", "--cask", cask) //nolint:noctx
+	if err := cmdCheck.Run(); err != nil {
 		return false
 	}
 
@@ -346,7 +379,7 @@ func tryHomebrewUpgrade() bool {
 		loglevel.Infof("Homebrew update failed: %v", err)
 	}
 
-	upgradeCmd := exec.Command("brew", "upgrade", "floatpane/matcha/matcha@v1") //nolint:noctx
+	upgradeCmd := exec.Command("brew", "upgrade", "--cask", "floatpane/matcha/"+cask) //nolint:noctx
 	upgradeCmd.Stdout = os.Stdout
 	upgradeCmd.Stderr = os.Stderr
 	if err := upgradeCmd.Run(); err == nil {
@@ -368,7 +401,7 @@ func trySnapRefresh() bool {
 	}
 
 	loglevel.Infof("Detected Snap package — attempting to refresh.")
-	cmd := exec.Command("snap", "refresh", "matcha", "--candidate") //nolint:noctx
+	cmd := exec.Command("snap", "refresh", "matcha") //nolint:noctx
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err == nil {
@@ -412,7 +445,7 @@ func tryAURUpdate() bool {
 	}
 
 	loglevel.Infof("Detected AUR package (matcha-client-bin) — attempting to update via yay.")
-	cmd := exec.Command("yay", "-Syu", "--noconfirm", "matcha-client-bin") //nolint:noctx
+	cmd := exec.Command("yay", "-S", "--needed", "--noconfirm", "matcha-client-bin") //nolint:noctx
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err == nil {
@@ -435,7 +468,7 @@ func tryNixUpdate() bool {
 	}
 
 	loglevel.Infof("Detected Nix package — attempting to update via nix profile upgrade.")
-	cmd := exec.Command("nix", "profile", "upgrade", "github:floatpane/matcha") //nolint:noctx
+	cmd := exec.Command("nix", "profile", "upgrade", "matcha") //nolint:noctx
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err == nil {
@@ -473,7 +506,7 @@ func tryScoopUpdate() bool {
 		return false
 	}
 
-	cmdCheck := exec.Command("scoop", "list", "matcha") //nolint:noctx
+	cmdCheck := exec.Command("scoop", "prefix", "matcha") //nolint:noctx
 	if err := cmdCheck.Run(); err != nil {
 		return false
 	}
@@ -497,7 +530,7 @@ func extractBinaryFromArchive(assetPath, assetName, tmpDir string) (string, erro
 	}
 
 	var binPath string
-	if strings.HasSuffix(assetName, ".tar.gz") || strings.HasSuffix(assetName, ".tgz") { //nolint:gocritic
+	if strings.HasSuffix(assetName, ".tar.gz") || strings.HasSuffix(assetName, ".tgz") {
 		f, err := os.Open(assetPath)
 		if err != nil {
 			return "", fmt.Errorf("could not open archive: %w", err)
@@ -573,11 +606,6 @@ func extractBinaryFromArchive(assetPath, assetName, tmpDir string) (string, erro
 				break
 			}
 		}
-	} else {
-		binPath = assetPath
-		if err := os.Chmod(binPath, 0o755); err != nil { // #nosec G302 -- downloaded binary must be executable
-			loglevel.Infof("warning: could not chmod downloaded binary: %v", err)
-		}
 	}
 
 	if binPath == "" {
@@ -587,13 +615,8 @@ func extractBinaryFromArchive(assetPath, assetName, tmpDir string) (string, erro
 	return binPath, nil
 }
 
-func replaceExecutable(binPath, execDir string) error {
-	execPath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("could not determine executable path: %w", err)
-	}
-
-	tmpNew := filepath.Join(execDir, fmt.Sprintf("matcha.new.%d", time.Now().Unix()))
+func replaceExecutable(binPath, execPath string) error {
+	tmpNew := filepath.Join(filepath.Dir(execPath), fmt.Sprintf("matcha.new.%d", time.Now().Unix()))
 	in, err := os.Open(binPath)
 	if err != nil {
 		return fmt.Errorf("could not open new binary: %w", err)
@@ -603,45 +626,53 @@ func replaceExecutable(binPath, execDir string) error {
 	if err != nil {
 		return fmt.Errorf("could not create temp binary in target dir: %w", err)
 	}
+	defer os.Remove(tmpNew) //nolint:errcheck
 
-	defer func() {
-		cerr := out.Close()
-		if err == nil && cerr != nil {
-			err = fmt.Errorf("could not flush new binary to disk: %w", cerr)
-		}
-	}()
-
-	if _, err = io.Copy(out, in); err != nil {
+	// Close before the rename: a full disk may only show here, and Windows
+	// does not rename open files.
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Close()); err != nil {
 		return fmt.Errorf("could not write new binary to disk: %w", err)
 	}
+	return swapExecutable(tmpNew, execPath)
+}
 
+// swapExecutable renames newPath to execPath. If that fails, the old program
+// is still at execPath.
+func swapExecutable(newPath, execPath string) error {
+	// Windows cannot overwrite or delete a running program, but it can rename
+	// it. The next update deletes the file that is left behind.
+	oldPath := execPath + ".old"
 	if runtime.GOOS == goosWindows {
-		oldPath := execPath + ".old"
 		_ = os.Remove(oldPath)
 		if err := os.Rename(execPath, oldPath); err != nil {
 			return fmt.Errorf("could not move old executable out of the way: %w", err)
 		}
 	}
 
-	if err = os.Rename(tmpNew, execPath); err != nil {
+	if err := os.Rename(newPath, execPath); err != nil {
+		if runtime.GOOS == goosWindows {
+			err = errors.Join(err, os.Rename(oldPath, execPath))
+		}
 		return fmt.Errorf("could not replace executable: %w", err)
 	}
 
 	return nil
 }
 
-func runUpdateCLIManual(latestTag string, rel githubRelease) error {
+func runUpdateCLIManual(execPath, latestTag string, rel githubRelease) error {
 	osName := runtime.GOOS
 	arch := runtime.GOARCH
 
-	execPath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("could not determine executable path: %w", err)
+	// Replace the program itself, not a package manager's link to it.
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
+		execPath = resolved
 	}
 	execDir := filepath.Dir(execPath)
 
 	testFile := filepath.Join(execDir, ".matcha_update_test")
-	if _, err := os.Create(testFile); err != nil {
+	probe, err := os.Create(testFile)
+	if err != nil {
 		if os.Geteuid() != 0 {
 			loglevel.Infof("\n⚠️  Permission denied: Cannot write to installation directory.")
 			loglevel.Infof("   Try running with sudo: sudo matcha update")
@@ -650,25 +681,17 @@ func runUpdateCLIManual(latestTag string, rel githubRelease) error {
 		}
 		return fmt.Errorf("cannot write to installation directory %s: %w", execDir, err)
 	}
+	_ = probe.Close()
 	_ = os.Remove(testFile)
 
-	var assetURL, assetName string
+	var assetURL, assetName, digest string
 	for _, a := range rel.Assets {
 		n := strings.ToLower(a.Name)
-		if strings.Contains(n, osName) && strings.Contains(n, arch) && (strings.HasSuffix(n, ".tar.gz") || strings.HasSuffix(n, ".tgz") || strings.HasSuffix(n, ".zip")) {
+		if strings.Contains(n, "_"+osName+"_"+arch+".") && (strings.HasSuffix(n, ".tar.gz") || strings.HasSuffix(n, ".tgz") || strings.HasSuffix(n, ".zip")) {
 			assetURL = a.BrowserDownloadURL
 			assetName = a.Name
+			digest = a.Digest
 			break
-		}
-	}
-	if assetURL == "" {
-		for _, a := range rel.Assets {
-			n := strings.ToLower(a.Name)
-			if strings.Contains(n, "matcha") && (strings.Contains(n, osName) || strings.Contains(n, arch)) {
-				assetURL = a.BrowserDownloadURL
-				assetName = a.Name
-				break
-			}
 		}
 	}
 
@@ -679,7 +702,7 @@ func runUpdateCLIManual(latestTag string, rel githubRelease) error {
 	loglevel.Infof("Found release asset: %s", assetName)
 	loglevel.Infof("Downloading...")
 
-	respAsset, err := httpClient.Get(assetURL)
+	respAsset, err := httpGet(assetURL)
 	if err != nil {
 		return fmt.Errorf("download failed: %w", err)
 	}
@@ -696,7 +719,8 @@ func runUpdateCLIManual(latestTag string, rel githubRelease) error {
 	if err != nil {
 		return fmt.Errorf("could not create temp file: %w", err)
 	}
-	_, err = io.Copy(outFile, respAsset.Body)
+	hash := sha256.New()
+	_, err = io.Copy(io.MultiWriter(outFile, hash), respAsset.Body)
 	if err != nil {
 		_ = outFile.Close()
 		return fmt.Errorf("could not write asset to disk: %w", err)
@@ -704,13 +728,16 @@ func runUpdateCLIManual(latestTag string, rel githubRelease) error {
 	if err := outFile.Close(); err != nil {
 		return fmt.Errorf("could not finalize asset file: %w", err)
 	}
+	if sum := "sha256:" + hex.EncodeToString(hash.Sum(nil)); sum != digest {
+		return fmt.Errorf("the download is damaged: its checksum is %s, but the release lists %q", sum, digest)
+	}
 
 	binPath, err := extractBinaryFromArchive(assetPath, assetName, tmpDir)
 	if err != nil {
 		return err
 	}
 
-	if err := replaceExecutable(binPath, execDir); err != nil {
+	if err := replaceExecutable(binPath, execPath); err != nil {
 		return err
 	}
 

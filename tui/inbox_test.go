@@ -712,7 +712,7 @@ func TestItemDelegateKeepsSubjectWithinRowWidth(t *testing.T) {
 		t.Helper()
 		inbox.visualMode = visual
 		if visual {
-			inbox.selectedUIDs = map[uint32]string{it.uid: "acct"}
+			inbox.selectedUIDs = map[uint32]string{it.uid: it.accountID}
 		} else {
 			inbox.selectedUIDs = map[uint32]string{}
 		}

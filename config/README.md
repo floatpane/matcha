@@ -64,6 +64,7 @@ When enabled via Settings, all data files are encrypted at rest using a user-cho
 2. **Sentinel verification**: A known phrase (`"matcha-verified"`) is encrypted with the derived key and stored in `secure.meta`. On login, if decrypting the sentinel succeeds, the password is correct.
 3. **Transparent I/O**: All file read/write operations go through `SecureReadFile`/`SecureWriteFile`. When a session key is set, these encrypt/decrypt automatically. When no key is set (encryption disabled), they pass through to plain `os.ReadFile`/`os.WriteFile`.
 4. **Password storage**: When encryption is active, account passwords are stored inside the encrypted `config.json` (via `secureDiskAccount`) instead of the OS keyring. When encryption is disabled, passwords are restored to the keyring.
+5. **Interruptions**: `secure.meta` is written before the first file is encrypted and removed after the last one is decrypted. If matcha dies in between, `VerifyPassword` encrypts the files that are plain text.
 
 ### `secure.meta` format
 

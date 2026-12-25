@@ -3,7 +3,7 @@
 //
 // POP3 is inherently limited compared to IMAP/JMAP:
 //   - Only supports a single "INBOX" folder
-//   - No support for flags (mark as read is a no-op)
+//   - No flags on the server: what was read is remembered in the folder cache
 //   - No support for moving or archiving emails
 //   - No support for push notifications (IDLE)
 //   - Delete marks for deletion; executed on Quit()
@@ -26,6 +26,7 @@ import (
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/charset"
 	"github.com/floatpane/matcha/sender"
 )
 
@@ -86,7 +87,7 @@ func (p *Provider) connect() (*pop3client.Conn, error) {
 	return conn, nil
 }
 
-func (p *Provider) FetchEmails(_ context.Context, _ string, limit, offset uint32) ([]backend.Email, error) {
+func (p *Provider) FetchEmails(_ context.Context, folder string, limit, offset uint32) ([]backend.Email, error) {
 	conn, err := p.connect()
 	if err != nil {
 		return nil, err
@@ -125,6 +126,11 @@ func (p *Provider) FetchEmails(_ context.Context, _ string, limit, offset uint32
 		// Fetch headers only using TOP (0 lines of body)
 		entity, err := conn.Top(msgInfo.ID, 0)
 		if err != nil {
+			// After a lost connection the list would be incomplete, and caching
+			// it would forget what was read of the rest.
+			if conn.Noop() != nil {
+				return nil, fmt.Errorf("pop3 top: %w", err)
+			}
 			continue
 		}
 
@@ -132,6 +138,17 @@ func (p *Provider) FetchEmails(_ context.Context, _ string, limit, offset uint32
 		emails = append(emails, email)
 	}
 
+	// Loaded last, as mail may be read while the headers arrive.
+	cached, _ := config.LoadFolderEmailCache(folder)
+	read := make(map[uint32]bool)
+	for _, e := range cached {
+		if e.AccountID == p.account.ID {
+			read[e.UID] = e.IsRead
+		}
+	}
+	for i := range emails {
+		emails[i].IsRead = read[emails[i].UID]
+	}
 	return emails, nil
 }
 
@@ -200,14 +217,12 @@ func (p *Provider) Search(_ context.Context, _ string, _ backend.SearchQuery) ([
 	return nil, backend.ErrNotSupported
 }
 
-func (p *Provider) MarkAsRead(_ context.Context, _ string, _ []uint32) error {
-	// POP3 has no concept of read/unread flags — this is a no-op
-	return nil
+func (p *Provider) MarkAsRead(_ context.Context, folder string, uids []uint32) error {
+	return config.SetFolderEmailsRead(folder, p.account.ID, uids, true)
 }
 
-func (p *Provider) MarkAsUnread(_ context.Context, _ string, _ []uint32) error {
-	// POP3 has no concept of read/unread flags — this is a no-op
-	return nil
+func (p *Provider) MarkAsUnread(_ context.Context, folder string, uids []uint32) error {
+	return config.SetFolderEmailsRead(folder, p.account.ID, uids, false)
 }
 
 func (p *Provider) DeleteEmail(ctx context.Context, folder string, uid uint32) error {
@@ -303,9 +318,15 @@ func (p *Provider) buildMessageIDsByUID(conn *pop3client.Conn) (map[uint32]int, 
 			return nil, fmt.Errorf("pop3 list: %w", err)
 		}
 
+		// ponytail: reads all headers to find one message, as slow as a refresh.
+		// Stop at the match if a server without UIDL is ever used for much mail.
 		messageIDsByUID := make(map[uint32]int, len(msgs))
 		for _, m := range msgs {
-			messageIDsByUID[hashUID(fmt.Sprintf("%d", m.ID))] = m.ID
+			entity, err := conn.Top(m.ID, 0)
+			if err != nil {
+				continue // FetchEmails does not list it either
+			}
+			messageIDsByUID[hashUID(headerID(&entity.Header))] = m.ID
 		}
 		return messageIDsByUID, nil
 	}
@@ -343,13 +364,20 @@ func hashUID(uidl string) uint32 {
 	return hash
 }
 
+// headerID stands in for the UIDL on servers without it. The message number
+// cannot, as it changes when another message is deleted. Neither can the whole
+// header: some servers add a line such as Status once a message was read.
+func headerID(header *message.Header) string {
+	return header.Get("Message-ID") + header.Get("Received") + header.Get("Date") + header.Get("From") + header.Get("Subject")
+}
+
 // Verify interface compliance at compile time.
 var _ backend.Provider = (*Provider)(nil)
 
 // entityToEmail converts message headers to a backend.Email.
 func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, accountID string) backend.Email {
-	from := header.Get("From")
-	subject := header.Get("Subject")
+	from := charset.DecodeHeader(header.Get("From"))
+	subject := charset.DecodeHeader(header.Get("Subject"))
 	dateStr := header.Get("Date")
 	messageID := header.Get("Message-ID")
 	inReplyTo := firstMessageID(header.Get("In-Reply-To"))
@@ -357,7 +385,7 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 
 	var to []string
 	if toHeader := header.Get("To"); toHeader != "" {
-		if addrs, err := mail.ParseAddressList(toHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(toHeader); err == nil {
 			for _, addr := range addrs {
 				to = append(to, addr.Address)
 			}
@@ -366,7 +394,7 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 
 	var replyTo []string
 	if replyToHeader := header.Get("Reply-To"); replyToHeader != "" {
-		if addrs, err := mail.ParseAddressList(replyToHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(replyToHeader); err == nil {
 			for _, addr := range addrs {
 				replyTo = append(replyTo, addr.Address)
 			}
@@ -380,18 +408,9 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 		}
 	}
 
-	// Decode MIME-encoded headers
-	dec := new(mime.WordDecoder)
-	if decoded, err := dec.DecodeHeader(subject); err == nil {
-		subject = decoded
-	}
-	if decoded, err := dec.DecodeHeader(from); err == nil {
-		from = decoded
-	}
-
 	uidStr := msgInfo.UID
 	if uidStr == "" {
-		uidStr = fmt.Sprintf("%d", msgInfo.ID)
+		uidStr = headerID(header)
 	}
 
 	return backend.Email{
@@ -454,7 +473,10 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 		}
 		partIdx++
 
-		contentType, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		contentType, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if contentType == "" {
+			contentType = "text/plain" // RFC 2045, section 5.2
+		}
 		disposition, dParams, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 
 		data, readErr := io.ReadAll(part.Body)
@@ -470,7 +492,7 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 				filename = cp["name"]
 			}
 			att := backend.Attachment{
-				Filename: filename,
+				Filename: charset.DecodeHeader(filename),
 				PartID:   fmt.Sprintf("%d", partIdx),
 				Data:     data,
 				MIMEType: contentType,
@@ -481,9 +503,9 @@ func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error)
 			}
 			attachments = append(attachments, att)
 		case contentType == "text/html":
-			htmlBody = string(data)
+			htmlBody = charset.Decode(data, params["charset"])
 		case contentType == "text/plain" && bodyText == "":
-			bodyText = string(data)
+			bodyText = charset.Decode(data, params["charset"])
 		}
 	}
 
