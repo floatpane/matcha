@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/mail"
 	"net/url"
 	"os"
 	"reflect"
@@ -933,6 +932,38 @@ func (m *Model) sendEmailNotice(msg tui.SendEmailMsg) string {
 		}
 	}
 	return "Sending email..."
+}
+
+// replyAddresses returns who a reply to email goes to and the From it is sent
+// with. A reply to the user's own email goes to the others it was sent to,
+// unless its Reply-To names someone else, as contact forms do.
+func (m *Model) replyAddresses(email fetcher.Email) (to []string, from string) {
+	to = email.ReplyTo
+	if len(to) == 0 {
+		to = []string{email.From}
+	}
+	if m.config == nil || !m.config.HasAccounts() {
+		return to, ""
+	}
+	acc := *cmp.Or(m.config.GetAccountByID(email.AccountID), m.config.GetFirstAccount())
+
+	sendAs := fetcher.CatchAllAddress(email.To, &acc)
+	name, author := send.ParseEmailAddress(email.From)
+	alias := fetcher.CatchAllAddress([]string{author}, &acc)
+	// An address on a catch-all domain can still be someone else's, who must
+	// get the reply: it counts as the user's only under the account's name.
+	if fetcher.IsOwnAddress(author, &acc) || alias != "" && strings.Trim(name, `"`) == acc.Name {
+		others := func(addrs []string) []string {
+			return slices.DeleteFunc(slices.Clone(addrs), func(addr string) bool {
+				return addr == "" || strings.EqualFold(addr, author) || fetcher.IsOwnAddress(addr, &acc)
+			})
+		}
+		if sentTo := others(email.To); len(sentTo) > 0 && len(others(email.ReplyTo)) == 0 {
+			to, sendAs = sentTo, alias
+		}
+	}
+	acc.SendAsEmail = cmp.Or(sendAs, acc.SendAsEmail)
+	return to, acc.FormatFromHeader()
 }
 
 func (m *Model) shutdownService() {
@@ -2702,12 +2733,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, tea.Batch(cmds...)
 
 	case tui.ReplyToEmailMsg:
-		var to string
-		if len(msg.Email.ReplyTo) > 0 {
-			to = strings.Join(msg.Email.ReplyTo, ", ")
-		} else {
-			to = msg.Email.From
-		}
+		recipients, from := m.replyAddresses(msg.Email)
+		to := strings.Join(recipients, ", ")
 		subject := msg.Email.Subject
 		normalizedSubject := strings.ToLower(strings.TrimSpace(subject))
 		if !strings.HasPrefix(normalizedSubject, "re:") {
@@ -2725,23 +2752,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				accountID = m.config.GetFirstAccount().ID
 			}
 			composer = tui.NewComposerWithAccounts(m.config.Accounts, accountID, to, subject, "", hideTips)
-			if len(msg.Email.To) > 0 {
-				for i := range m.config.Accounts {
-					if m.config.Accounts[i].ID == accountID && m.config.Accounts[i].CatchAll {
-						acc := &m.config.Accounts[i]
-						deliveryAddr := msg.Email.To[0]
-						if addr, err := mail.ParseAddress(deliveryAddr); err == nil {
-							deliveryAddr = addr.Address
-						}
-						fromVal := deliveryAddr
-						if acc.Name != "" {
-							fromVal = fmt.Sprintf("%s <%s>", acc.Name, deliveryAddr)
-						}
-						composer.SetFromOverride(fromVal)
-						break
-					}
-				}
-			}
+			composer.SetFromOverride(from)
 		} else {
 			composer = tui.NewComposer("", to, subject, "", hideTips)
 		}
@@ -2775,13 +2786,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.current.Init()
 
 	case tui.ReplyAllEmailMsg:
-		// Determine the original sender (Reply-To if present, else From)
-		var sender string
-		if len(msg.Email.ReplyTo) > 0 {
-			sender = strings.Join(msg.Email.ReplyTo, ", ")
-		} else {
-			sender = msg.Email.From
-		}
+		recipients, from := m.replyAddresses(msg.Email)
+		to := strings.Join(recipients, ", ")
 		subject := msg.Email.Subject
 		normalizedSubject := strings.ToLower(strings.TrimSpace(subject))
 		if !strings.HasPrefix(normalizedSubject, "re:") {
@@ -2789,49 +2795,27 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		quotedText := fmt.Sprintf("\n\nOn %s, %s wrote:\n> %s", msg.Email.Date.Local().Format("Jan 2, 2006 at 3:04 PM"), msg.Email.From, strings.ReplaceAll(msg.Email.Body, "\n", "\n> "))
 
-		// Build set of the user's own addresses to exclude from reply-all
-		selfAddrs := make(map[string]bool)
-		if m.config != nil {
-			for _, acc := range m.config.Accounts {
-				selfAddrs[strings.ToLower(acc.Email)] = true
-				selfAddrs[strings.ToLower(acc.GetFetchEmail())] = true
-				selfAddrs[strings.ToLower(acc.GetSendAsEmail())] = true
-			}
-			// For catch-all accounts, also exclude the delivery address
-			accountID := msg.Email.AccountID
-			if accountID == "" && len(m.config.Accounts) > 0 {
-				accountID = m.config.GetFirstAccount().ID
-			}
-			for _, acc := range m.config.Accounts {
-				if acc.ID == accountID && acc.CatchAll && len(msg.Email.To) > 0 {
-					if addr, err := mail.ParseAddress(msg.Email.To[0]); err == nil {
-						selfAddrs[strings.ToLower(addr.Address)] = true
-					} else {
-						selfAddrs[strings.ToLower(strings.TrimSpace(msg.Email.To[0]))] = true
-					}
-					break
-				}
-			}
+		isSelf := func(addr string) bool {
+			return m.config != nil && slices.ContainsFunc(m.config.Accounts, func(acc config.Account) bool {
+				return fetcher.IsOwnAddress(addr, &acc)
+			})
 		}
 
-		// Collect Cc recipients from original To list, excluding self and the sender
-		seen := make(map[string]bool)
+		// Collect Cc recipients from original To list, excluding self and those in To
+		seen := map[string]bool{"": true}
+		for _, addr := range slices.Concat(recipients, []string{from}) {
+			_, addr = send.ParseEmailAddress(addr)
+			seen[strings.ToLower(addr)] = true
+		}
 		var ccRecipients []string
 		for _, addr := range msg.Email.To {
-			parsed, err := mail.ParseAddress(addr)
-			var addrLower string
-			displayAddr := addr
-			if err == nil {
-				addrLower = strings.ToLower(parsed.Address)
-				displayAddr = parsed.Address
-			} else {
-				addrLower = strings.ToLower(strings.TrimSpace(addr))
-			}
-			if selfAddrs[addrLower] || seen[addrLower] {
+			_, addr = send.ParseEmailAddress(addr)
+			addrLower := strings.ToLower(addr)
+			if isSelf(addr) || seen[addrLower] {
 				continue
 			}
 			seen[addrLower] = true
-			ccRecipients = append(ccRecipients, displayAddr)
+			ccRecipients = append(ccRecipients, addr)
 		}
 		cc := strings.Join(ccRecipients, ", ")
 
@@ -2845,27 +2829,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			if accountID == "" {
 				accountID = m.config.GetFirstAccount().ID
 			}
-			composer = tui.NewComposerWithAccounts(m.config.Accounts, accountID, sender, subject, "", hideTips)
-			// For catch-all accounts, pre-fill From with the specific address the email was delivered to.
-			if len(msg.Email.To) > 0 {
-				for i := range m.config.Accounts {
-					if m.config.Accounts[i].ID == accountID && m.config.Accounts[i].CatchAll {
-						acc := &m.config.Accounts[i]
-						deliveryAddr := msg.Email.To[0]
-						if addr, err := mail.ParseAddress(deliveryAddr); err == nil {
-							deliveryAddr = addr.Address
-						}
-						fromVal := deliveryAddr
-						if acc.Name != "" {
-							fromVal = fmt.Sprintf("%s <%s>", acc.Name, deliveryAddr)
-						}
-						composer.SetFromOverride(fromVal)
-						break
-					}
-				}
-			}
+			composer = tui.NewComposerWithAccounts(m.config.Accounts, accountID, to, subject, "", hideTips)
+			composer.SetFromOverride(from)
 		} else {
-			composer = tui.NewComposer("", sender, subject, "", hideTips)
+			composer = tui.NewComposer("", to, subject, "", hideTips)
 		}
 		composer.SetMode(tui.ComposeReply)
 		if m.config != nil {

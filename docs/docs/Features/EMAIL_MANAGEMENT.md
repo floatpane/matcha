@@ -25,6 +25,8 @@ Matcha supports rendering various email formats:
 ## Actions
 
 - **💬 Reply to Emails**: Quick reply with automatic quoting of original message.
+  - A reply to an email you sent yourself goes to the people you sent it to.
+  - For an account with **Catch-All** on, a reply comes from the address on your domain that the email was sent to. Your usual address is used if it is among them, or if there is none.
 - **🗑️ Delete & Archive**: Manage your inbox by deleting or archiving messages.
 - **📎 Attachment Support**:
   - Download email attachments to your Downloads folder.
