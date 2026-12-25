@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"time"
 	"uuid"
 
@@ -333,13 +334,17 @@ func (d *Daemon) handleSubscribe(_ context.Context, conn *daemonrpc.Conn, params
 		return nil, parseError(err)
 	}
 
-	key := args.AccountID + ":" + args.Folder
+	key := subscriptionKey(args.AccountID, args.Folder)
 
 	d.subMu.Lock()
 	if d.subscriptions[conn] == nil {
 		d.subscriptions[conn] = make(map[string]struct{})
 	}
 	d.subscriptions[conn][key] = struct{}{}
+	if !slices.Contains(d.server.Clients(), conn) {
+		// It disconnected meanwhile, so nothing else would clean this up.
+		delete(d.subscriptions, conn)
+	}
 	d.subMu.Unlock()
 
 	log.Printf("daemon: client subscribed to %s", key)
@@ -352,7 +357,7 @@ func (d *Daemon) handleUnsubscribe(_ context.Context, conn *daemonrpc.Conn, para
 		return nil, parseError(err)
 	}
 
-	key := args.AccountID + ":" + args.Folder
+	key := subscriptionKey(args.AccountID, args.Folder)
 
 	d.subMu.Lock()
 	if subs, ok := d.subscriptions[conn]; ok {
