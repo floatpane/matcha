@@ -2,6 +2,7 @@ package fetcher
 
 import (
 	"cmp"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -163,10 +164,10 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 // syncFilter names the account settings that decide which mail is skipped,
 // so a change to them refetches the folder.
 func syncFilter(account *config.Account) string {
-	if account.CatchAll {
+	if account.CatchAll || account.SharesMailbox == "" {
 		return "*"
 	}
-	return determineFetchEmail(account)
+	return fmt.Sprintf("%s|%s|%s|%t", determineFetchEmail(account), account.GetSendAsEmail(), account.SharesMailbox, account.ListsRest)
 }
 
 func needsFullSync(prev config.FolderSyncState, hasPrev bool, sel *imap.SelectData, condStore bool, filter string, now time.Time) bool {

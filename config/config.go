@@ -82,9 +82,17 @@ type Account struct {
 	// SendAsEmail controls the visible From header on outgoing mail.
 	// If empty, it defaults to FetchEmail, then Email.
 	SendAsEmail string `json:"send_as_email,omitempty"`
-	// CatchAll skips per-address filtering so all inbox messages are shown,
-	// regardless of which address they were delivered to.
+	// CatchAll takes every address on the account's domains for the user's:
+	// replies come from the one an email was sent to. It also shows the mail
+	// of the other accounts in SharesMailbox.
 	CatchAll bool `json:"catch_all,omitempty"`
+
+	// SharesMailbox holds the fetch addresses, joined by commas, of the other
+	// accounts with the same login, which list their mail themselves. The
+	// first of these accounts has ListsRest: it lists what is for none of
+	// them. linkMailboxes sets both.
+	SharesMailbox string `json:"-"`
+	ListsRest     bool   `json:"-"`
 
 	SC *SessionCache `json:"-"` // "-" prevents the SessionCache from being saved to config.json
 
@@ -642,6 +650,7 @@ func SaveConfig(config *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	config.linkMailboxes() // an account may have been added or edited
 
 	var data []byte
 	if secureMode {
@@ -945,6 +954,8 @@ func LoadConfig() (*Config, error) {
 		config.Accounts = append(config.Accounts, acc)
 	}
 
+	config.linkMailboxes()
+
 	if needsMigration {
 		if saveErr := SaveConfig(&config); saveErr != nil {
 			return nil, saveErr
@@ -971,6 +982,25 @@ type legacyConfigFormat struct {
 	Name            string `json:"name"`
 }
 
+// linkMailboxes sets SharesMailbox and ListsRest of every account. Accounts
+// share a login when they were added with several fetch addresses at once.
+func (c *Config) linkMailboxes() {
+	for i := range c.Accounts {
+		a := &c.Accounts[i]
+		var others []string
+		a.ListsRest = true
+		for j := range c.Accounts {
+			b := &c.Accounts[j]
+			if i == j || !strings.EqualFold(a.Email, b.Email) || a.GetIMAPServer() != b.GetIMAPServer() || a.GetIMAPPort() != b.GetIMAPPort() {
+				continue
+			}
+			others = append(others, b.GetFetchEmail())
+			a.ListsRest = a.ListsRest && i < j
+		}
+		a.SharesMailbox = strings.Join(others, ",")
+	}
+}
+
 // AddAccount adds a new account to the configuration.
 func (c *Config) AddAccount(account Account) {
 	if account.ID == "" {
@@ -981,6 +1011,7 @@ func (c *Config) AddAccount(account Account) {
 		account.FetchEmail = account.Email
 	}
 	c.Accounts = append(c.Accounts, account)
+	c.linkMailboxes()
 }
 
 // RemoveAccount removes an account by its ID and deletes its password from the keyring.
@@ -1000,6 +1031,7 @@ func (c *Config) RemoveAccount(id string) bool {
 			}
 
 			c.Accounts = append(c.Accounts[:i], c.Accounts[i+1:]...)
+			c.linkMailboxes()
 			return true
 		}
 	}

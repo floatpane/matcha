@@ -58,7 +58,7 @@ const (
 	inputSMTPUsername // optional SMTP login, defaults to the email
 	inputSMTPPassword // optional SMTP password, defaults to the password
 	inputInsecure
-	inputCatchAll     // "true/false" — show all inbox messages regardless of To address
+	inputCatchAll     // "true/false" — every address on the domain is the user's
 	inputJMAPEndpoint // JMAP session URL
 	inputPOP3Server
 	inputPOP3Port
@@ -419,7 +419,7 @@ func (m *Login) tipText() string {
 	case inputEmail:
 		return "Your full email address used to log in."
 	case inputFetchEmail:
-		return "The email address to fetch messages for (comma-separated for multiple, e.g. me@icloud.com,me@mac.com)."
+		return "Your email address. Separate several addresses of one mailbox with commas to get an account for each (e.g. me@icloud.com,me@mac.com)."
 	case inputSendAsEmail:
 		return "Optional From header override for outgoing email. Leave blank to send as the fetched address."
 	case inputAuthMethod:
@@ -444,7 +444,7 @@ func (m *Login) tipText() string {
 	case inputInsecure:
 		return "Type 'true' to disable TLS certificate verification (not recommended)."
 	case inputCatchAll:
-		return "Type 'true' to show all inbox messages regardless of To address (useful for catch-all domains)."
+		return "Type 'true' if every address on your domain is yours: replies then come from the address an email was sent to."
 	case inputJMAPEndpoint:
 		return "The JMAP session resource URL (e.g., https://api.fastmail.com/jmap/session)."
 	case inputPOP3Server:
