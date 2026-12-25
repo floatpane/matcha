@@ -478,10 +478,13 @@ func filesIn(t *testing.T, dir string) map[string]string {
 	files := make(map[string]string)
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			if err == nil && d.Name() == "locks" {
+				return filepath.SkipDir // on Windows nobody can read a file while it is locked
+			}
 			return err
 		}
 		data, err := os.ReadFile(path)
-		if len(data) > 0 { // empty files, such as locks, hold no data
+		if len(data) > 0 { // empty files hold no data
 			files[path] = string(data)
 		}
 		return err
