@@ -290,6 +290,7 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail", Protocol: "imap"}
 	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail", Protocol: "imap"}
 	d := New(&config.Config{Accounts: []config.Account{a}})
+	d.idleWatcher = &fakeIdle{}
 
 	if err := config.SaveConfig(&config.Config{Accounts: []config.Account{a, b}}); err != nil {
 		t.Fatal(err)
@@ -304,9 +305,53 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	}
 }
 
-// TestDaemon_NewMailForAGoneAccountDoesNotReload: IDLE keeps running for an
-// account deleted since the daemon started; its new mail must not reload the
-// settings every time.
+// fakeIdle records the accounts it was last told to watch.
+type fakeIdle struct {
+	watched []string
+	folder  string
+}
+
+func (f *fakeIdle) WatchAll(accounts []config.Account, folder string) {
+	f.watched = nil
+	for _, a := range accounts {
+		f.watched = append(f.watched, a.ID)
+	}
+	f.folder = folder
+}
+
+func (f *fakeIdle) StopAllAndWaitTimeout(time.Duration) error { return nil }
+
+// TestDaemon_ReloadConfigWatchesInboxes: only the accounts known at start used
+// to be watched for new mail, so one added later never sent a notification.
+func TestDaemon_ReloadConfigWatchesInboxes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail"}
+	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail"}
+
+	d := New(&config.Config{Accounts: []config.Account{a}})
+	idle := &fakeIdle{}
+	d.idleWatcher = idle
+	for _, accounts := range [][]config.Account{{a, b}, {b}} {
+		if err := config.SaveConfig(&config.Config{Accounts: accounts}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ReloadConfig(); err != nil {
+			t.Fatal(err)
+		}
+		want := make([]string, 0, len(accounts))
+		for _, acct := range accounts {
+			want = append(want, acct.ID)
+		}
+		if !slices.Equal(idle.watched, want) || idle.folder != "INBOX" {
+			t.Fatalf("watching %v in %q, want %v in INBOX", idle.watched, idle.folder, want)
+		}
+	}
+}
+
+// TestDaemon_NewMailForAGoneAccountDoesNotReload: new mail of an account that
+// was just deleted must not reload the settings every time.
 func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

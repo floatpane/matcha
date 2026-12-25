@@ -171,6 +171,103 @@ func TestIdleWatcher_FreshWatchDoesNotReport(t *testing.T) {
 	expectNoIdleUpdate(t, updates)
 }
 
+// TestIdleWatcher_KeepsTryingAfterFailedLogins: the watcher used to stop for
+// good on the first failed login, so new mail was no longer reported until a
+// restart.
+func TestIdleWatcher_KeepsTryingAfterFailedLogins(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply       string
+		wantRefused bool
+	}{
+		"refused":              {"NO [AUTHENTICATIONFAILED] Invalid credentials", true},
+		"refused without code": {"NO LOGIN failed", true},
+		"temporary failure":    {"NO [UNAVAILABLE] Temporary authentication failure", false},
+		"too many connections": {"NO [LIMIT] Maximum number of connections exceeded", false},
+		"connection lost":      {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, account := startFakeIdleServer(t, 3, 4)
+			s.failLogins = []string{tc.reply}
+			other := time.Hour // the delay that must not be used
+			prevInitial, prevRefused := idleInitialBackoff, idleRefusedBackoff
+			if tc.wantRefused {
+				idleInitialBackoff, idleRefusedBackoff = other, 20*time.Millisecond
+			} else {
+				idleInitialBackoff, idleRefusedBackoff = 20*time.Millisecond, other
+			}
+			updates := make(chan IdleUpdate, 8)
+			w := NewIdleWatcher(updates)
+			t.Cleanup(func() {
+				w.StopAllAndWait()
+				idleInitialBackoff, idleRefusedBackoff = prevInitial, prevRefused
+			})
+
+			w.Watch(account, "INBOX")
+			waitIdling(t, s)
+			s.push("* 4 EXISTS")
+			expectIdleUpdate(t, updates)
+		})
+	}
+}
+
+// TestIdleWatcher_WatchAll: reloading the settings connects new, changed and
+// failed accounts, drops removed ones and leaves a working connection alone.
+func TestIdleWatcher_WatchAll(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	w, _ := startIdleTestWatcher(t, s, account)
+	expectConns := func(want int32, why string) {
+		t.Helper()
+		time.Sleep(100 * time.Millisecond)
+		if got := s.conns.Load(); got != want {
+			t.Fatalf("%s: %d connections so far, want %d", why, got, want)
+		}
+	}
+
+	reloaded := *account
+	reloaded.SC = &config.SessionCache{}
+	w.WatchAll([]config.Account{reloaded}, "INBOX")
+	expectConns(1, "unchanged account")
+
+	reloaded.Password = "changed"
+	w.WatchAll([]config.Account{reloaded}, "INBOX")
+	waitIdling(t, s)
+	expectConns(2, "changed password")
+
+	added := reloaded
+	added.ID = "added"
+	maildir := config.Account{ID: "local", Protocol: "maildir"}
+	w.WatchAll([]config.Account{reloaded, added, maildir}, "INBOX")
+	waitIdling(t, s)
+	expectConns(3, "added account")
+
+	w.WatchAll([]config.Account{added}, "INBOX")
+	if len(w.watchers) != 1 || w.watchers["added"] == nil {
+		t.Fatalf("watching %v, want only the account left", w.watchers)
+	}
+	expectConns(3, "removed account")
+}
+
+// TestIdleWatcher_WatchAllRetriesFailedAccount: a reload does not wait out the
+// long delay after a refused login, as the reload may be what fixed it.
+func TestIdleWatcher_WatchAllRetriesFailedAccount(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	s.failLogins = []string{"NO [AUTHENTICATIONFAILED] Invalid credentials"}
+	w := NewIdleWatcher(make(chan IdleUpdate, 8))
+	t.Cleanup(w.StopAllAndWait)
+
+	w.WatchAll([]config.Account{*account}, "INBOX")
+	deadline := time.Now().Add(idleTestTimeout)
+	for w.watchers[account.ID].canKeep(account, "INBOX") {
+		if time.Now().After(deadline) {
+			t.Fatal("the refused login was never noticed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	w.WatchAll([]config.Account{*account}, "INBOX")
+	waitIdling(t, s)
+}
+
 // TestAccountIdleResync: a reconnect reports mail only when UIDNEXT grew
 // within the same UIDVALIDITY; a first session and a recreated folder do not.
 func TestAccountIdleResync(t *testing.T) {

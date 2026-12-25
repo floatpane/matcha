@@ -3,10 +3,10 @@ package fetcher
 import (
 	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/floatpane/matcha/config"
 )
@@ -28,8 +28,13 @@ type IdleWatcher struct {
 // ErrStopTimeout is returned when IDLE watcher goroutines do not stop before the timeout.
 var ErrStopTimeout = errors.New("idle watcher: stop timed out")
 
-// idleInitialBackoff is the first reconnect delay; tests shorten it.
-var idleInitialBackoff = 5 * time.Second
+// Reconnect delays; tests shorten them.
+var (
+	idleInitialBackoff = 5 * time.Second
+	// idleRefusedBackoff follows a refused login. It is long because servers
+	// lock accounts after repeated wrong passwords.
+	idleRefusedBackoff = 15 * time.Minute
+)
 
 // accountIdle manages a single IDLE connection for one account.
 type accountIdle struct {
@@ -48,6 +53,8 @@ type accountIdle struct {
 	// uidValidity is the SELECT's UIDVALIDITY: UIDNEXT values only compare
 	// within one.
 	uidValidity uint32
+	// failed is set from a connection error until IDLE runs again.
+	failed bool
 }
 
 // NewIdleWatcher creates a new IDLE watcher. Updates are sent to the notify channel.
@@ -60,10 +67,8 @@ func NewIdleWatcher(notify chan<- IdleUpdate) *IdleWatcher {
 
 // Watch starts (or restarts) an IDLE connection for the given account and folder.
 func (w *IdleWatcher) Watch(account *config.Account, folder string) {
-	// IDLE is an IMAP-only concept; non-IMAP backends (maildir, etc.) have
-	// no remote socket to keep open. Skip silently rather than spinning the
-	// reconnect loop forever.
-	if account == nil || (account.Protocol != "" && account.Protocol != "imap") {
+	// Skip silently rather than spinning the reconnect loop forever.
+	if !supportsIdle(account) {
 		return
 	}
 	// Keep a private copy: callers pass &cfg.Accounts[i], and the UI edits
@@ -92,6 +97,42 @@ func (w *IdleWatcher) Watch(account *config.Account, folder string) {
 	w.wg.Go(func() {
 		a.run()
 	})
+}
+
+// WatchAll watches folder on each of accounts and on no other account. A
+// working connection is kept if its account has not changed. One that failed
+// starts over at once, as the reason may be gone (a password that was fixed,
+// a keyring that was unlocked).
+func (w *IdleWatcher) WatchAll(accounts []config.Account, folder string) {
+	wanted := make(map[string]bool, len(accounts))
+	for i := range accounts {
+		acct := &accounts[i]
+		if !supportsIdle(acct) {
+			continue
+		}
+		wanted[acct.ID] = true
+		w.mu.Lock()
+		current := w.watchers[acct.ID]
+		w.mu.Unlock()
+		if current == nil || !current.canKeep(acct, folder) {
+			w.Watch(acct, folder)
+		}
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, a := range w.watchers {
+		if !wanted[id] {
+			close(a.stop)
+			delete(w.watchers, id)
+		}
+	}
+}
+
+// supportsIdle reports whether the account has IDLE. It is an IMAP-only
+// concept: other backends (maildir, etc.) have no remote socket to keep open.
+func supportsIdle(account *config.Account) bool {
+	return account != nil && (account.Protocol == "" || account.Protocol == "imap")
 }
 
 // Stop stops the IDLE watcher for a specific account.
@@ -157,6 +198,38 @@ func (w *IdleWatcher) StopAllAndWaitTimeout(d time.Duration) error {
 	}
 }
 
+// canKeep reports whether a new watcher for account and folder would do no
+// better than this one.
+func (a *accountIdle) canKeep(account *config.Account, folder string) bool {
+	running, wanted := *a.account, *account
+	running.SC, wanted.SC = nil, nil // the TLS session cache is new on each load
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.failed && a.folder == folder && running == wanted
+}
+
+func (a *accountIdle) setFailed(failed bool) {
+	a.mu.Lock()
+	a.failed = failed
+	a.mu.Unlock()
+}
+
+// loginRefused reports whether the server turned the login down, other than
+// for a reason it calls temporary. A connection lost while logging in is not
+// a refusal.
+func loginRefused(err error) bool {
+	var refusal *imap.Error
+	if !errors.Is(err, errLogin) || !errors.As(err, &refusal) {
+		return false
+	}
+	switch refusal.Code {
+	case imap.ResponseCodeUnavailable, imap.ResponseCodeInUse, imap.ResponseCodeLimit, imap.ResponseCodeServerBug:
+		return false
+	default:
+		return true
+	}
+}
+
 func (a *accountIdle) run() {
 	defer close(a.done)
 
@@ -185,19 +258,20 @@ func (a *accountIdle) run() {
 		default:
 		}
 
-		// Don't retry on authentication errors — they won't resolve by retrying
-		if strings.Contains(err.Error(), "authentication error") || strings.Contains(err.Error(), "XOAUTH2 authentication failed") {
-			log.Printf("IDLE stopped for account %s: %v", a.account.ID, err)
-			return
+		// Never give up, not even on a refused login: servers also refuse
+		// logins for a while, and nothing else would watch the account again.
+		a.setFailed(true)
+		wait := backoff
+		if loginRefused(err) {
+			wait = idleRefusedBackoff
 		}
-
-		log.Printf("IDLE error for account %s: %v (reconnecting in %v)", a.account.ID, err, backoff)
+		log.Printf("IDLE error for account %s: %v (reconnecting in %v)", a.account.Email, err, wait)
 
 		// Wait with backoff before reconnecting
 		select {
 		case <-a.stop:
 			return
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 
 		backoff *= 2
@@ -257,6 +331,8 @@ func (a *accountIdle) idleOnce() error {
 	if err != nil {
 		return err
 	}
+	a.setFailed(false)
+	log.Printf("IDLE watching %s of %s", a.folder, a.account.Email)
 
 	for {
 		select {

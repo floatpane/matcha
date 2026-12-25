@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,7 +38,7 @@ type Daemon struct {
 	subMu         sync.RWMutex
 
 	// IMAP IDLE watcher for push notifications.
-	idleWatcher *fetcher.IdleWatcher
+	idleWatcher idleWatching
 	idleUpdates chan fetcher.IdleUpdate
 
 	// Background sync cancellation.
@@ -48,6 +49,13 @@ type Daemon struct {
 
 	outbox   map[string]*OutboxEntry
 	outboxMu sync.Mutex
+}
+
+// idleWatching keeps an IMAP IDLE connection per account; a seam for tests
+// over *fetcher.IdleWatcher.
+type idleWatching interface {
+	WatchAll(accounts []config.Account, folder string)
+	StopAllAndWaitTimeout(d time.Duration) error
 }
 
 type OutboxEntry struct {
@@ -153,7 +161,7 @@ func (d *Daemon) Run() error {
 	go d.initProviders()
 
 	// Start IMAP IDLE watchers for all accounts.
-	d.startIdleWatchers()
+	d.watchInboxes()
 	go d.idleEventLoop()
 
 	// Handle OS signals: SIGTERM/SIGINT → shutdown, SIGHUP → reload config.
@@ -234,6 +242,9 @@ func (d *Daemon) ReloadConfig() error {
 			log.Printf("daemon: error closing provider %s: %v", id, err)
 		}
 	}
+
+	// Watch new and changed accounts, and stop watching removed ones.
+	d.watchInboxes()
 
 	// Reinitialize providers for new/changed accounts.
 	d.initProviders()
@@ -512,24 +523,13 @@ func (d *Daemon) syncAllAccounts(ctx context.Context) {
 	}
 }
 
-// startIdleWatchers starts IMAP IDLE watchers for all accounts on INBOX.
-func (d *Daemon) startIdleWatchers() {
+// watchInboxes makes the IMAP IDLE watchers cover the INBOX of every account
+// in the current config.
+func (d *Daemon) watchInboxes() {
 	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	for i := range d.config.Accounts {
-		acct := &d.config.Accounts[i]
-		// Only IMAP accounts support IDLE.
-		protocol := acct.Protocol
-		if protocol == "" {
-			protocol = "imap"
-		}
-		if protocol != "imap" {
-			continue
-		}
-		d.idleWatcher.Watch(acct, inboxFolder)
-		log.Printf("daemon: IDLE watcher started for %s", acct.Email)
-	}
+	accounts := slices.Clone(d.config.Accounts)
+	d.mu.RUnlock()
+	d.idleWatcher.WatchAll(accounts, inboxFolder)
 }
 
 // idleEventLoop listens for IDLE updates and broadcasts them as events.
@@ -569,8 +569,8 @@ func (d *Daemon) idleEventLoop() {
 
 // fetchAndCache fetches emails for an account/folder and saves to disk cache.
 func (d *Daemon) fetchAndCache(accountID, folder string) {
-	// No reload on a miss here: IDLE only runs for accounts known at start,
-	// so a missing one was deleted, and every new email would reload again.
+	// No reload on a miss here: IDLE only runs for accounts of the current
+	// config, so a missing one was just deleted.
 	d.mu.RLock()
 	acct := d.config.GetAccountByID(accountID)
 	d.mu.RUnlock()
