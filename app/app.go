@@ -1138,7 +1138,8 @@ func (m *Model) refreshFolderEmails(folderName string) tea.Cmd {
 }
 
 func (m *Model) fetchCurrentFolderEmails(folderName string) tea.Cmd {
-	if cached, ok := m.store.FolderEmails[folderName]; ok {
+	// An empty list may only mean that the folder could not be fetched.
+	if cached := m.store.FolderEmails[folderName]; len(cached) > 0 {
 		m.setFolderInboxEmails(folderName, cached)
 		var fetch tea.Cmd
 		if wallClock().Sub(m.fetchedAt[folderName]) >= folderFreshFor {
@@ -2035,10 +2036,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		}
 		m.store.FolderEmails[msg.FolderName] = emails
-		if len(emails) == 0 && len(msg.Errors) > 0 {
-			// Not known to be empty: fetch it when the user comes back to it.
-			delete(m.store.FolderEmails, msg.FolderName)
-		}
 		m.cacheFolderEmailBodies(msg.FolderName, emails, msg.Errors)
 		var errCmd tea.Cmd
 		switch {
