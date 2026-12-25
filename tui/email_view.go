@@ -352,13 +352,13 @@ func (m *EmailView) handleComposeAction(key string) (tea.Msg, bool) {
 	kb := config.Keybinds
 	switch key {
 	case kb.Email.Reply:
-		return ReplyToEmailMsg{Email: m.email}, true
+		return ReplyToEmailMsg{Email: m.email, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	case kb.Email.ReplyAll:
-		return ReplyAllEmailMsg{Email: m.email}, true
+		return ReplyAllEmailMsg{Email: m.email, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	case kb.Email.Forward:
 		email := m.email
 		email.Attachments = slices.Concat(email.Attachments, m.calendarFiles)
-		return ForwardEmailMsg{Email: email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder}, true
+		return ForwardEmailMsg{Email: email, AccountID: m.accountID, Mailbox: m.mailbox, Folder: m.folder, EncryptSMIME: m.isEncrypted, EncryptPGP: m.isPGPEncrypted}, true
 	}
 	return nil, false
 }

@@ -97,12 +97,12 @@ func TestComposerDialogButtonsClickable(t *testing.T) {
 	c.wkdConfirmRecipients = []string{"x@example.com"}
 	c.View()
 	clickText(t, c, " "+no+" ", 1)
-	if c.wkdConfirmRecipients != nil || c.encryptPGP || c.enablePGPAfterInstall {
+	if c.wkdConfirmRecipients != nil || c.encryptPGP {
 		t.Fatal("clicking No in the WKD dialog must drop the download")
 	}
 	c.wkdConfirmRecipients = []string{"x@example.com"}
 	c.View()
-	if cmd := clickText(t, c, " "+yes+" ", 1); cmd == nil || c.wkdConfirmRecipients != nil || !c.enablePGPAfterInstall {
+	if cmd := clickText(t, c, " "+yes+" ", 1); cmd == nil || c.wkdConfirmRecipients != nil || !c.encryptPGP {
 		t.Fatal("clicking Yes in the WKD dialog must start the download")
 	}
 
@@ -158,7 +158,7 @@ func TestComposerDialogClickOutsideCancels(t *testing.T) {
 	c.wkdConfirmRecipients = []string{"x@example.com"}
 	c.View()
 	c.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
-	if c.wkdConfirmRecipients != nil || c.enablePGPAfterInstall {
+	if c.wkdConfirmRecipients != nil || c.encryptPGP {
 		t.Fatal("a click outside the WKD dialog must decline it")
 	}
 }

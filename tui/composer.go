@@ -212,8 +212,7 @@ type Composer struct {
 	disableSpellSuggestions bool
 
 	// WKD key download confirmation
-	wkdConfirmRecipients  []string // recipients missing local keys, awaiting confirmation
-	enablePGPAfterInstall bool     // turn PGP encryption on once the confirmed keys are installed
+	wkdConfirmRecipients []string // recipients missing local keys, awaiting confirmation
 
 	// PGP keys discovered for recipients (local or WKD). Used to decide when to
 	// show the PGP encryption toggle.
@@ -714,6 +713,9 @@ func (m *Composer) Init() tea.Cmd {
 	if !m.disableSpellcheck {
 		cmds = append(cmds, loadSpellcheckCmd())
 	}
+	if pgp.HasPGPSetup(m.getSelectedAccount()) {
+		cmds = append(cmds, m.refreshPGPKeyAvailability()) // a reply has recipients
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -1145,14 +1147,27 @@ func (m *Composer) setFocusTo(focus int) tea.Cmd {
 	return nil
 }
 
-func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
-	var cmds []tea.Cmd
-	var cmd tea.Cmd
-
+// Update handles msg and looks up the PGP keys of the recipients once they
+// change, whether they are typed, pasted or picked from the suggestions.
+func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	keysFor := func() [4]string {
+		return [4]string{m.GetSelectedAccountID(), m.toInput.Value(), m.ccInput.Value(), m.bccInput.Value()}
+	}
+	before := keysFor()
 	if paste, ok := msg.(tea.PasteMsg); ok {
 		paste.Content = lineBreaks(paste.Content)
 		msg = paste
 	}
+	model, cmd := m.update(msg)
+	if keysFor() != before && pgp.HasPGPSetup(m.getSelectedAccount()) {
+		cmd = tea.Batch(cmd, m.refreshPGPKeyAvailability())
+	}
+	return model, cmd
+}
+
+func (m *Composer) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	var cmd tea.Cmd
 
 	switch msg := msg.(type) {
 	case ToggleCcBccMsg:
@@ -1235,12 +1250,6 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				m.showSuggestions = false
 				m.suggestions = nil
 			}
-
-			if pgp.HasPGPSetup(m.getSelectedAccount()) && currentValue != previousToValue {
-				if cmd := m.refreshPGPKeyAvailability(); cmd != nil {
-					cmds = append(cmds, cmd)
-				}
-			}
 		}
 	case focusCc:
 		previousCcValue := m.ccInput.Value()
@@ -1248,11 +1257,6 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		cmds = append(cmds, cmd)
 		if m.ccInput.Value() != previousCcValue {
 			m.ccError = ""
-			if pgp.HasPGPSetup(m.getSelectedAccount()) {
-				if cmd := m.refreshPGPKeyAvailability(); cmd != nil {
-					cmds = append(cmds, cmd)
-				}
-			}
 		}
 	case focusBcc:
 		previousBccValue := m.bccInput.Value()
@@ -1260,11 +1264,6 @@ func (m *Composer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		cmds = append(cmds, cmd)
 		if m.bccInput.Value() != previousBccValue {
 			m.bccError = ""
-			if pgp.HasPGPSetup(m.getSelectedAccount()) {
-				if cmd := m.refreshPGPKeyAvailability(); cmd != nil {
-					cmds = append(cmds, cmd)
-				}
-			}
 		}
 	case focusSubject:
 		m.subjectInput, cmd = m.subjectInput.Update(msg)
@@ -1304,17 +1303,10 @@ func (m *Composer) addAttachments(paths []string) {
 	m.clampAttachmentCursor()
 }
 
-// handleKeyInstalled records a key downloaded after the WKD confirmation and
-// turns encryption on once every confirmed recipient has a key.
+// handleKeyInstalled records a key downloaded after the WKD confirmation.
 func (m *Composer) handleKeyInstalled(msg pgpKeyInstalledMsg) tea.Cmd {
 	if msg.ok {
 		m.pgpKeysAvailable[msg.email] = true
-	} else {
-		m.enablePGPAfterInstall = false
-	}
-	if m.enablePGPAfterInstall && len(m.missingRecipientKeys()) == 0 {
-		m.encryptPGP = true
-		m.enablePGPAfterInstall = false
 	}
 	if msg.notice == nil {
 		return nil
@@ -1873,6 +1865,12 @@ func (m *Composer) SetReplyContext(inReplyTo string, references []string) {
 // SetQuotedText sets the hidden quoted text that will be appended when sending.
 func (m *Composer) SetQuotedText(text string) {
 	m.quotedText = text
+}
+
+// SetEncryption sets whether the email is encrypted. The app does so for a
+// reply to an encrypted email and for a forward of one.
+func (m *Composer) SetEncryption(encryptSMIME, encryptPGP bool) {
+	m.encryptSMIME, m.encryptPGP = encryptSMIME, encryptPGP
 }
 
 // SetForwarded attaches the original message of a forward. Its body is sent

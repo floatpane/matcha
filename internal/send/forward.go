@@ -34,7 +34,9 @@ func isSignaturePart(att fetcher.Attachment) bool {
 func LoadForwardAttachmentsCmd(cfg *config.Config, msg tui.ForwardEmailMsg, folder string) tea.Cmd {
 	return func() tea.Msg {
 		ready := tui.ForwardReadyMsg{
-			Subject: forwardSubject(msg.Email.Subject),
+			Subject:      forwardSubject(msg.Email.Subject),
+			EncryptSMIME: msg.EncryptSMIME,
+			EncryptPGP:   msg.EncryptPGP,
 		}
 		ready.Forwarded = *NewForwardedMessage(msg.Email, nil)
 
