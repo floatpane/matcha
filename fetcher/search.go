@@ -123,6 +123,9 @@ func buildSearchCriteria(query backend.SearchQuery) *imap.SearchCriteria {
 	if query.Body != "" {
 		criteria.Body = []string{query.Body}
 	}
+	for _, term := range query.Text {
+		criteria.Or = append(criteria.Or, containsTerm(term))
+	}
 	if !query.Since.IsZero() {
 		criteria.Since = query.Since
 	}
@@ -133,6 +136,20 @@ func buildSearchCriteria(query backend.SearchQuery) *imap.SearchCriteria {
 		criteria.Larger = int64(query.LargerThan)
 	}
 	return criteria
+}
+
+// containsTerm matches mail with term in the subject, the sender, the recipients
+// or the body. The TEXT key of IMAP also looks at headers nobody sees, which name
+// "google" or "amazon" in every email these companies delivered.
+func containsTerm(term string) [2]imap.SearchCriteria {
+	header := func(key string) imap.SearchCriteria {
+		return imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: key, Value: term}}}
+	}
+	either := [2]imap.SearchCriteria{header("Subject"), {Body: []string{term}}}
+	for _, key := range []string{"From", "To", "Cc", "Bcc"} {
+		either = [2]imap.SearchCriteria{header(key), {Or: [][2]imap.SearchCriteria{either}}}
+	}
+	return either
 }
 
 func searchLimit(query backend.SearchQuery) uint32 {

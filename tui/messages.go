@@ -241,7 +241,7 @@ type SearchRequestedMsg struct {
 type SearchResultsMsg struct {
 	Query  backend.SearchQuery
 	Emails []fetcher.Email
-	Err    error
+	Err    error // names the accounts that are missing from Emails
 }
 
 type ApplySearchResultsMsg struct {

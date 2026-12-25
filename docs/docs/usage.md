@@ -36,6 +36,17 @@ On first launch, Matcha will prompt you to configure an email account. You'll ne
 - `v` - Enter visual mode (multi-select)
 - `Esc` - Back to main menu
 
+#### Search
+
+`/` searches the current folder on the mail server. An email matches when all the words are in it: in its subject, its sender, its recipients or its text. Put quotes around words to find them together, and a key in front to look in one place only:
+
+- `from:alice`, `to:bob`, `subject:invoice`, `body:"rent is due"`
+- `since:2026-01-31` - Emails received on that day or later
+- `before:2026-01-31` - Emails received before that day
+- `larger:1048576` - Emails larger than this many bytes
+
+For example, `from:alice subject:"quarterly report" budget`. The **All Accounts** tab searches every account that has the folder, and a notice names those that could not be searched. POP3 accounts have no search.
+
 #### Visual Mode (Multi-Select)
 
 Visual mode allows you to select multiple emails and perform batch operations, similar to Vim's visual mode:

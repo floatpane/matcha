@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -60,6 +61,28 @@ func TestSearchOverlayDropsStaleResults(t *testing.T) {
 	o.Update(SearchResultsMsg{Query: req.Query, Emails: []fetcher.Email{{Subject: "stale"}}}, MailboxInbox, "acct")
 	if o.done {
 		t.Fatal("results for an edited query must be dropped")
+	}
+}
+
+// TestSearchOverlayTellsWhatItCouldNotSearch: results of the other accounts are
+// still listed, but none at all must not read as "0 results".
+func TestSearchOverlayTellsWhatItCouldNotSearch(t *testing.T) {
+	failure := errors.New("could not search down@example.com: connection reset")
+	for _, found := range []int{0, 2} {
+		o := NewSearchOverlay(80, 24)
+		searchType(o, "alice")
+		req := searchEnter(o).(SearchRequestedMsg)
+		cmd := o.Update(SearchResultsMsg{Query: req.Query, Emails: searchResultEmails(found), Err: failure}, MailboxInbox, "")
+		if cmd == nil {
+			t.Fatal("the failure is not told")
+		}
+		if note, ok := cmd().(NotifyMsg); !ok || note.Message != failure.Error() {
+			t.Errorf("told %#v, want %q", note, failure)
+		}
+		box := ansi.Strip(o.View())
+		if strings.Contains(box, "Finder 1") != (found > 0) || strings.Contains(box, "results") != (found > 0) {
+			t.Errorf("box with %d results:\n%s", found, box)
+		}
 	}
 }
 

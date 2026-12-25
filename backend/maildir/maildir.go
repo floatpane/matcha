@@ -406,8 +406,11 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 
 	results := make([]backend.Email, 0)
 	for _, m := range msgs {
-		if query.Limit > 0 && uint32(len(results)) >= query.Limit {
-			break
+		if query.LargerThan > 0 {
+			info, err := os.Stat(m.Filename())
+			if err != nil || info.Size() <= int64(query.LargerThan) {
+				continue
+			}
 		}
 		email, body, err := p.matchOpen(m)
 		if err != nil {
@@ -417,6 +420,10 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 			continue
 		}
 		results = append(results, email)
+	}
+	slices.SortStableFunc(results, func(a, b backend.Email) int { return b.Date.Compare(a.Date) })
+	if query.Limit > 0 && len(results) > int(query.Limit) {
+		results = results[:query.Limit]
 	}
 	return results, nil
 }
@@ -486,6 +493,12 @@ func matchesQuery(email backend.Email, body string, query backend.SearchQuery) b
 	}
 	if !containsCI(body, query.Body) {
 		return false
+	}
+	for _, term := range query.Text {
+		inTerm := func(s string) bool { return containsCI(s, term) }
+		if !inTerm(email.Subject) && !inTerm(email.From) && !inTerm(body) && !slices.ContainsFunc(email.To, inTerm) {
+			return false
+		}
 	}
 	if !query.Since.IsZero() && email.Date.Before(query.Since) {
 		return false
