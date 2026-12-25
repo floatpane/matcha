@@ -479,8 +479,10 @@ func TestChangedLoginIsNotReused(t *testing.T) {
 			} else {
 				srv.waitClosedFor(t, 1, 3*replyTimeout) // by itself
 			}
-			if got := srv.received(1); len(got) != before {
-				t.Errorf("used the old connection: %q", got[before:])
+			// go-imap asks for the capabilities by itself some time after the login.
+			got := slices.DeleteFunc(srv.received(1)[before:], func(cmd string) bool { return cmd == "CAPABILITY" })
+			if len(got) != 0 {
+				t.Errorf("used the old connection: %q", got)
 			}
 			srv.commands(t)
 		})
