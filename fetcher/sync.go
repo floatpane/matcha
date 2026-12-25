@@ -107,12 +107,13 @@ func syncIMAPFolder(account *config.Account, mailbox string, known []Email, prev
 		return emails, state, nil
 	}
 
-	// Every UID in the folder: what is gone and what is new.
+	// Every UID in the folder: what is gone and what is new. Mail another
+	// program flagged \Deleted counts as gone until it removes the flag.
 	var searchOpts *imap.SearchOptions
 	if caps.Has(imap.CapESearch) {
 		searchOpts = &imap.SearchOptions{ReturnAll: true}
 	}
-	search, err := c.UIDSearch(&imap.SearchCriteria{}, searchOpts).Wait()
+	search, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}}, searchOpts).Wait()
 	if err != nil {
 		return nil, config.FolderSyncState{}, err
 	}
