@@ -9,10 +9,12 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	calendar "github.com/floatpane/go-icalendar"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
+	"github.com/floatpane/matcha/internal/cells"
 	"github.com/floatpane/matcha/view"
 )
 
@@ -903,8 +905,32 @@ func inlineImagesFromAttachments(atts []fetcher.Attachment) []view.InlineImage {
 	return imgs
 }
 
+// wrapBodyToWidth renders the body with BodyStyle in the given width. Only
+// the lines that are too long go through lipgloss: it reads the whole text
+// many times over, which takes long for a long body.
 func wrapBodyToWidth(body string, width int) string {
-	return BodyStyle.Width(width).Render(body)
+	var rows []string
+	var widths []int
+	widest := width
+	for line := range strings.SplitSeq(strings.ReplaceAll(body, "\t", "    "), "\n") {
+		w, plain := cells.Measure(line)
+		if !plain {
+			return BodyStyle.Width(width).Render(body)
+		}
+		if w <= width {
+			rows, widths = append(rows, line), append(widths, w)
+			continue
+		}
+		for row := range strings.SplitSeq(lipgloss.Wrap(line, width, ""), "\n") {
+			w, _ := cells.Measure(row)
+			widest = max(widest, w)
+			rows, widths = append(rows, row), append(widths, w)
+		}
+	}
+	for i, w := range widths {
+		rows[i] += strings.Repeat(" ", widest-w)
+	}
+	return strings.Join(rows, "\n")
 }
 
 // GetEmail returns the email being viewed

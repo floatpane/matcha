@@ -12,9 +12,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/floatpane/matcha/clib"
+	"github.com/floatpane/matcha/internal/cells"
 	"github.com/floatpane/matcha/internal/htmlsanitizer"
 	"github.com/floatpane/matcha/internal/loglevel"
 	"github.com/floatpane/matcha/theme"
+	"github.com/floatpane/matcha/view/diffview"
 	"golang.org/x/term"
 )
 
@@ -1088,7 +1090,7 @@ func renderCodeBlock(code, lang string) string {
 		return ""
 	}
 
-	highlighted := highlightCode(code, lang)
+	highlighted := diffview.Highlight(code, lang)
 
 	var label string
 	if lang != "" {
@@ -1102,7 +1104,33 @@ func renderCodeBlock(code, lang string) string {
 		content = highlighted
 	}
 
-	return "\n" + codeBoxStyle().Render(content) + "\n"
+	return "\n" + codeBox(content) + "\n"
+}
+
+// codeBox puts content in the box of codeBoxStyle. lipgloss measures every
+// line several times, which takes long for long code.
+func codeBox(content string) string {
+	lines := strings.Split(strings.ReplaceAll(content, "\t", "    "), "\n")
+	widths := make([]int, len(lines))
+	widest := 0
+	for i, line := range lines {
+		w, plain := cells.Measure(line)
+		if !plain {
+			return codeBoxStyle().Render(content)
+		}
+		widths[i] = w
+		widest = max(widest, w)
+	}
+
+	// Draw the box around one blank line, and put the lines in its place.
+	blank := strings.Repeat(" ", widest+2)
+	above, below, _ := strings.Cut(codeBoxStyle().Render(blank[2:]), blank)
+	left := above[strings.LastIndexByte(above, '\n')+1:]
+	right, _, _ := strings.Cut(below, "\n")
+	for i, line := range lines {
+		lines[i] = " " + line + blank[:widest-widths[i]+1]
+	}
+	return above + strings.Join(lines, right+"\n"+left) + below
 }
 
 // styleQuotedReplies detects quoted reply sections and styles them in a box
