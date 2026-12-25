@@ -316,8 +316,8 @@ func TestCacheFilesOfEarlierVersionsAreReplaced(t *testing.T) {
 		t.Error("a new body was removed")
 	}
 	var files []string
-	_ = filepath.WalkDir(cache, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+	_ = filepath.WalkDir(cache, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil && filepath.Ext(path) == ".json" {
 			files = append(files, path)
 		}
 		return err
