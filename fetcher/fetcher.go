@@ -815,10 +815,12 @@ func FetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			err = fmt.Errorf("could not parse message %d: %v", uid, r)
 		}
 	}()
-	return fetchEmailBodyFromMailbox(account, mailbox, uid)
+	return fetchEmailBodyFromMailbox(account, mailbox, uid, false)
 }
 
-func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32) (string, string, []Attachment, error) { //nolint:gocyclo
+// fetchEmailBodyFromMailbox returns ErrNotPrefetched if prefetch is set and
+// canPrefetch leaves the email out.
+func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32, prefetch bool) (string, string, []Attachment, error) { //nolint:gocyclo
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
@@ -901,6 +903,9 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	})
 	bsMsgs, err := fetchCmd.Collect()
 	if err != nil {
+		if prefetch {
+			return "", "", nil, err // the raw message can be large, or signed
+		}
 		rawBytes, rawErr := FetchRawMessageFromMailbox(account, mailbox, uid)
 		if rawErr != nil {
 			return "", "", nil, fmt.Errorf("body structure fetch failed: %w; raw fetch also failed: %w", err, rawErr)
@@ -914,6 +919,9 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	}
 
 	msg := bsMsgs[0]
+	if prefetch && !canPrefetch(msg.BodyStructure) {
+		return "", "", nil, ErrNotPrefetched
+	}
 
 	var senderEmail string
 	if from := envelopeFromHeader(msg.FindBodySection(fromSection)).From; len(from) > 0 {
