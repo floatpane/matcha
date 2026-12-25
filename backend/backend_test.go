@@ -1,10 +1,43 @@
 package backend
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/url"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/emersion/go-imap/v2"
 )
+
+func TestIsUnreachable(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{refused, true},
+		{&net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "imap.example.com"}}, true},
+		{fmt.Errorf("jmap auth: %w", &url.Error{Op: "Get", URL: "https://jmap.example.com", Err: refused}), true},
+		{fmt.Errorf("authentication error: %w", io.ErrUnexpectedEOF), true},
+		{io.EOF, true},
+		{fmt.Errorf("%w: %w", context.DeadlineExceeded, errors.New("some command")), true},
+		{fmt.Errorf("authentication error: %w", &imap.Error{Type: imap.StatusResponseTypeNo, Text: "connection refused"}), false},
+		{&fs.PathError{Op: "rename", Path: "cur/1", Err: syscall.ENOENT}, false}, // maildir
+		{ErrNotSupported, false},
+		{nil, false},
+	} {
+		if got := IsUnreachable(tt.err); got != tt.want {
+			t.Errorf("IsUnreachable(%v) = %v, want %v", tt.err, got, tt.want)
+		}
+	}
+}
 
 func TestParseSearchQuery(t *testing.T) {
 	q := ParseSearchQuery(`from:alice@example.com to:bob@example.com subject:report body:revenue since:2026-01-01 before:2026-02-01 larger:10240`)

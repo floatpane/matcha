@@ -4,6 +4,8 @@ package backend
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,6 +16,16 @@ import (
 
 // ErrNotSupported is returned when a provider does not support an operation.
 var ErrNotSupported = errors.New("operation not supported by this provider")
+
+// IsUnreachable reports whether a provider failed to reach its server or to
+// get an answer from it, so that the operation may succeed later, unlike one
+// that the server refused.
+func IsUnreachable(err error) bool {
+	var opErr *net.OpError // connecting (name lookups included), reading, writing
+	return errors.As(err, &opErr) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
 
 // Provider is the unified interface that all email backends must implement.
 type Provider interface {

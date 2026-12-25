@@ -334,6 +334,16 @@ func (m *Model) showErrorCmd(msg string) tea.Cmd {
 	return m.showToastCmd(tui.ToastError, msg, 8*time.Second)
 }
 
+// showFetchErrorCmd shows that a fetch failed, unless another error is still on
+// screen: without a connection every fetch fails, and would hide what became
+// of an email the user removed.
+func (m *Model) showFetchErrorCmd(msg string) tea.Cmd {
+	if m.showErrorNotif && m.errorToast.Kind == tui.ToastError {
+		return nil
+	}
+	return m.showErrorCmd(msg)
+}
+
 // showInfoCmd shows msg in the root's toast as information for 4 seconds.
 func (m *Model) showInfoCmd(msg string) tea.Cmd {
 	return m.showToastCmd(tui.ToastInfo, msg, 4*time.Second)
