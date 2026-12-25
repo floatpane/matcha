@@ -863,7 +863,7 @@ func FetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	// An email without a text is not suspicious, but one whose text is listed
 	// and does not come is: the server may send it when asked again.
 	for range 3 {
-		body, mimeType, atts, err = fetchEmailBodyFromMailbox(account, mailbox, uid)
+		body, mimeType, atts, err = fetchEmailBodyFromMailbox(account, mailbox, uid, false)
 		if !errors.Is(err, errTextNotSent) {
 			break
 		}
@@ -871,7 +871,9 @@ func FetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	return body, mimeType, atts, err
 }
 
-func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32) (string, string, []Attachment, error) { //nolint:gocyclo
+// fetchEmailBodyFromMailbox returns ErrNotPrefetched if prefetch is set and
+// canPrefetch leaves the email out.
+func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32, prefetch bool) (string, string, []Attachment, error) { //nolint:gocyclo
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
@@ -969,6 +971,9 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	})
 	bsMsgs, err := fetchCmd.Collect()
 	if err != nil {
+		if prefetch {
+			return "", "", nil, err // the raw message can be large, or signed
+		}
 		rawBytes, rawErr := FetchRawMessageFromMailbox(account, mailbox, uid)
 		if rawErr != nil {
 			return "", "", nil, fmt.Errorf("body structure fetch failed: %w; raw fetch also failed: %w", err, rawErr)
@@ -982,6 +987,9 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	}
 
 	msg := bsMsgs[0]
+	if prefetch && !canPrefetch(msg.BodyStructure) {
+		return "", "", nil, ErrNotPrefetched
+	}
 
 	var senderEmail string
 	if from := envelopeFromHeader(msg.FindBodySection(fromSection)).From; len(from) > 0 {

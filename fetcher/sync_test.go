@@ -1,17 +1,11 @@
 package fetcher
 
 import (
-	"crypto/tls"
-	"io"
-	"log"
-	"net"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/testhome"
@@ -137,27 +131,7 @@ func TestRenumberedFolderLosesItsCachedBodies(t *testing.T) {
 	}
 	newFolder("Work")
 	newFolder("Archive")
-	mem := imapmemserver.New()
-	mem.AddUser(user)
-	server := imapserver.New(&imapserver.Options{
-		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-			return mem.NewSession(), nil, nil
-		},
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{newTestTLSCertificate(t)}},
-		Logger:    log.New(io.Discard, "", 0),
-	})
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	go server.Serve(listener)
-	t.Cleanup(func() { server.Close() })
-	host, port, _ := net.SplitHostPort(listener.Addr().String())
-	account := &config.Account{
-		ID: "a", Email: "user@example.com", Password: "password", ServiceProvider: "custom",
-		IMAPServer: host, Insecure: true, SC: &config.SessionCache{},
-	}
-	account.IMAPPort, _ = strconv.Atoi(port)
+	account := serveMailbox(t, user, nil)
 
 	const threshold = 1 << 20
 	sync := func() {

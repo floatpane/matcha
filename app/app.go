@@ -209,6 +209,8 @@ type Model struct {
 	// inboxOpen is set from entering the inbox until the service is shut
 	// down (esc to the menu); only then do folders get watched.
 	inboxOpen bool
+	// prefetch is about emails that are downloaded before they are opened.
+	prefetch prefetchState
 	// daemonMayBeStale is set while a running daemon may hold older settings
 	// than the disk: at start (it outlives the app) and after settings were
 	// saved with no service to tell. The next daemon connection reloads them.
@@ -1531,6 +1533,7 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.badgeDirty = false
 		cmds = append(cmds, m.syncUnreadBadgeCmd())
 	}
+	cmds = append(cmds, m.prefetchNext())
 	if !m.quitting {
 		// After quitCmd removed the images, placing them again would leave
 		// them drawn on the user's shell.
@@ -2146,11 +2149,16 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		// the marks, and not again for each of them.
 		flagCmds := m.pluginFlagCmds()
 		m.setFolderInboxEmails(msg.FolderName, emails)
+		m.prefetch.folder, m.prefetch.failed = msg.FolderName, msg.Errors
 		// A fetch queued behind this one ends the refresh when it returns.
 		if followUp == nil {
 			m.folderInbox.SetRefreshing(false)
 		}
 		return m, tea.Batch(append(flagCmds, m.pluginNotifyCmd(), errCmd, m.folderInbox.ContinueUnreadFetch(), followUp, retryCmd)...)
+
+	case prefetchedMsg:
+		m.prefetched(msg)
+		return m, nil
 
 	case tui.FetchFolderMoreEmailsMsg:
 		if msg.AccountID == "" || m.config == nil || m.folderInbox == nil || m.folderInbox.GetCurrentFolder() != msg.FolderName {

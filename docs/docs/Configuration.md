@@ -93,7 +93,7 @@ Both can also be set without editing the config: in **Settings → Accounts**, a
 
 `suggest_contacts_from_all_accounts` (default `false`) controls which contacts the composer suggests. When `false`, only contacts used with the sending account are suggested, so work and personal accounts stay separate. When `true`, contacts from all accounts are suggested. Contacts used with the sending account still come first. Toggle via Settings → General → Suggest Contacts from All Accounts.
 
-`body_cache_threshold_mb` sets the maximum size (in megabytes) for the local email body cache. When this limit is reached, least recently accessed cached emails are evicted across all folders to make room for new ones. Defaults to `100` MB if not specified.
+`body_cache_threshold_mb` sets the maximum size (in megabytes) for the local email body cache, which holds the emails you opened and those that are [ready to open](/Features/EMAIL_MANAGEMENT#emails-that-open-at-once). When this limit is reached, least recently accessed cached emails are evicted across all folders to make room for new ones. Defaults to `100` MB if not specified.
 
 `undo_delay_seconds` sets the delay (in seconds) before a sent email is actually delivered, giving you a chance to cancel mistakes. During this window, a notification titled "Message sent" offers `u: undo`. Pressing the configured undo key (or clicking the hint) cancels the send. After the delay expires, the email is transmitted and cannot be undone. Deleting, archiving and moving emails wait the same time and can be undone the same way. Defaults to `5` seconds if not specified or set to `0` or less.
 
