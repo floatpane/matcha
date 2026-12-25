@@ -1792,20 +1792,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		}
 		seen := make(map[string]bool)
 		var cachedFolders []string
-		unread := make(map[string]int)
 		accountFolders := make(map[string][]string)
+		unreadByAccount := make(map[string]map[string]int)
 		for _, acc := range m.config.Accounts {
 			folders, counters := config.GetCachedFolders(acc.ID)
 			if folders != nil {
 				accountFolders[acc.ID] = folders
 			}
+			unreadByAccount[acc.ID] = counters
 			for _, f := range folders {
 				if !seen[f] {
 					seen[f] = true
 					cachedFolders = append(cachedFolders, f)
-				}
-				if count, ok := counters[f]; ok {
-					unread[f] += count
 				}
 			}
 		}
@@ -1816,7 +1814,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		for accID, folders := range accountFolders {
 			m.folderInbox.SetAccountFolders(accID, folders)
 		}
-		m.folderInbox.SetUnreadCounts(unread)
+		for accID, counts := range unreadByAccount {
+			m.folderInbox.SetAccountUnreadCounts(accID, counts)
+		}
 		m.setFolderInboxDefaults()
 		// The service may already run (e.g. after a send from the menu), so
 		// ensureService below would not hand the new inbox to the managers.
@@ -1878,15 +1878,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			return m, nil
 		}
 		var folderNames []string
-		unread := make(map[string]int)
 		for _, f := range msg.MergedFolders {
 			folderNames = append(folderNames, f.Name)
-			if f.Unread > 0 {
-				unread[f.Name] = int(f.Unread)
-			}
 		}
 		m.folderInbox.SetFolders(folderNames)
-		m.folderInbox.SetUnreadCounts(unread)
 		type accountFolders struct {
 			id     string
 			names  []string
@@ -1903,6 +1898,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 			toSave = append(toSave, af)
 			m.folderInbox.SetAccountFolders(accID, af.names)
+			m.folderInbox.SetAccountUnreadCounts(accID, af.unread)
 		}
 		// The folder cache is one shared file: save sequentially, never in
 		// concurrent goroutines that overwrite each other.

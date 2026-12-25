@@ -30,7 +30,7 @@ type FolderInbox struct {
 	folders         []string
 	allFolders      []string
 	accountFolders  map[string][]string
-	unread          map[string]int
+	unreadByAccount map[string]map[string]int
 	activeFolderIdx int
 	currentFolder   string
 	inbox           *Inbox
@@ -136,12 +136,26 @@ func (m *FolderInbox) GetPreviewedAccountID() string {
 }
 
 func (m *FolderInbox) GetUnreadCountsCopy() map[string]int {
-	if m.unread == nil {
-		return make(map[string]int)
-	}
 	result := make(map[string]int)
-	maps.Copy(result, m.unread)
+	for _, counts := range m.unreadByAccount {
+		for folder, count := range counts {
+			result[folder] += count
+		}
+	}
 	return result
+}
+
+// unreadForFolder returns the unread count for folder on the selected account
+// tab, or the sum across accounts on the ALL tab.
+func (m *FolderInbox) unreadForFolder(folder string) int {
+	if m.inbox == nil || m.inbox.currentAccountID == "" {
+		total := 0
+		for _, counts := range m.unreadByAccount {
+			total += counts[folder]
+		}
+		return total
+	}
+	return m.unreadByAccount[m.inbox.currentAccountID][folder]
 }
 
 // sortFolders sorts folder names with INBOX always first, then alphabetically.
@@ -861,26 +875,43 @@ func (m *FolderInbox) showFolders() {
 	m.ensureActiveFolderVisible()
 }
 
-func (m *FolderInbox) SetUnreadCounts(counts map[string]int) {
-	m.unread = counts
-}
-
-func (m *FolderInbox) DecrementUnreadCount(folder string) {
-	if m.unread == nil {
+func (m *FolderInbox) SetAccountUnreadCounts(accountID string, counts map[string]int) {
+	if m.unreadByAccount == nil {
+		m.unreadByAccount = make(map[string]map[string]int)
+	}
+	if len(counts) == 0 {
+		delete(m.unreadByAccount, accountID)
 		return
 	}
-	if m.unread[folder] > 0 {
-		m.unread[folder]--
+	copied := make(map[string]int, len(counts))
+	maps.Copy(copied, counts)
+	m.unreadByAccount[accountID] = copied
+}
+
+func (m *FolderInbox) DecrementUnreadCount(accountID, folder string) {
+	counts := m.unreadByAccount[accountID]
+	if counts == nil || counts[folder] <= 0 {
+		return
 	}
+	if counts[folder] == 1 {
+		delete(counts, folder)
+		return
+	}
+	counts[folder]--
 }
 
 // IncrementUnreadCount increases the unread counter for a folder. It is used to
 // restore the counter when a delete/archive action is undone.
-func (m *FolderInbox) IncrementUnreadCount(folder string) {
-	if m.unread == nil {
-		m.unread = make(map[string]int)
+func (m *FolderInbox) IncrementUnreadCount(accountID, folder string) {
+	if m.unreadByAccount == nil {
+		m.unreadByAccount = make(map[string]map[string]int)
 	}
-	m.unread[folder]++
+	counts := m.unreadByAccount[accountID]
+	if counts == nil {
+		counts = make(map[string]int)
+		m.unreadByAccount[accountID] = counts
+	}
+	counts[folder]++
 }
 
 // SetEmails updates the inbox emails.

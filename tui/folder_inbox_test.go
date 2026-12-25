@@ -42,6 +42,50 @@ func TestFolderPaginationFailureClearsOnlyActiveFolder(t *testing.T) {
 	}
 }
 
+func TestFolderUnreadCountsAreScopedToAccount(t *testing.T) {
+	accounts := []config.Account{
+		{ID: "a", FetchEmail: "a@example.com"},
+		{ID: "b", FetchEmail: "b@example.com"},
+	}
+	fi := NewFolderInbox([]string{keyINBOX, "Archive"}, accounts)
+	fi.SetAccountFolders("a", []string{keyINBOX, "Archive"})
+	fi.SetAccountFolders("b", []string{keyINBOX, "Archive"})
+	fi.SetAccountUnreadCounts("a", map[string]int{keyINBOX: 2, "Archive": 6})
+	fi.SetAccountUnreadCounts("b", map[string]int{keyINBOX: 3, "Archive": 10000})
+
+	for _, tc := range []struct {
+		account     string
+		inbox, arch int
+	}{
+		{"", 5, 10006},
+		{"a", 2, 6},
+		{"b", 3, 10000},
+	} {
+		fi.inbox.currentAccountID = tc.account
+		if got := fi.unreadForFolder(keyINBOX); got != tc.inbox {
+			t.Fatalf("account %q INBOX unread = %d, want %d", tc.account, got, tc.inbox)
+		}
+		if got := fi.unreadForFolder("Archive"); got != tc.arch {
+			t.Fatalf("account %q Archive unread = %d, want %d", tc.account, got, tc.arch)
+		}
+	}
+
+	fi.DecrementUnreadCount("b", "Archive")
+	fi.IncrementUnreadCount("a", "Archive")
+	fi.inbox.currentAccountID = "a"
+	if got := fi.unreadForFolder("Archive"); got != 7 {
+		t.Fatalf("account a Archive unread after increment = %d, want 7", got)
+	}
+	fi.inbox.currentAccountID = "b"
+	if got := fi.unreadForFolder("Archive"); got != 9999 {
+		t.Fatalf("account b Archive unread after decrement = %d, want 9999", got)
+	}
+	fi.inbox.currentAccountID = ""
+	if got := fi.unreadForFolder("Archive"); got != 10006 {
+		t.Fatalf("ALL Archive unread = %d, want 10006", got)
+	}
+}
+
 func TestFolderInboxUnreadOnlyFetchesCurrentFolder(t *testing.T) {
 	const folder = "UnreadTestFolder"
 	accounts := []config.Account{{ID: "a", FetchEmail: "a@example.com"}, {ID: "b", FetchEmail: "b@example.com"}}

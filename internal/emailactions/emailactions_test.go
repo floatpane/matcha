@@ -32,12 +32,12 @@ func (f *fakeFolderInbox) SetEmails(emails []fetcher.Email, accounts []config.Ac
 	f.accounts = accounts
 }
 
-func (f *fakeFolderInbox) IncrementUnreadCount(folder string) {
+func (f *fakeFolderInbox) IncrementUnreadCount(accountID, folder string) {
 	f.incremented = append(f.incremented, folder)
 	f.unread[folder]++
 }
 
-func (f *fakeFolderInbox) DecrementUnreadCount(folder string) {
+func (f *fakeFolderInbox) DecrementUnreadCount(accountID, folder string) {
 	f.decremented = append(f.decremented, folder)
 	f.unread[folder]--
 }
