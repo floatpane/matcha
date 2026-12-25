@@ -617,7 +617,6 @@ type secureDiskConfig struct {
 
 // SaveConfig saves the given configuration to the config file and passwords to the keyring.
 func SaveConfig(config *Config) error {
-	config.linkMailboxes() // an account may have been added or edited
 	secureMode := GetSessionKey() != nil
 
 	if !secureMode {
@@ -651,6 +650,7 @@ func SaveConfig(config *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	config.linkMailboxes() // an account may have been added or edited
 
 	var data []byte
 	if secureMode {
