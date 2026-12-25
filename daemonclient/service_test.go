@@ -159,7 +159,7 @@ func TestDaemonServiceEventsSurviveReconnect(t *testing.T) {
 
 	ev := expectEvent(t, events, daemonrpc.EventSyncComplete)
 	var sc daemonrpc.SyncCompleteEvent
-	if err := json.Unmarshal(ev.Data, &sc); err != nil || sc.Folder != "INBOX" {
+	if err := json.Unmarshal(ev.Data, &sc); err != nil || sc.Folder != "INBOX" || sc.AccountID != "" {
 		t.Fatalf("resync event = %s (%v)", ev.Data, err)
 	}
 

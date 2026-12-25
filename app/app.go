@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -81,6 +82,7 @@ type serviceReadyMsg struct{ svc daemonclient.Service }
 type serviceEventMsg struct {
 	svc    daemonclient.Service
 	event  *daemonrpc.Event
+	synced *tui.FolderEmailsFetchedMsg // see syncedFolder
 	closed bool
 }
 
@@ -106,6 +108,10 @@ const quitSendWait = 15 * time.Second
 const staleWatch = "\x00stale"
 
 const maxBodyFetchRetries = 3
+
+// errNotSynced stands in for the error of an account that was not asked for its
+// emails.
+var errNotSynced = errors.New("not synced")
 
 // fetchStaleAfter is how long a folder fetch may run before it is taken for
 // hung (a connection can stall without ever failing) and stops holding back
@@ -649,6 +655,24 @@ func (m *Model) serviceReady() bool {
 	return true
 }
 
+// syncedFolder returns the list that the daemon cached when it synced the folder
+// ev is about. It returns nil if the server has to be asked instead: the cache
+// does not hold as many emails as the daemon found (it could not write them, for
+// one), or ev names no account, as it stands for events that were lost.
+func syncedFolder(ev *daemonrpc.Event) *tui.FolderEmailsFetchedMsg {
+	var synced daemonrpc.SyncCompleteEvent
+	if ev.Type != daemonrpc.EventSyncComplete || json.Unmarshal(ev.Data, &synced) != nil || synced.AccountID == "" {
+		return nil
+	}
+	emails := slices.DeleteFunc(emailstore.LoadFolderEmailsFromCache(synced.Folder), func(e fetcher.Email) bool {
+		return e.AccountID != synced.AccountID
+	})
+	if len(emails) != synced.EmailCount {
+		return nil
+	}
+	return &tui.FolderEmailsFetchedMsg{FolderName: synced.Folder, AccountID: synced.AccountID, Emails: emails}
+}
+
 // listenForServiceEvents waits for the next daemon event of svc.
 func listenForServiceEvents(svc daemonclient.Service) tea.Cmd {
 	ch := svc.Events()
@@ -660,7 +684,7 @@ func listenForServiceEvents(svc daemonclient.Service) tea.Cmd {
 		if !ok {
 			return serviceEventMsg{svc: svc, closed: true}
 		}
-		return serviceEventMsg{svc: svc, event: ev}
+		return serviceEventMsg{svc: svc, event: ev, synced: syncedFolder(ev)}
 	}
 }
 
@@ -1067,9 +1091,14 @@ func (m *Model) loadFolderInboxCache(folderName string) {
 }
 
 // loadCachedFolder reads a folder's list from disk without the mail that
-// actions removed: a sync may have cached it again since.
+// actions removed: a sync may have cached it again since. The mail of accounts
+// that have lost the folder is left out too, as no sync takes it off the list.
 func (m *Model) loadCachedFolder(folderName string) []fetcher.Email {
-	return m.actionManager.FilterPage(folderName, emailstore.LoadFolderEmailsFromCache(folderName))
+	accounts := m.wantedSubscriptions(folderName)
+	emails := slices.DeleteFunc(emailstore.LoadFolderEmailsFromCache(folderName), func(e fetcher.Email) bool {
+		return accounts[e.AccountID] == ""
+	})
+	return m.actionManager.FilterPage(folderName, emails)
 }
 
 func (m *Model) setFolderInboxDefaults() {
@@ -1088,12 +1117,6 @@ func (m *Model) setFolderInboxEmails(folderName string, emails []fetcher.Email) 
 	m.folderInbox.SetLoadingEmails(false)
 	m.syncPluginStatus()
 	m.syncPluginKeyBindings()
-}
-
-// cacheFolderEmailBodies saves the folder list and prunes cached bodies of
-// mail that is gone. Accounts whose fetch failed are left untouched.
-func (m *Model) cacheFolderEmailBodies(folderName string, emails []fetcher.Email, failed map[string]error) {
-	emailstore.CacheFolderSnapshot(folderName, emails, failed, m.config.GetAccountIDs(), m.config.GetBodyCacheThreshold())
 }
 
 // fetchFolder fetches a folder unless one is already running for it, in which
@@ -1880,6 +1903,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			m.eventsListening = false
 			return m, nil
 		}
+		// The result of a fetch that is running would replace this list, and may
+		// be older: another fetch has to follow it.
+		_, fetching := m.fetchStarted[m.folderName()]
+		if list := msg.synced; list != nil && !fetching && list.FolderName == m.folderName() && m.config.GetAccountByID(list.AccountID) != nil {
+			_, cmd := m.update(*list)
+			return m, tea.Batch(cmd, listenForServiceEvents(m.service))
+		}
 		eventCmds := m.handleDaemonEvent(msg.event)
 		return m, tea.Batch(append(eventCmds, listenForServiceEvents(m.service))...)
 
@@ -2001,15 +2031,29 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if m.folderInbox == nil {
 			return m, followUp
 		}
-		retryCmd := m.actionManager.Retry(msg.FolderName, msg.Emails, msg.Errors)
+		unlisted := msg.Errors // the accounts that Emails say nothing about
+		if msg.AccountID != "" {
+			// The daemon left out what was removed while it made the list.
+			started, unlisted = time.Now(), make(map[string]error)
+			for _, id := range m.config.GetAccountIDs() {
+				if id != msg.AccountID {
+					unlisted[id] = errNotSynced
+				}
+			}
+		}
+		retryCmd := m.actionManager.Retry(msg.FolderName, msg.Emails, unlisted)
 		previous := m.store.FolderEmails[msg.FolderName]
 		if len(previous) == 0 {
 			previous = m.loadCachedFolder(msg.FolderName)
 		}
 		// Accounts whose fetch failed keep their known mail instead of vanishing.
 		// Mail an action removed stays out while the server may still list it.
-		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, started, msg.Errors)
-		emails := emailstore.MergeFolderFetch(previous, fetched, msg.Errors)
+		fetched := m.actionManager.FilterFetched(msg.FolderName, msg.Emails, started, unlisted)
+		m.store.ApplyMarks(msg.FolderName, fetched, started)
+		if msg.AccountID != "" && m.store.Holds(msg.FolderName, msg.AccountID, fetched) {
+			return m, retryCmd // as after most syncs
+		}
+		emails := emailstore.MergeFolderFetch(previous, fetched, unlisted)
 		if m.plugins != nil {
 			// Only mail that actually arrived, not the whole folder on every refresh.
 			for _, email := range emailstore.NewEmails(previous, fetched) {
@@ -2018,7 +2062,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		}
 		m.store.FolderEmails[msg.FolderName] = emails
-		m.cacheFolderEmailBodies(msg.FolderName, emails, msg.Errors)
+		emailstore.PruneFolderBodies(msg.FolderName, emails, unlisted, m.config.GetAccountIDs(), m.config.GetBodyCacheThreshold())
 		var errCmd tea.Cmd
 		if len(msg.Errors) > 0 {
 			errCmd = m.showFetchErrorCmd(fmt.Sprintf("Could not refresh %s for %d account(s); showing cached mail", msg.FolderName, len(msg.Errors)))
@@ -2055,7 +2099,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		msg.Emails = m.actionManager.FilterPage(msg.FolderName, msg.Emails)
 		_, fetchCmd := m.folderInbox.Update(msg)
 		m.store.AppendToFolder(msg.FolderName, msg.Emails)
-		m.cacheFolderEmailBodies(msg.FolderName, m.store.FolderEmails[msg.FolderName], nil)
 		m.syncUnreadBadge()
 		return m, fetchCmd
 

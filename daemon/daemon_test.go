@@ -15,6 +15,7 @@ import (
 
 	"github.com/floatpane/matcha/backend"
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
+	_ "github.com/floatpane/matcha/backend/maildir"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/internal/testhome"
@@ -454,6 +455,35 @@ func TestDaemon_RemovedEmailsLeaveTheCache(t *testing.T) {
 			if err != nil || len(cached) != want {
 				t.Errorf("%s %s: the cache holds %+v (%v), want %d emails", account, method, cached, err, want)
 			}
+		}
+	}
+}
+
+// TestDaemon_RefreshCachesTheList: apps take the list from there when they hear
+// that the folder was synced.
+func TestDaemon_RefreshCachesTheList(t *testing.T) {
+	home := t.TempDir()
+	testhome.Use(t, home)
+	mail := filepath.Join(home, "Mail")
+	for _, dir := range []string{"cur", "new", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(mail, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mail, "new", "1.host"), []byte("Subject: hello\r\n\r\nhi\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a", Protocol: "maildir", MaildirPath: mail}}})
+	params, _ := json.Marshal(daemonrpc.RefreshFolderParams{AccountID: "a", Folder: "INBOX"})
+	if _, err := d.handleRefreshFolder(t.Context(), nil, params); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if cached, _ := config.LoadFolderEmailCache("INBOX"); len(cached) == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the list of the folder was not cached")
 		}
 	}
 }

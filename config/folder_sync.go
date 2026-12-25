@@ -1,12 +1,10 @@
 package config
 
 import (
-	"encoding/json"
+	"cmp"
 	"log"
-	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 )
@@ -78,14 +76,7 @@ func SaveFolderSyncState(folderName, accountID string, state FolderSyncState) er
 		return err
 	}
 	states[accountID] = state
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(states)
-	if err != nil {
-		return err
-	}
-	return SecureWriteFile(path, data, 0600)
+	return writeIfChanged(path, states)
 }
 
 // ReplaceAccountFolderEmails replaces one account's emails in a folder's
@@ -112,8 +103,10 @@ func ReplaceAccountFolderEmails(folderName, accountID string, emails []CachedEma
 			merged = append(merged, e)
 		}
 	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		return merged[i].Date.After(merged[j].Date)
+	// Accounts often have mail of the same time. Its order must not depend on
+	// which of them was synced last, or the list would seem to have changed.
+	slices.SortStableFunc(merged, func(a, b CachedEmail) int {
+		return cmp.Or(b.Date.Compare(a.Date), cmp.Compare(b.UID, a.UID), cmp.Compare(a.AccountID, b.AccountID))
 	})
 	return saveFolderEmailCacheLocked(path, folderName, merged)
 }

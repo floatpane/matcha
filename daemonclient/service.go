@@ -357,7 +357,8 @@ func (s *daemonService) pumpEvents() {
 	}
 }
 
-// emitResync emits one synthetic SyncComplete event per subscribed folder.
+// emitResync emits one synthetic SyncComplete event per subscribed folder. It
+// names no account, as nobody knows which ones the lost events were about.
 // It returns false if the service was closed meanwhile.
 func (s *daemonService) emitResync() bool {
 	s.mu.Lock()
@@ -370,7 +371,7 @@ func (s *daemonService) emitResync() bool {
 			continue
 		}
 		seen[sub.folder] = true
-		data, err := json.Marshal(daemonrpc.SyncCompleteEvent{AccountID: sub.accountID, Folder: sub.folder})
+		data, err := json.Marshal(daemonrpc.SyncCompleteEvent{Folder: sub.folder})
 		if err != nil {
 			continue
 		}
@@ -460,8 +461,18 @@ func (s *daemonService) FetchEmailBody(accountID, folder string, uid uint32) (st
 	return result.Body, result.BodyMIMEType, attachments, nil
 }
 
+// remove runs call, which has the daemon remove emails, and notes it in this
+// process too: a fetch of its own that is running must not cache them again.
+func (s *daemonService) remove(accountID, folder string, uids []uint32, call func(*Client) error) error {
+	if err := s.call(call); err != nil {
+		return err
+	}
+	config.ForgetFolderEmails(folder, accountID, uids)
+	return nil
+}
+
 func (s *daemonService) DeleteEmails(accountID, folder string, uids []uint32) error {
-	return s.call(func(c *Client) error {
+	return s.remove(accountID, folder, uids, func(c *Client) error {
 		return c.Call(daemonrpc.MethodDeleteEmails, daemonrpc.DeleteEmailsParams{
 			AccountID: accountID,
 			Folder:    folder,
@@ -471,7 +482,7 @@ func (s *daemonService) DeleteEmails(accountID, folder string, uids []uint32) er
 }
 
 func (s *daemonService) ArchiveEmails(accountID, folder string, uids []uint32) error {
-	return s.call(func(c *Client) error {
+	return s.remove(accountID, folder, uids, func(c *Client) error {
 		return c.Call(daemonrpc.MethodArchiveEmails, daemonrpc.ArchiveEmailsParams{
 			AccountID: accountID,
 			Folder:    folder,
@@ -481,7 +492,7 @@ func (s *daemonService) ArchiveEmails(accountID, folder string, uids []uint32) e
 }
 
 func (s *daemonService) MoveEmails(accountID string, uids []uint32, src, dst string) error {
-	return s.call(func(c *Client) error {
+	return s.remove(accountID, src, uids, func(c *Client) error {
 		return c.Call(daemonrpc.MethodMoveEmails, daemonrpc.MoveEmailsParams{
 			AccountID:    accountID,
 			UIDs:         uids,

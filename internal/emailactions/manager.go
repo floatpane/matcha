@@ -320,7 +320,6 @@ func (m *Manager) restore(pa *emailstore.PendingAction) {
 			adjustCachedUnread(pa.AccountID, pa.FolderName, h.unread)
 		}
 	}
-	emailstore.SaveFolderEmailsAsync(pa.FolderName, list)
 }
 
 func (m *Manager) OnGracePeriodExpired(msg tui.ActionGracePeriodExpiredMsg) tea.Cmd {

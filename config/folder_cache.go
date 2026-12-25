@@ -1,10 +1,12 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -188,7 +190,6 @@ func removeAccountFromFolderCache(accountID string) error {
 type FolderEmailCache struct {
 	FolderName string        `json:"folder_name"`
 	Emails     []CachedEmail `json:"emails"`
-	UpdatedAt  time.Time     `json:"updated_at"`
 }
 
 // folderEmailCacheDir returns the directory for folder email cache files.
@@ -231,16 +232,20 @@ func SaveFolderEmailCache(folderName string, emails []CachedEmail) error {
 // saveFolderEmailCacheLocked writes a folder's email cache; the caller holds
 // the file lock.
 func saveFolderEmailCacheLocked(path, folderName string, emails []CachedEmail) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	return writeIfChanged(path, FolderEmailCache{FolderName: folderName, Emails: emails})
+}
+
+// writeIfChanged writes v to a cache file unless the file holds just that
+// already, as after most syncs. The caller holds the file lock.
+func writeIfChanged(path string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
 		return err
 	}
-	cache := FolderEmailCache{
-		FolderName: folderName,
-		Emails:     emails,
-		UpdatedAt:  time.Now(),
+	if old, err := SecureReadFile(path); err == nil && bytes.Equal(old, data) {
+		return nil
 	}
-	data, err := json.Marshal(cache)
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	return SecureWriteFile(path, data, 0600)
@@ -261,6 +266,27 @@ func LoadFolderEmailCache(folderName string) ([]CachedEmail, error) {
 		return nil, err
 	}
 	return cache.Emails, nil
+}
+
+// SetFolderEmailsRead marks an account's emails read or unread in a folder's
+// cache.
+func SetFolderEmailsRead(folderName, accountID string, uids []uint32, read bool) error {
+	path, err := folderEmailCacheFile(folderName)
+	if err != nil {
+		return err
+	}
+	defer lockFile(path)()
+	var cache FolderEmailCache
+	found, err := loadJSONForUpdate(path, &cache, true)
+	if err != nil || !found {
+		return err
+	}
+	for i, e := range cache.Emails {
+		if e.AccountID == accountID && slices.Contains(uids, e.UID) {
+			cache.Emails[i].IsRead = read
+		}
+	}
+	return saveFolderEmailCacheLocked(path, folderName, cache.Emails)
 }
 
 func removeAccountFromFolderEmailCaches(accountID string) error {
@@ -311,13 +337,7 @@ func removeAccountFromFolderEmailFile(path, accountID string) error {
 		}
 		return nil
 	}
-	cache.Emails = filtered
-	cache.UpdatedAt = time.Now()
-	data, err := json.Marshal(cache)
-	if err != nil {
-		return err
-	}
-	return SecureWriteFile(path, data, 0600)
+	return saveFolderEmailCacheLocked(path, cache.FolderName, filtered)
 }
 
 func LoadFolderEmailHeaders(folderName string) ([]threading.EmailHeader, error) {

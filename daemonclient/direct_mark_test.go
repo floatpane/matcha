@@ -61,25 +61,40 @@ func TestDirectServiceMarksAListWithOneProviderCall(t *testing.T) {
 	}
 }
 
-// TestDirectServiceTakesRemovedEmailsOffTheCache: the app opens with the
-// cached list next time.
-func TestDirectServiceTakesRemovedEmailsOffTheCache(t *testing.T) {
+// TestServicesTakeRemovedEmailsOffTheCache: the app opens with the cached list
+// next time. The daemon does it too, but a fetch of the app that was running can
+// cache the emails again.
+func TestServicesTakeRemovedEmailsOffTheCache(t *testing.T) {
 	testhome.Use(t, t.TempDir())
-	s := newDirectService(&config.Config{})
-	s.providers["a"] = &markProvider{}
-	for name, remove := range map[string]func() error{
-		"delete":  func() error { return s.DeleteEmails("a", "INBOX", []uint32{1}) },
-		"archive": func() error { return s.ArchiveEmails("a", "INBOX", []uint32{1}) },
-		"move":    func() error { return s.MoveEmails("a", []uint32{1}, "INBOX", "Work") },
-	} {
-		if err := config.SaveFolderEmailCache("INBOX", []config.CachedEmail{{UID: 1, AccountID: "a"}, {UID: 2, AccountID: "a"}}); err != nil {
-			t.Fatal(err)
+	direct := newDirectService(&config.Config{})
+	direct.providers["a"] = &markProvider{}
+	client, server := newTestClient(t)
+	go func() {
+		for {
+			msg, err := server.ReceiveMessage()
+			if err != nil {
+				return
+			}
+			_ = server.SendResponse(msg.Request.ID, true)
 		}
-		if err := remove(); err != nil {
-			t.Fatal(err)
-		}
-		if cached, err := config.LoadFolderEmailCache("INBOX"); err != nil || len(cached) != 1 || cached[0].UID != 2 {
-			t.Errorf("%s: the cache holds %+v (%v), want UID 2 only", name, cached, err)
+	}()
+	daemon := newDaemonService(nil, client)
+	defer daemon.Close()
+	for service, s := range map[string]Service{"direct": direct, "daemon": daemon} {
+		for name, remove := range map[string]func() error{
+			"delete":  func() error { return s.DeleteEmails("a", "INBOX", []uint32{1}) },
+			"archive": func() error { return s.ArchiveEmails("a", "INBOX", []uint32{1}) },
+			"move":    func() error { return s.MoveEmails("a", []uint32{1}, "INBOX", "Work") },
+		} {
+			if err := config.SaveFolderEmailCache("INBOX", []config.CachedEmail{{UID: 1, AccountID: "a"}, {UID: 2, AccountID: "a"}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := remove(); err != nil {
+				t.Fatal(err)
+			}
+			if cached, err := config.LoadFolderEmailCache("INBOX"); err != nil || len(cached) != 1 || cached[0].UID != 2 {
+				t.Errorf("%s, %s: the cache holds %+v (%v), want UID 2 only", service, name, cached, err)
+			}
 		}
 	}
 }

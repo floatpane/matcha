@@ -21,7 +21,7 @@ matcha daemon run      # Run the daemon in the foreground (for systemd/launchd)
 
 ## How It Works
 
-The daemon runs as a separate background process. It communicates with the TUI over a Unix domain socket using a JSON-based protocol.
+The daemon runs as a separate background process. It communicates with the TUI over a Unix domain socket using a JSON-based protocol. Both keep the mail lists in `~/.cache/matcha`: what the daemon has synced, the TUI shows from there and does not ask the mail server again.
 
 ```
 ┌─────────────┐     Unix Socket      ┌──────────────────┐

@@ -13,6 +13,7 @@ import (
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
+	"github.com/floatpane/matcha/fetcher"
 )
 
 // Per-handler timeouts. fetchTimeout covers reads against the upstream IMAP
@@ -293,14 +294,13 @@ func (d *Daemon) handleFetchFolders(ctx context.Context, _ *daemonrpc.Conn, para
 	return folders, nil
 }
 
-func (d *Daemon) handleRefreshFolder(ctx context.Context, _ *daemonrpc.Conn, params json.RawMessage) (any, error) {
+func (d *Daemon) handleRefreshFolder(_ context.Context, _ *daemonrpc.Conn, params json.RawMessage) (any, error) {
 	args, err := decodeParams[daemonrpc.RefreshFolderParams](params)
 	if err != nil {
 		return nil, parseError(err)
 	}
 
-	// Async: fetch in background, push events when done. The server-scoped ctx
-	// outlives the request and is canceled on daemon shutdown.
+	// Async: sync in background, push events when done.
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -313,18 +313,15 @@ func (d *Daemon) handleRefreshFolder(ctx context.Context, _ *daemonrpc.Conn, par
 			}
 		}()
 
-		p, err := d.getProvider(args.AccountID)
-		if err != nil {
-			log.Printf("daemon: refresh provider error: %v", err)
+		acct := d.getAccount(args.AccountID)
+		if acct == nil {
+			log.Printf("daemon: refresh: no account %s", args.AccountID)
 			return
 		}
 
 		d.broadcastToSubscribers(args.AccountID, args.Folder, daemonrpc.EventSyncStarted, daemonrpc.SyncStartedEvent(args))
 
-		fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
-		defer cancel()
-
-		emails, err := p.FetchEmails(fetchCtx, args.Folder, 0, 0)
+		emails, err := fetcher.SyncFolderEmails(acct, args.Folder)
 		if err != nil {
 			d.broadcastToSubscribers(args.AccountID, args.Folder, daemonrpc.EventSyncError, daemonrpc.SyncErrorEvent{
 				AccountID: args.AccountID,

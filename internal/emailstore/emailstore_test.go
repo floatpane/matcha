@@ -82,7 +82,7 @@ func TestMergeFolderFetchKeepsFailedAccounts(t *testing.T) {
 
 // Bodies of an account whose fetch failed must survive the prune, and two
 // accounts sharing a UID must both keep theirs.
-func TestCacheFolderSnapshotSkipsFailedAccounts(t *testing.T) {
+func TestPruneFolderBodiesSkipsFailedAccounts(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
@@ -95,61 +95,21 @@ func TestCacheFolderSnapshotSkipsFailedAccounts(t *testing.T) {
 	_ = config.SaveEmailBody("INBOX", config.CachedEmailBody{UID: 2, AccountID: "a", Body: "deleted on server"}, th)
 
 	emails := []fetcher.Email{{UID: 1, AccountID: "a"}, {UID: 1, AccountID: "b"}}
-	CacheFolderSnapshot("INBOX", emails, map[string]error{"down": errors.New("offline")}, []string{"a", "b", "down"}, th)
-
-	deadline := time.Now().Add(5 * time.Second)
-	for config.GetCachedEmailBody("INBOX", 2, "a", th) != nil {
-		if time.Now().After(deadline) {
-			t.Fatal("stale body for a/2 was not pruned")
-		}
-		time.Sleep(10 * time.Millisecond)
+	PruneFolderBodies("INBOX", emails, map[string]error{"down": errors.New("offline")}, []string{"a", "b", "down"}, th)
+	WaitForBackgroundWrites()
+	if config.GetCachedEmailBody("INBOX", 2, "a", th) != nil {
+		t.Error("stale body for a/2 was not pruned")
 	}
 	for _, acct := range []string{"a", "b", "down"} {
 		if config.GetCachedEmailBody("INBOX", 1, acct, th) == nil {
 			t.Errorf("body for %s/1 was pruned", acct)
 		}
 	}
-	waitForFolderCache(t, "INBOX", 2)
-}
-
-func waitForFolderCache(t *testing.T, folder string, want int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		got := LoadFolderEmailsFromCache(folder)
-		if len(got) == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("folder cache has %d emails, want %d", len(got), want)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// Background saves of one folder must end with the newest snapshot.
-func TestSaveFolderEmailsAsyncNewestWins(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
-	for n := 1; n <= 30; n++ {
-		SaveFolderEmailsAsync("Work", mkEmails(n, "a"))
-	}
-	waitForFolderCache(t, "Work", 30)
-	time.Sleep(50 * time.Millisecond)
-	if got := len(LoadFolderEmailsFromCache("Work")); got != 30 {
-		t.Fatalf("stale snapshot overwrote newest: %d emails", got)
-	}
 }
 
 // newStoreWithSameUID holds UID 5 of account "a" with the given read state in
 // INBOX and in Trash, the mirrors (Emails, EmailsByAcct) showing mirrored.
-func newStoreWithSameUID(t *testing.T, mirrored string, isRead bool) *Store {
-	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
-	t.Cleanup(WaitForBackgroundWrites)
+func newStoreWithSameUID(mirrored string, isRead bool) *Store {
 	s := NewStore()
 	for _, folder := range []string{"INBOX", "Trash"} {
 		if folder != mirrored {
@@ -180,23 +140,16 @@ func requireMirrorsRead(t *testing.T, s *Store, want bool) {
 }
 
 func TestMarkReadLeavesTheSameUIDInOtherFoldersAlone(t *testing.T) {
-	s := newStoreWithSameUID(t, "Trash", false)
+	s := newStoreWithSameUID("Trash", false)
 	s.MarkEmailAsReadInStores(5, "a", "INBOX")
-	WaitForBackgroundWrites()
 
 	requireFolderRead(t, s, "INBOX", true)
 	requireFolderRead(t, s, "Trash", false)
 	requireMirrorsRead(t, s, false)
-	if got := LoadFolderEmailsFromCache("Trash"); len(got) != 0 {
-		t.Errorf("the cache of Trash was written: %+v", got)
-	}
-	if got := LoadFolderEmailsFromCache("INBOX"); len(got) != 1 || !got[0].IsRead {
-		t.Errorf("the cache of INBOX = %+v, want the email read", got)
-	}
 }
 
 func TestMarkReadUpdatesTheMirrorsOfItsFolder(t *testing.T) {
-	s := newStoreWithSameUID(t, "INBOX", false)
+	s := newStoreWithSameUID("INBOX", false)
 	s.MarkEmailAsReadInStores(5, "a", "INBOX")
 
 	requireFolderRead(t, s, "INBOX", true)
@@ -205,23 +158,73 @@ func TestMarkReadUpdatesTheMirrorsOfItsFolder(t *testing.T) {
 }
 
 func TestMarkUnreadLeavesTheSameUIDInOtherFoldersAlone(t *testing.T) {
-	s := newStoreWithSameUID(t, "Trash", true)
+	s := newStoreWithSameUID("Trash", true)
 	s.MarkEmailAsUnreadInStores(5, "a", "INBOX")
-	WaitForBackgroundWrites()
 
 	requireFolderRead(t, s, "INBOX", false)
 	requireFolderRead(t, s, "Trash", true)
 	requireMirrorsRead(t, s, true)
-	if got := LoadFolderEmailsFromCache("Trash"); len(got) != 0 {
-		t.Errorf("the cache of Trash was written: %+v", got)
-	}
 }
 
 func TestMarkUnreadUpdatesTheMirrorsOfItsFolder(t *testing.T) {
-	s := newStoreWithSameUID(t, "INBOX", true)
+	s := newStoreWithSameUID("INBOX", true)
 	s.MarkEmailAsUnreadInStores(5, "a", "INBOX")
 
 	requireFolderRead(t, s, "INBOX", false)
 	requireFolderRead(t, s, "Trash", true)
 	requireMirrorsRead(t, s, false)
+}
+
+// TestMarksWinOverListsMadeBeforeTheServerKnew: such lists used to show an
+// email that was just read as unread again.
+func TestMarksWinOverListsMadeBeforeTheServerKnew(t *testing.T) {
+	s := newStoreWithSameUID("INBOX", false)
+	marked := time.Now()
+	s.MarkEmailAsReadInStores(5, "a", "INBOX")
+	for name, tc := range map[string]struct {
+		folder, account string
+		asked           time.Time
+		want            bool
+	}{
+		"asked for before":              {"INBOX", "a", marked.Add(-time.Hour), true},
+		"asked for nobody knows when":   {"INBOX", "a", time.Time{}, true},
+		"the mark may be on its way":    {"INBOX", "a", marked.Add(time.Second), true},
+		"the server knew":               {"INBOX", "a", marked.Add(time.Hour), false},
+		"same UID, but another folder":  {"Trash", "a", marked, false},
+		"same UID, but another account": {"INBOX", "b", marked, false},
+	} {
+		list := []fetcher.Email{{UID: 5, AccountID: tc.account}}
+		if s.ApplyMarks(tc.folder, list, tc.asked); list[0].IsRead != tc.want {
+			t.Errorf("%s: read = %v, want %v", name, list[0].IsRead, tc.want)
+		}
+	}
+
+	s.MarkEmailAsUnreadInStores(5, "a", "INBOX")
+	list := []fetcher.Email{{UID: 5, AccountID: "a", IsRead: true}}
+	if s.ApplyMarks("INBOX", list, marked); list[0].IsRead {
+		t.Error("marked unread after it was marked read, and shown as read")
+	}
+}
+
+func TestHoldsJustTheseEmailsOfAnAccount(t *testing.T) {
+	a := func(uid uint32, read bool, id string) fetcher.Email {
+		return fetcher.Email{UID: uid, AccountID: "a", IsRead: read, MessageID: id}
+	}
+	s := NewStore()
+	s.SetFolder("INBOX", []fetcher.Email{a(3, false, "three"), {UID: 9, AccountID: "b"}, a(1, true, "one")})
+	for name, tc := range map[string]struct {
+		emails []fetcher.Email
+		want   bool
+	}{
+		"the same":             {[]fetcher.Email{a(3, false, "three"), a(1, true, "one")}, true},
+		"one more":             {[]fetcher.Email{a(4, false, "four"), a(3, false, "three"), a(1, true, "one")}, false},
+		"one less":             {[]fetcher.Email{a(3, false, "three")}, false},
+		"none":                 {nil, false},
+		"one was read":         {[]fetcher.Email{a(3, true, "three"), a(1, true, "one")}, false},
+		"another in its place": {[]fetcher.Email{a(3, false, "three"), a(1, true, "other")}, false},
+	} {
+		if got := s.Holds("INBOX", "a", tc.emails); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
 }

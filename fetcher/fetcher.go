@@ -1603,7 +1603,16 @@ func setSeen(ctx context.Context, account *config.Account, mailbox string, uids 
 	if len(uids) == 0 {
 		return nil
 	}
+	if err := storeSeen(ctx, account, mailbox, uids, seen); err != nil {
+		return err
+	}
+	if err := config.SetFolderEmailsRead(mailbox, account.ID, uids, seen); err != nil {
+		log.Printf("fetcher: could not update the cached list of %s: %v", mailbox, err)
+	}
+	return nil
+}
 
+func storeSeen(ctx context.Context, account *config.Account, mailbox string, uids []uint32, seen bool) error {
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
