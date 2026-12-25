@@ -372,22 +372,38 @@ func BuildEmail(account *config.Account, to, cc, bcc []string, subject, plainBod
 	return buildEmailMsg(account, to, cc, bcc, subject, plainBody, htmlBody, images, attachments, inReplyTo, references, signSMIME, encryptSMIME, signPGP, encryptPGP)
 }
 
-// DeliverRaw sends a pre-built raw MIME message via SMTP without rebuilding it.
+// SubmitJMAP sends a message through the JMAP server of an account. The JMAP
+// backend sets it, since it uses this package itself.
+var SubmitJMAP func(account *config.Account, from string, recipients []string, rawMsg []byte) error
+
+// canSend returns an error if the account has no server to send through.
+func canSend(account *config.Account) error {
+	if account.GetSMTPServer() == "" && (account.Protocol != "jmap" || SubmitJMAP == nil) {
+		return fmt.Errorf("no SMTP server configured for %s", account.Email)
+	}
+	return nil
+}
+
+// DeliverRaw sends a pre-built raw MIME message without rebuilding it: via
+// SMTP or, for a JMAP account without an SMTP server, via JMAP.
 // allRecipients must be the full envelope recipient list (to + cc + bcc).
 func DeliverRaw(account *config.Account, allRecipients []string, rawMsg []byte) error {
-	smtpServer := account.GetSMTPServer()
-	if smtpServer == "" {
-		return fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
+	if err := canSend(account); err != nil {
+		return err
 	}
-	return deliverSMTP(account, smtpServer, account.GetSMTPPort(), allRecipients, rawMsg)
+	if smtpServer := account.GetSMTPServer(); smtpServer != "" {
+		return deliverSMTP(account, smtpServer, account.GetSMTPPort(), allRecipients, rawMsg)
+	}
+	recipients := make([]string, len(allRecipients))
+	for i, r := range allRecipients {
+		recipients[i] = extractBareEmail(r)
+	}
+	return SubmitJMAP(account, extractBareEmail(account.GetSendAsEmail()), recipients, rawMsg)
 }
 
 func SendEmail(account *config.Account, to, cc, bcc []string, subject, plainBody, htmlBody string, images map[string][]byte, attachments map[string][]byte, inReplyTo string, references []string, signSMIME bool, encryptSMIME bool, signPGP bool, encryptPGP bool) ([]byte, error) {
-	smtpServer := account.GetSMTPServer()
-	smtpPort := account.GetSMTPPort()
-
-	if smtpServer == "" {
-		return nil, fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
+	if err := canSend(account); err != nil {
+		return nil, err
 	}
 
 	rawMsg, err := buildEmailMsg(account, to, cc, bcc, subject, plainBody, htmlBody, images, attachments, inReplyTo, references, signSMIME, encryptSMIME, signPGP, encryptPGP)
@@ -396,7 +412,7 @@ func SendEmail(account *config.Account, to, cc, bcc []string, subject, plainBody
 	}
 
 	allRecipients := append(append([]string{}, to...), append(cc, bcc...)...)
-	if err := deliverSMTP(account, smtpServer, smtpPort, allRecipients, rawMsg); err != nil {
+	if err := DeliverRaw(account, allRecipients, rawMsg); err != nil {
 		return nil, err
 	}
 	return rawMsg, nil
@@ -935,13 +951,6 @@ func deliverSMTP(account *config.Account, smtpServer string, smtpPort int, allRe
 // - multipart/alternative with text/plain + text/calendar; method=REPLY
 // - text/calendar part must NOT be Content-Disposition: attachment
 func SendCalendarReply(account *config.Account, to []string, subject, plainBody string, icsData []byte, inReplyTo string, references []string) ([]byte, error) {
-	smtpServer := account.GetSMTPServer()
-	smtpPort := account.GetSMTPPort()
-
-	if smtpServer == "" {
-		return nil, fmt.Errorf("unsupported or missing service_provider: %s", account.ServiceProvider)
-	}
-
 	var msg bytes.Buffer
 	writeMessageHeaders(&msg, account, to, nil, subject, inReplyTo, references)
 
@@ -1023,7 +1032,7 @@ func SendCalendarReply(account *config.Account, to []string, subject, plainBody 
 	rawMsg := make([]byte, msg.Len())
 	copy(rawMsg, msg.Bytes())
 
-	if err := deliverSMTP(account, smtpServer, smtpPort, to, rawMsg); err != nil {
+	if err := DeliverRaw(account, to, rawMsg); err != nil {
 		return nil, err
 	}
 	return rawMsg, nil

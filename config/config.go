@@ -316,10 +316,8 @@ func (a *Account) GetSMTPServer() string {
 		return "smtp.office365.com"
 	case ProviderICloud:
 		return "smtp.mail.me.com"
-	case ProviderCustom:
+	default: // custom, or no provider at all as for POP3 accounts
 		return a.SMTPServer
-	default:
-		return ""
 	}
 }
 
@@ -336,13 +334,11 @@ func (a *Account) GetSMTPPort() int {
 	switch a.ServiceProvider {
 	case ProviderGmail, "outlook", "icloud":
 		return 587
-	case ProviderCustom:
+	default:
 		if a.SMTPPort != 0 {
 			return a.SMTPPort
 		}
 		return 587 // Default SMTP TLS port
-	default:
-		return 587
 	}
 }
 
