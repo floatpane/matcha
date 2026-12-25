@@ -161,7 +161,10 @@ func TestFilePickedOverTheComposerIsAttached(t *testing.T) {
 // since, nor the screen a file picker covered.
 func TestUndoBringsBackTheEmailItCancels(t *testing.T) {
 	for name, meanwhile := range map[string]func(t *testing.T, m *Model){
-		"another email is sent": func(t *testing.T, m *Model) { startSend(t, m, newEmail(m)) },
+		"another email is sent": func(t *testing.T, m *Model) {
+			msgs := startSend(t, m, newEmail(m))
+			t.Cleanup(func() { awaitMsg[sendFinishedMsg](t, msgs, nil) }) // it writes to Drafts
+		},
 		"an email is exported": func(_ *testing.T, m *Model) {
 			m.current = tui.NewEmailView(fetcher.Email{UID: 1, AccountID: "acct"}, 0, 100, 30, tui.MailboxInbox, true)
 			m.Update(tui.GoToSaveFilePickerMsg{Format: "eml"})
@@ -220,15 +223,17 @@ func TestPaletteLeavesTheEmailInDrafts(t *testing.T) {
 	}
 }
 
-func TestPaletteStaysWhenTheDraftCannotBeSaved(t *testing.T) {
+func TestEmailStaysOnScreenWhenTheDraftCannotBeSaved(t *testing.T) {
 	useFreshHome(t)
 	m := newConfiguredModel(t)
 	breakDrafts(t)
 	email := newEmail(m)
-	m.current = email
-	m.Update(tui.GoToSettingsMsg{})
-	if toast := m.errorToast.Message; getCurrentComposer(m.current) != email || !strings.Contains(toast, "Could not save draft") {
-		t.Errorf("the screen is a %T with the toast %q, want the email and the error", m.current, toast)
+	for name, leave := range map[string]tea.Msg{"palette": tui.GoToSettingsMsg{}, "esc": tui.DiscardDraftMsg{ComposerState: email}} {
+		m.current, m.errorToast = email, tui.Toast{}
+		m.Update(leave)
+		if toast := m.errorToast.Message; getCurrentComposer(m.current) != email || !strings.Contains(toast, "Could not save draft") {
+			t.Errorf("%s: the screen is a %T with the toast %q, want the email and the error", name, m.current, toast)
+		}
 	}
 }
 
