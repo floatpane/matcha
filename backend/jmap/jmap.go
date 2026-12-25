@@ -9,11 +9,13 @@ import (
 	"hash/fnv"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	jmapclient "git.sr.ht/~rockorager/go-jmap"
+	"git.sr.ht/~rockorager/go-jmap/core"
 	"git.sr.ht/~rockorager/go-jmap/core/push"
 	"git.sr.ht/~rockorager/go-jmap/mail"
 	"git.sr.ht/~rockorager/go-jmap/mail/email"
@@ -46,6 +48,7 @@ type Provider struct {
 	account   *config.Account
 	client    *jmapclient.Client
 	accountID jmapclient.ID
+	maxGet    int // most emails the server returns at once
 
 	mu         sync.Mutex
 	mailboxes  map[string]jmapclient.ID // name -> ID
@@ -79,17 +82,23 @@ func New(account *config.Account) (*Provider, error) {
 		return nil, fmt.Errorf("jmap: no mail account found in session")
 	}
 
+	maxGet := 500 // the least a server should allow (RFC 8620, section 2)
+	if c, ok := client.Session.Capabilities[jmapclient.CoreURI].(*core.Core); ok && int(c.MaxObjectsInGet) > 0 {
+		maxGet = int(c.MaxObjectsInGet)
+	}
+
 	p := &Provider{
 		account:    account,
 		client:     client,
 		accountID:  acctID,
+		maxGet:     maxGet,
 		mailboxes:  make(map[string]jmapclient.ID),
 		roleToID:   make(map[mailbox.Role]jmapclient.ID),
 		idToJMAPID: make(map[uint32]jmapclient.ID),
 	}
 
 	// Pre-fetch mailbox list
-	if err := p.refreshMailboxes(); err != nil {
+	if _, err := p.refreshMailboxes(); err != nil {
 		return nil, fmt.Errorf("jmap mailboxes: %w", err)
 	}
 	client.HttpClient.Timeout = jmapRequestTimeout
@@ -97,40 +106,94 @@ func New(account *config.Account) (*Provider, error) {
 	return p, nil
 }
 
-func (p *Provider) refreshMailboxes() error {
+// do sends a request. go-jmap returns no error when a method failed or the
+// server refused a change; it only lists them in the response.
+func (p *Provider) do(req *jmapclient.Request) (*jmapclient.Response, error) {
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	for _, inv := range resp.Responses {
+		var refused []map[jmapclient.ID]*jmapclient.SetError
+		switch r := inv.Args.(type) {
+		case *jmapclient.MethodError:
+			return nil, fmt.Errorf("server error: %w", r)
+		case *email.SetResponse:
+			refused = append(refused, r.NotCreated, r.NotUpdated, r.NotDestroyed)
+		case *emailsubmission.SetResponse:
+			refused = append(refused, r.NotCreated, r.NotUpdated, r.NotDestroyed)
+		}
+		for _, changes := range refused {
+			for _, e := range changes {
+				// An email that is already gone must not stop the rest of a batch.
+				if e.Type != "notFound" {
+					return nil, fmt.Errorf("server refused the change: %w", &jmapclient.MethodError{Type: e.Type, Description: e.Description})
+				}
+			}
+		}
+	}
+	return resp, nil
+}
+
+// refreshMailboxes loads the mailbox list, remembers the IDs and returns the
+// folders.
+func (p *Provider) refreshMailboxes() ([]backend.Folder, error) {
 	req := &jmapclient.Request{}
 	req.Invoke(&mailbox.Get{
 		Account: p.accountID,
 	})
 
-	resp, err := p.client.Do(req)
+	resp, err := p.do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	var folders []backend.Folder
 	for _, inv := range resp.Responses {
 		if r, ok := inv.Args.(*mailbox.GetResponse); ok {
+			byID := make(map[jmapclient.ID]*mailbox.Mailbox, len(r.List))
 			for _, mbox := range r.List {
-				p.mailboxes[folderName(mbox)] = mbox.ID
+				byID[mbox.ID] = mbox
+			}
+			for _, mbox := range r.List {
+				name := folderName(mbox, byID)
+				p.mailboxes[name] = mbox.ID
 				if mbox.Role != "" {
 					p.roleToID[mbox.Role] = mbox.ID
 				}
+				folders = append(folders, backend.Folder{
+					Name:      name,
+					Delimiter: "/",
+					Unread:    uint32(mbox.UnreadEmails),
+				})
 			}
 		}
 	}
-	return nil
+	return folders, nil
 }
 
-// folderName reports the inbox as "INBOX" (servers like Fastmail call it
-// "Inbox") so it matches the folder name the rest of the app uses.
-func folderName(mbox *mailbox.Mailbox) string {
-	if mbox.Role == mailbox.RoleInbox {
-		return "INBOX"
+// folderName returns the path of a mailbox, such as "Work/Archive". It
+// reports the inbox as "INBOX" (servers like Fastmail call it "Inbox") so it
+// matches the folder name the rest of the app uses.
+func folderName(mbox *mailbox.Mailbox, byID map[jmapclient.ID]*mailbox.Mailbox) string {
+	var path []string
+	for range byID { // bounded, in case a server sends a loop of parents
+		if mbox.Role == mailbox.RoleInbox {
+			path = append(path, "INBOX")
+			break
+		}
+		path = append(path, mbox.Name)
+		parent, ok := byID[mbox.ParentID]
+		if !ok {
+			break
+		}
+		mbox = parent
 	}
-	return mbox.Name
+	slices.Reverse(path)
+	return strings.Join(path, "/")
 }
 
 // roleID returns the mailbox ID for a role. The maps are rewritten by
@@ -179,55 +242,91 @@ func (p *Provider) FetchEmails(_ context.Context, folder string, limit, offset u
 		return nil, err
 	}
 
-	req := &jmapclient.Request{}
-
-	queryCall := &email.Query{
-		Account: p.accountID,
-		Filter:  &email.FilterCondition{InMailbox: mboxID},
-		Sort: []*email.SortComparator{
-			{Property: "receivedAt", IsAscending: false},
-		},
-		Position: int64(offset),
-	}
-	if limit > 0 {
-		queryCall.Limit = uint64(limit)
-	}
-	queryCallID := req.Invoke(queryCall)
-
-	req.Invoke(&email.Get{
-		Account: p.accountID,
-		ReferenceIDs: &jmapclient.ResultReference{
-			ResultOf: queryCallID,
-			Name:     "Email/query",
-			Path:     "/ids",
-		},
-		Properties: []string{
-			"id", "subject", "from", "to", "replyTo", "receivedAt",
-			"preview", "keywords", jmapMailboxIds, "hasAttachment",
-			"messageId", "inReplyTo", "references",
-		},
-	})
-
-	resp, err := p.client.Do(req)
+	emails, err := p.queryEmails(&email.FilterCondition{InMailbox: mboxID}, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("jmap fetch: %w", err)
 	}
+	return emails, nil
+}
 
-	var emails []backend.Email
-	for _, inv := range resp.Responses {
-		if r, ok := inv.Args.(*email.GetResponse); ok {
-			for _, eml := range r.List {
-				uid := jmapIDToUID(eml.ID)
-				p.mu.Lock()
-				p.idToJMAPID[uid] = eml.ID
-				p.mu.Unlock()
+// queryIDs returns the IDs of the emails that match filter, newest first, and
+// remembers them for resolveUID.
+func (p *Provider) queryIDs(filter email.Filter, limit, offset uint32) ([]jmapclient.ID, error) {
+	var ids []jmapclient.ID
+	for {
+		query := &email.Query{
+			Account: p.accountID,
+			Filter:  filter,
+			Sort: []*email.SortComparator{
+				{Property: "receivedAt", IsAscending: false},
+			},
+			Position: int64(offset) + int64(len(ids)),
+		}
+		if limit > 0 {
+			query.Limit = uint64(limit) - uint64(len(ids))
+		}
+		req := &jmapclient.Request{}
+		req.Invoke(query)
+		resp, err := p.do(req)
+		if err != nil {
+			return nil, err
+		}
 
-				e := jmapEmailToBackend(eml, uid, p.account.ID)
-				emails = append(emails, e)
+		more := false
+		for _, inv := range resp.Responses {
+			if r, ok := inv.Args.(*email.QueryResponse); ok {
+				// Without this, a server that ignores Position would be asked forever.
+				if len(r.IDs) > 0 && r.Position != uint64(query.Position) {
+					return nil, fmt.Errorf("server returned the results from %d, not %d", r.Position, query.Position)
+				}
+				ids = append(ids, r.IDs...)
+				// The server sets Limit when it returns fewer than asked for.
+				more = r.Limit > 0 && uint64(len(r.IDs)) >= r.Limit
 			}
+		}
+		if !more || (limit > 0 && len(ids) >= int(limit)) {
+			break
 		}
 	}
 
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		p.idToJMAPID[jmapIDToUID(id)] = id
+	}
+	return ids, nil
+}
+
+// queryEmails returns the emails that match filter, newest first.
+func (p *Provider) queryEmails(filter email.Filter, limit, offset uint32) ([]backend.Email, error) {
+	ids, err := p.queryIDs(filter, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	var emails []backend.Email
+	for chunk := range slices.Chunk(ids, p.maxGet) {
+		req := &jmapclient.Request{}
+		req.Invoke(&email.Get{
+			Account: p.accountID,
+			IDs:     chunk,
+			Properties: []string{
+				"id", "subject", "from", "to", "cc", "replyTo", "receivedAt",
+				"keywords", "messageId", "inReplyTo", "references",
+			},
+		})
+		resp, err := p.do(req)
+		if err != nil {
+			return nil, err
+		}
+		for _, inv := range resp.Responses {
+			if r, ok := inv.Args.(*email.GetResponse); ok {
+				for _, eml := range r.List {
+					emails = append(emails, jmapEmailToBackend(eml, jmapIDToUID(eml.ID), p.account.ID))
+				}
+			}
+		}
+	}
 	return emails, nil
 }
 
@@ -237,49 +336,10 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 		return nil, err
 	}
 
-	req := &jmapclient.Request{}
-	queryCallID := req.Invoke(&email.Query{
-		Account: p.accountID,
-		Filter:  buildSearchFilter(mboxID, query),
-		Sort: []*email.SortComparator{
-			{Property: "receivedAt", IsAscending: false},
-		},
-		Limit: uint64(searchLimit(query)),
-	})
-
-	req.Invoke(&email.Get{
-		Account: p.accountID,
-		ReferenceIDs: &jmapclient.ResultReference{
-			ResultOf: queryCallID,
-			Name:     "Email/query",
-			Path:     "/ids",
-		},
-		Properties: []string{
-			"id", "subject", "from", "to", "replyTo", "receivedAt",
-			"preview", "keywords", jmapMailboxIds, "hasAttachment",
-			"messageId",
-		},
-	})
-
-	resp, err := p.client.Do(req)
+	emails, err := p.queryEmails(buildSearchFilter(mboxID, query), searchLimit(query), 0)
 	if err != nil {
 		return nil, fmt.Errorf("jmap search: %w", err)
 	}
-
-	var emails []backend.Email
-	for _, inv := range resp.Responses {
-		if r, ok := inv.Args.(*email.GetResponse); ok {
-			for _, eml := range r.List {
-				uid := jmapIDToUID(eml.ID)
-				p.mu.Lock()
-				p.idToJMAPID[uid] = eml.ID
-				p.mu.Unlock()
-
-				emails = append(emails, jmapEmailToBackend(eml, uid, p.account.ID))
-			}
-		}
-	}
-
 	return emails, nil
 }
 
@@ -335,7 +395,7 @@ func (p *Provider) FetchEmailBody(_ context.Context, folder string, uid uint32) 
 		FetchTextBodyValues: true,
 	})
 
-	resp, err := p.client.Do(req)
+	resp, err := p.do(req)
 	if err != nil {
 		return "", "", nil, fmt.Errorf("jmap body: %w", err)
 	}
@@ -344,22 +404,14 @@ func (p *Provider) FetchEmailBody(_ context.Context, folder string, uid uint32) 
 		if r, ok := inv.Args.(*email.GetResponse); ok && len(r.List) > 0 {
 			eml := r.List[0]
 
-			// Get body text (prefer HTML)
+			// Get body text (prefer HTML). HTMLBody lists plain text when
+			// there is no HTML version.
 			var body, mimeType string
-			for _, part := range eml.HTMLBody {
-				if val, ok := eml.BodyValues[part.PartID]; ok {
+			for _, part := range slices.Concat(eml.HTMLBody, eml.TextBody) {
+				if val, ok := eml.BodyValues[part.PartID]; ok && val.Value != "" {
 					body = val.Value
-					mimeType = "text/html"
+					mimeType = part.Type
 					break
-				}
-			}
-			if body == "" {
-				for _, part := range eml.TextBody {
-					if val, ok := eml.BodyValues[part.PartID]; ok {
-						body = val.Value
-						mimeType = "text/plain"
-						break
-					}
 				}
 			}
 
@@ -411,7 +463,7 @@ func (p *Provider) FetchRawMessage(_ context.Context, folder string, uid uint32)
 		Properties: []string{"id", "blobId"},
 	})
 
-	resp, err := p.client.Do(req)
+	resp, err := p.do(req)
 	if err != nil {
 		return nil, fmt.Errorf("jmap raw message: %w", err)
 	}
@@ -458,7 +510,7 @@ func (p *Provider) setSeen(folder string, uids []uint32, seen any) error {
 
 	req := &jmapclient.Request{}
 	req.Invoke(&email.Set{Account: p.accountID, Update: update})
-	_, err := p.client.Do(req)
+	_, err := p.do(req)
 	return err
 }
 
@@ -468,28 +520,62 @@ func (p *Provider) DeleteEmail(_ context.Context, folder string, uid uint32) err
 		return err
 	}
 
-	trashID, ok := p.roleID(mailbox.RoleTrash)
-	if !ok {
+	trashID, hasTrash := p.roleID(mailbox.RoleTrash)
+	folderID, _ := p.resolveMailboxID(folder)
+
+	var patch jmapclient.Patch
+	switch {
+	case !hasTrash:
 		// No trash, permanently delete
-		req := &jmapclient.Request{}
-		req.Invoke(&email.Set{
-			Account: p.accountID,
-			Destroy: []jmapclient.ID{jmapID},
-		})
-		_, err = p.client.Do(req)
-		return err
+	case folderID != trashID:
+		// Move to trash
+		patch = jmapclient.Patch{jmapMailboxIds: map[jmapclient.ID]bool{trashID: true}}
+	default:
+		// Destroying an email deletes it from every mailbox, so one that is
+		// filed elsewhere only leaves the trash (RFC 8621, section 4.6).
+		elsewhere, err := p.inOtherMailbox(jmapID, trashID)
+		if err != nil {
+			return err
+		}
+		if elsewhere {
+			patch = jmapclient.Patch{jmapMailboxIds + "/" + string(trashID): nil}
+		}
 	}
 
-	// Move to trash
+	change := &email.Set{Account: p.accountID}
+	if patch != nil {
+		change.Update = map[jmapclient.ID]jmapclient.Patch{jmapID: patch}
+	} else {
+		change.Destroy = []jmapclient.ID{jmapID}
+	}
 	req := &jmapclient.Request{}
-	req.Invoke(&email.Set{
-		Account: p.accountID,
-		Update: map[jmapclient.ID]jmapclient.Patch{
-			jmapID: {jmapMailboxIds: map[jmapclient.ID]bool{trashID: true}},
-		},
-	})
-	_, err = p.client.Do(req)
+	req.Invoke(change)
+	_, err = p.do(req)
 	return err
+}
+
+// inOtherMailbox reports whether an email is in any other mailbox than mboxID.
+func (p *Provider) inOtherMailbox(jmapID, mboxID jmapclient.ID) (bool, error) {
+	req := &jmapclient.Request{}
+	req.Invoke(&email.Get{
+		Account:    p.accountID,
+		IDs:        []jmapclient.ID{jmapID},
+		Properties: []string{"id", jmapMailboxIds},
+	})
+	resp, err := p.do(req)
+	if err != nil {
+		return false, err
+	}
+	for _, inv := range resp.Responses {
+		if r, ok := inv.Args.(*email.GetResponse); ok && len(r.List) > 0 {
+			for id := range r.List[0].MailboxIDs {
+				if id != mboxID {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
 }
 
 func (p *Provider) ArchiveEmail(_ context.Context, folder string, uid uint32) error {
@@ -510,7 +596,7 @@ func (p *Provider) ArchiveEmail(_ context.Context, folder string, uid uint32) er
 			jmapID: {jmapMailboxIds: map[jmapclient.ID]bool{archiveID: true}},
 		},
 	})
-	_, err = p.client.Do(req)
+	_, err = p.do(req)
 	return err
 }
 
@@ -532,7 +618,7 @@ func (p *Provider) MoveEmail(_ context.Context, uid uint32, srcFolder, dstFolder
 			jmapID: {jmapMailboxIds: map[jmapclient.ID]bool{dstID: true}},
 		},
 	})
-	_, err = p.client.Do(req)
+	_, err = p.do(req)
 	return err
 }
 
@@ -669,38 +755,12 @@ func (p *Provider) SendEmail(_ context.Context, msg *backend.OutgoingEmail) erro
 	}
 	req.Invoke(subReq)
 
-	_, err = p.client.Do(req)
+	_, err = p.do(req)
 	return err
 }
 
 func (p *Provider) FetchFolders(_ context.Context) ([]backend.Folder, error) {
-	if err := p.refreshMailboxes(); err != nil {
-		return nil, err
-	}
-
-	req := &jmapclient.Request{}
-	req.Invoke(&mailbox.Get{
-		Account: p.accountID,
-	})
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
-	var folders []backend.Folder
-	for _, inv := range resp.Responses {
-		if r, ok := inv.Args.(*mailbox.GetResponse); ok {
-			for _, mbox := range r.List {
-				folders = append(folders, backend.Folder{
-					Name:      folderName(mbox),
-					Delimiter: "/",
-				})
-			}
-		}
-	}
-
-	return folders, nil
+	return p.refreshMailboxes()
 }
 
 func (p *Provider) Watch(_ context.Context, _ string) (<-chan backend.NotifyEvent, func(), error) {
@@ -760,42 +820,28 @@ func (p *Provider) resolveUID(folder string, uid uint32) (jmapclient.ID, error) 
 	return p.resolveUIDByQuery(folder, uid)
 }
 
-// resolveUIDByQuery fetches all email IDs in the folder from JMAP via
-// Email/query, hashes each one, and returns the ID whose hash matches uid.
-// It also warms the local cache as a side effect.
+// resolveUIDByQuery fetches the email IDs in the folder from JMAP via
+// Email/query, newest first, until the hash of one matches uid. It also warms
+// the local cache as a side effect.
 func (p *Provider) resolveUIDByQuery(folder string, uid uint32) (jmapclient.ID, error) {
 	mboxID, err := p.resolveMailboxID(folder)
 	if err != nil {
 		return "", fmt.Errorf("jmap: resolving mailbox for UID lookup: %w", err)
 	}
 
-	req := &jmapclient.Request{}
-	req.Invoke(&email.Query{
-		Account: p.accountID,
-		Filter:  &email.FilterCondition{InMailbox: mboxID},
-		Limit:   10000,
-	})
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("jmap: querying IDs for UID lookup: %w", err)
-	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	for _, inv := range resp.Responses {
-		if r, ok := inv.Args.(*email.QueryResponse); ok {
-			for _, id := range r.IDs {
-				h := jmapIDToUID(id)
-				p.idToJMAPID[h] = id
-				if h == uid {
-					return id, nil
-				}
-			}
+	const page = 10000
+	for offset := uint32(0); ; offset += page {
+		ids, err := p.queryIDs(&email.FilterCondition{InMailbox: mboxID}, page, offset)
+		if err != nil {
+			return "", fmt.Errorf("jmap: querying IDs for UID lookup: %w", err)
+		}
+		if id, err := p.lookupJMAPID(uid); err == nil {
+			return id, nil
+		}
+		if len(ids) < page {
+			return "", fmt.Errorf("jmap: no email found for UID %d in folder %q", uid, folder)
 		}
 	}
-	return "", fmt.Errorf("jmap: no email found for UID %d in folder %q", uid, folder)
 }
 
 // lookupJMAPID resolves a uint32 UID hash back to the JMAP string ID.
@@ -832,7 +878,7 @@ func jmapEmailToBackend(eml *email.Email, uid uint32, accountID string) backend.
 	if len(eml.From) > 0 {
 		e.From = eml.From[0].String()
 	}
-	for _, addr := range eml.To {
+	for _, addr := range slices.Concat(eml.To, eml.CC) {
 		e.To = append(e.To, addr.Email)
 	}
 	for _, addr := range eml.ReplyTo {
