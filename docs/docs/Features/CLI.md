@@ -245,14 +245,16 @@ matcha send-patch --from work@company.com --to reviewer@example.com
 ### How it behaves
 
 - **Patch generation.** Matcha runs `git format-patch --stdout` on the
-  specified `--range` inside `--repo`. The output is a standard RFC 5322 email
-  containing the commit message and unified diff.
+  specified `--range` inside `--repo`. As with `git send-email`, every commit
+  is sent as an email of its own, and the later ones of a series are replies to
+  the first. `--subject` works only for a single commit.
 - **From rewriting.** The `From:` header is rewritten to your configured
-  account's sending identity so the SMTP server accepts it. The original git
-  author is preserved in the patch body's `From:` line, as `git format-patch`
-  always includes it.
-- **Recipient collection.** Recipients are merged from the patch's own `To:`
-  and `Cc:` headers, the `--cc` flag, and the `--to` flag (deduplicated).
+  account's sending identity so the SMTP server accepts it. If somebody else
+  wrote the commit, a `From:` line at the start of the text names the author,
+  which `git am` and Matcha use when they apply the patch.
+- **Recipient collection.** Every patch goes to the `--to` and `--cc`
+  recipients. Without `--cc`, the `format.cc` of your git config is used.
+  `Cc:` lines in a commit message are not followed.
 - **Sent folder.** The sent message is appended to your Sent folder
   automatically, except for Gmail (which auto-appends sent messages).
 

@@ -13,7 +13,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"mime"
+	"mime/quotedprintable"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -184,6 +187,9 @@ func formatPatch(repoDir, commitRange string, args []string) ([]byte, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
+	// The user's git config may turn these on. PatchEmails names the author and
+	// links the emails itself, and git's cover letter is a template to edit.
+	args = append(args, "--no-from", "--no-thread", "--no-attach", "--no-cover-letter")
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repoDir
 	var stdout, stderr bytes.Buffer
@@ -199,6 +205,90 @@ func formatPatch(repoDir, commitRange string, args []string) ([]byte, error) {
 		return nil, fmt.Errorf("git format-patch produced no output for range %q", commitRange)
 	}
 	return stdout.Bytes(), nil
+}
+
+var (
+	// emailStart matches the line before every email in the output of git
+	// format-patch, whose date is always the same.
+	// ponytail: a commit message that quotes a whole patch email is cut there,
+	// as by git mailsplit; format.mboxrd would tell the two apart.
+	emailStart = regexp.MustCompile(`(?m)^From ([0-9a-f]{40,64}) Mon Sep 17 00:00:00 2001\n(From: )`)
+	// authorHeader matches the From header, which git folds if it is long.
+	authorHeader = regexp.MustCompile(`(?m)^From: (.*(?:\n .*)*)`)
+	// sendHeaders match the headers that PatchEmails sets.
+	sendHeaders = regexp.MustCompile(`(?m)^(?:Date|MIME-Version|Content-Transfer-Encoding): .*\n`)
+	// fragileText matches what mail servers change: they end every line in CR
+	// LF, and break lines of more than 998 characters.
+	fragileText = regexp.MustCompile(`\r|[^\n]{999}`)
+)
+
+// PatchEmails returns the patches in the output of git format-patch as git
+// send-email sends them for the address from: one email each, with the current
+// date, the later ones in reply to the first. If somebody else wrote a commit,
+// the text starts with a From line, where git am looks for the author: servers
+// refuse mail that is not from the account's own address.
+func PatchEmails(mbox []byte, from string) ([][]byte, error) {
+	starts := emailStart.FindAllSubmatchIndex(mbox, -1)
+	if len(starts) == 0 {
+		return nil, fmt.Errorf("no patches in the output of git format-patch")
+	}
+	emails := make([][]byte, len(starts))
+	address := strings.TrimSuffix(from[strings.LastIndex(from, "<")+1:], ">")
+	date := time.Now().Add(-time.Duration(len(starts)) * time.Second)
+	var firstID string
+	for i, start := range starts {
+		end := len(mbox)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		header, body, _ := strings.Cut(string(mbox[start[4]:end]), "\n\n")
+		header = sendHeaders.ReplaceAllString(header+"\n", "")
+
+		author := strings.ReplaceAll(authorHeader.FindStringSubmatch(header)[1], "\n ", " ")
+		if decoded, err := new(mime.WordDecoder).DecodeHeader(author); err == nil {
+			author = decoded
+		}
+		if author != from {
+			body = "From: " + author + "\n\n" + body
+		}
+		header = authorHeader.ReplaceAllLiteralString(header, "From: "+from)
+
+		date = date.Add(time.Second)
+		id := fmt.Sprintf("<%s.%d.git.%s>", mbox[start[2]:start[3]], date.Unix(), address)
+		header += "Date: " + date.Format(time.RFC1123Z) + "\nMessage-ID: " + id + "\n"
+		if i == 0 {
+			firstID = id
+		} else {
+			header += "In-Reply-To: " + firstID + "\nReferences: " + firstID + "\n"
+		}
+
+		encoding := "8bit"
+		if fragileText.MatchString(body) {
+			encoding, body = "quoted-printable", quotedPrintable(body)
+		}
+		header += "MIME-Version: 1.0\nContent-Transfer-Encoding: " + encoding + "\n"
+		if !strings.Contains(header, "\nContent-Type: ") {
+			header += "Content-Type: text/plain; charset=UTF-8\n"
+		}
+		emails[i] = []byte(strings.ReplaceAll(header+"\n"+body, "\n", "\r\n"))
+	}
+	return emails, nil
+}
+
+// quotedPrintable encodes every line of text on its own, so that a CR at its
+// end is encoded too.
+func quotedPrintable(text string) string {
+	var b strings.Builder
+	for i, line := range strings.Split(text, "\n") {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		w := quotedprintable.NewWriter(&b)
+		w.Binary = true
+		_, _ = w.Write([]byte(line))
+		_ = w.Close()
+	}
+	return strings.ReplaceAll(b.String(), "\r\n", "\n")
 }
 
 // FormatPatch constructs a format-patch email from structured data using

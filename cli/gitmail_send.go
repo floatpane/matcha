@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/fetcher"
 	"github.com/floatpane/matcha/gitmail"
 	"github.com/floatpane/matcha/internal/address"
@@ -79,16 +80,33 @@ func RunSendPatch(args []string) error {
 		return err
 	}
 
-	// Rewrite the From header to use the configured account's sending
-	// identity. SMTP servers reject messages whose From address doesn't
-	// match the authenticated account.
-	rawPatch = rewriteFromHeader(rawPatch, account.FormatFromHeader())
+	emails, err := gitmail.PatchEmails(rawPatch, account.FormatFromHeader())
+	if err != nil {
+		return err
+	}
+	if *subject != "" && len(emails) > 1 {
+		return fmt.Errorf("--subject needs a single patch, but %s has %d", *rangeArg, len(emails))
+	}
+	for i, email := range emails {
+		if err := sendPatchEmail(account, *to, *cc, email); err != nil {
+			if i > 0 {
+				err = fmt.Errorf("sent %d of %d patches, then: %w", i, len(emails), err)
+			}
+			return err
+		}
+	}
 
+	fmt.Println("Patch sent successfully.")
+	return nil
+}
+
+// sendPatchEmail sends one of the emails of PatchEmails.
+func sendPatchEmail(account *config.Account, to, cc string, rawPatch []byte) error {
 	// Inject the To and Cc headers from the CLI into the raw message so the
 	// delivered and sent copies actually contain the recipients. git
 	// format-patch --stdout does not emit To or Cc headers by default.
-	rawPatch = rewriteToHeader(rawPatch, *to)
-	rawPatch = rewriteCcHeader(rawPatch, *cc)
+	rawPatch = rewriteToHeader(rawPatch, to)
+	rawPatch = rewriteCcHeader(rawPatch, cc)
 
 	// Parse the patch to extract recipients
 	p, err := gitmail.ParsePatch(rawPatch)
@@ -96,8 +114,8 @@ func RunSendPatch(args []string) error {
 		return fmt.Errorf("failed to parse generated patch: %w", err)
 	}
 
-	// Collect all recipients (--to, --cc and the Cc of the patch)
-	recipients := slices.Concat(splitEmailAddrs(*to), splitEmailAddrs(p.Header.Get("Cc")), splitEmailAddrs(*cc))
+	// Collect all recipients from the To and Cc headers
+	recipients := slices.Concat(splitEmailAddrs(p.Header.Get("To")), splitEmailAddrs(p.Header.Get("Cc")))
 	if len(recipients) == 0 {
 		return fmt.Errorf("no recipients found")
 	}
@@ -114,8 +132,6 @@ func RunSendPatch(args []string) error {
 			log.Printf("Warning: patch sent, but could not copy to Sent folder: %v", err)
 		}
 	}
-
-	fmt.Println("Patch sent successfully.")
 	return nil
 }
 
@@ -136,21 +152,6 @@ func overrideSubject(raw []byte, subject string) []byte {
 // splitEmailAddrs splits a list of recipients (see address.Split).
 func splitEmailAddrs(s string) []string {
 	return address.Split(s)
-}
-
-// rewriteFromHeader replaces the From header in a raw RFC 5322 message with
-// the given address. Handles both \r\n and \n line endings.
-func rewriteFromHeader(raw []byte, from string) []byte {
-	for _, sep := range []string{"\r\n", "\n"} {
-		lines := strings.Split(string(raw), sep)
-		for i, line := range lines {
-			if strings.HasPrefix(strings.ToLower(line), "from:") {
-				lines[i] = "From: " + from
-				return []byte(strings.Join(lines, sep))
-			}
-		}
-	}
-	return raw
 }
 
 // rewriteToHeader replaces or inserts a To header in a raw RFC 5322 message.
@@ -183,6 +184,9 @@ func rewriteHeader(raw []byte, name, value string) []byte {
 
 	found := false
 	for i, line := range lines {
+		if line == "" {
+			break // the text may have such lines too
+		}
 		if strings.HasPrefix(strings.ToLower(line), lowerName+":") {
 			lines[i] = value
 			found = true
