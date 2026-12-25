@@ -40,6 +40,10 @@ func RunContactsExport(args []string) error {
 		return nil
 	}
 
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+
 	formatStr := strings.ToLower(*format)
 	if formatStr != "json" && formatStr != "csv" {
 		return fmt.Errorf("invalid format '%s': must be 'json' or 'csv'", *format)
@@ -60,7 +64,7 @@ func runExportContacts(format, outputPath string, noHeader bool) error {
 
 		key, err := config.VerifyPassword(password)
 		if err != nil {
-			return fmt.Errorf("incorrect password")
+			return err
 		}
 
 		config.SetSessionKey(key)
@@ -78,8 +82,7 @@ func runExportContacts(format, outputPath string, noHeader bool) error {
 	contacts = contactsCache.Contacts
 
 	if len(contacts) == 0 {
-		fmt.Fprintln(os.Stderr, "No contacts found in cache")
-		return nil
+		return fmt.Errorf("no contacts found in cache")
 	}
 
 	var outputData []byte
@@ -133,8 +136,8 @@ func exportToCSV(contacts []config.Contact, noHeader bool) ([]byte, error) {
 	for _, c := range contacts {
 		usage := config.ContactAggregateUsage(c)
 		record := []string{
-			escapeCSV(c.Name),
-			escapeCSV(c.Email),
+			c.Name,
+			c.Email,
 			usage.LastUsed.Format("2006-01-02T15:04:05Z07:00"),
 			fmt.Sprintf("%d", usage.UseCount),
 		}
@@ -145,13 +148,6 @@ func exportToCSV(contacts []config.Contact, noHeader bool) ([]byte, error) {
 
 	writer.Flush()
 	return []byte(buf.String()), writer.Error()
-}
-
-func escapeCSV(s string) string {
-	if strings.ContainsAny(s, `,"`) {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-	}
-	return s
 }
 
 func promptForPassword() (string, error) {

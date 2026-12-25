@@ -10,6 +10,7 @@ This package is the IMAP client layer for Matcha. It:
 - Keeps up to two logged-in connections per account for two minutes, so that most operations need no login, and limits how many are open at a time (see `pool.go`)
 - Fetches email lists with pagination and per-account filtering (using `FetchEmail` to match relevant messages)
 - Retrieves full email bodies with MIME part traversal (preferring HTML over plain text)
+- Downloads small, unsigned and unencrypted emails before they are opened (see `prefetch.go`)
 - Handles attachments including inline images (with CID references) and file attachments
 - Supports S/MIME decryption (opaque and enveloped) and detached signature verification
 - Provides mailbox operations: delete (move to trash; expunge when already in trash), archive (move), and folder-to-folder moves

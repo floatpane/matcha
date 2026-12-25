@@ -4,18 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/floatpane/matcha/backend"
 	_ "github.com/floatpane/matcha/backend/imap" // register imap backend for provider tests
+	_ "github.com/floatpane/matcha/backend/maildir"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/daemonrpc"
 	"github.com/floatpane/matcha/internal/httpclient"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func TestPIDFile(t *testing.T) {
@@ -78,13 +84,20 @@ func TestPIDFile_DeadProcess(t *testing.T) {
 // connected client. The server and connection are torn down via t.Cleanup.
 func serveDaemon(t *testing.T, d *Daemon) *daemonrpc.Conn {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "d.sock")
+	// Not t.TempDir: with the test's name in it, the path can exceed the
+	// length limit of socket paths.
+	dir, err := os.MkdirTemp("", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = d.server.Serve(ctx, l) }()
+	go func() { _ = d.server.Serve(ctx, clientListener{l}) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = l.Close()
@@ -138,6 +151,39 @@ func TestDaemon_StatusHandler(t *testing.T) {
 	}
 	if result.Uptime < 120 {
 		t.Errorf("uptime = %d, want >= 120", result.Uptime)
+	}
+}
+
+func TestDaemon_ShutdownRequest(t *testing.T) {
+	d := New(&config.Config{})
+	conn := serveDaemon(t, d)
+
+	msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: daemonrpc.MethodShutdown})
+	if msg.Response == nil || msg.Response.Error != nil {
+		t.Fatalf("Shutdown = %+v, want success", msg)
+	}
+	select {
+	case <-d.shutdown:
+	default:
+		t.Fatal("the daemon keeps running")
+	}
+}
+
+// A request and a signal may come at once: closing the channel twice would
+// crash the daemon.
+func TestDaemon_ConcurrentShutdown(t *testing.T) {
+	for range 10000 {
+		d := &Daemon{shutdown: make(chan struct{})}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				<-start
+				d.Shutdown()
+			})
+		}
+		close(start)
+		wg.Wait()
 	}
 }
 
@@ -291,6 +337,7 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail", Protocol: "imap"}
 	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail", Protocol: "imap"}
 	d := New(&config.Config{Accounts: []config.Account{a}})
+	d.idleWatcher = &fakeIdle{}
 
 	if err := config.SaveConfig(&config.Config{Accounts: []config.Account{a, b}}); err != nil {
 		t.Fatal(err)
@@ -305,9 +352,104 @@ func TestDaemon_GetAccountReloadsConfigWhenUnknown(t *testing.T) {
 	}
 }
 
-// TestDaemon_NewMailForAGoneAccountDoesNotReload: IDLE keeps running for an
-// account deleted since the daemon started; its new mail must not reload the
-// settings every time.
+// fakeIdle records the accounts it was last told to watch.
+type fakeIdle struct {
+	watched []string
+	folder  string
+	folders chan map[string]string // gets the folders of every WatchFolders
+}
+
+func (f *fakeIdle) WatchAll(accounts []config.Account, folder string) {
+	f.watched = nil
+	for _, a := range accounts {
+		f.watched = append(f.watched, a.ID)
+	}
+	f.folder = folder
+}
+
+func (f *fakeIdle) WatchFolders(_ []config.Account, folders map[string]string) {
+	if f.folders != nil {
+		f.folders <- folders
+	}
+}
+
+func (f *fakeIdle) StopAllAndWaitTimeout(time.Duration) error { return nil }
+
+// TestDaemon_WatchesOpenFolders: new mail in a folder that an app shows used to
+// appear only with the next periodic sync, unless the folder was INBOX.
+func TestDaemon_WatchesOpenFolders(t *testing.T) {
+	previous := openFolderDelay
+	openFolderDelay = 20 * time.Millisecond
+	t.Cleanup(func() { openFolderDelay = previous })
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a"}, {ID: "b"}}})
+	idle := &fakeIdle{folders: make(chan map[string]string, 8)}
+	d.openWatcher = idle
+	conn := serveDaemon(t, d)
+	call := func(method, account, folder string) {
+		t.Helper()
+		params, _ := json.Marshal(daemonrpc.SubscribeParams{AccountID: account, Folder: folder})
+		roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: params})
+	}
+	expect := func(want map[string]string) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for { // a slow test machine may also report a state in between
+			select {
+			case got := <-idle.folders:
+				if maps.Equal(got, want) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("never watched %v", want)
+			}
+		}
+	}
+
+	call(daemonrpc.MethodSubscribe, "a", "INBOX")
+	expect(map[string]string{})
+	call(daemonrpc.MethodUnsubscribe, "a", "INBOX")
+	call(daemonrpc.MethodSubscribe, "a", "Work")
+	call(daemonrpc.MethodSubscribe, "b", "Work: old")
+	expect(map[string]string{"a": "Work", "b": "Work: old"})
+	call(daemonrpc.MethodUnsubscribe, "b", "Work: old")
+	expect(map[string]string{"a": "Work"})
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	expect(map[string]string{})
+}
+
+// TestDaemon_ReloadConfigWatchesInboxes: only the accounts known at start used
+// to be watched for new mail, so one added later never sent a notification.
+func TestDaemon_ReloadConfigWatchesInboxes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	a := config.Account{ID: "a", Email: "a@example.com", ServiceProvider: "gmail"}
+	b := config.Account{ID: "b", Email: "b@example.com", ServiceProvider: "gmail"}
+
+	d := New(&config.Config{Accounts: []config.Account{a}})
+	idle := &fakeIdle{}
+	d.idleWatcher = idle
+	for _, accounts := range [][]config.Account{{a, b}, {b}} {
+		if err := config.SaveConfig(&config.Config{Accounts: accounts}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ReloadConfig(); err != nil {
+			t.Fatal(err)
+		}
+		want := make([]string, 0, len(accounts))
+		for _, acct := range accounts {
+			want = append(want, acct.ID)
+		}
+		if !slices.Equal(idle.watched, want) || idle.folder != "INBOX" {
+			t.Fatalf("watching %v in %q, want %v in INBOX", idle.watched, idle.folder, want)
+		}
+	}
+}
+
+// TestDaemon_NewMailForAGoneAccountDoesNotReload: new mail of an account that
+// was just deleted must not reload the settings every time.
 func TestDaemon_NewMailForAGoneAccountDoesNotReload(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -405,5 +547,114 @@ func TestMarkReadMakesOneProviderCall(t *testing.T) {
 				t.Errorf("call started with %s of its time limit left", p.budget[0])
 			}
 		})
+	}
+}
+
+// removalProvider fails every removal with err.
+type removalProvider struct {
+	backend.Provider
+	err error
+}
+
+func (p removalProvider) DeleteEmails(context.Context, string, []uint32) error  { return p.err }
+func (p removalProvider) ArchiveEmails(context.Context, string, []uint32) error { return p.err }
+func (p removalProvider) MoveEmails(context.Context, []uint32, string, string) error {
+	return p.err
+}
+
+// TestDaemon_RemovalsTellAnUnreachableServerFromARefusal: the client only gets
+// the code and the text of an error, and tries again only without a refusal.
+func TestDaemon_RemovalsTellAnUnreachableServerFromARefusal(t *testing.T) {
+	d := New(&config.Config{})
+	d.providers["offline"] = removalProvider{err: fmt.Errorf("authentication error: %w", io.ErrUnexpectedEOF)}
+	d.providers["refused"] = removalProvider{err: errors.New("imap: NO read-only")}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = d.server.Serve(ctx, l) }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := daemonrpc.NewConn(c)
+	defer conn.Close()
+
+	for account, want := range map[string]int{"offline": daemonrpc.ErrCodeUnreachable, "refused": daemonrpc.ErrCodeInternal} {
+		for _, method := range []string{daemonrpc.MethodDeleteEmails, daemonrpc.MethodArchiveEmails, daemonrpc.MethodMoveEmails} {
+			msg := roundTrip(t, conn, &daemonrpc.Request{ID: 1, Method: method, Params: json.RawMessage(`{"account_id":"` + account + `"}`)})
+			if e := msg.Response.Error; e == nil || e.Code != want {
+				t.Errorf("%s %s: error %+v, want code %d", account, method, e, want)
+			}
+		}
+	}
+}
+
+// TestDaemon_RemovedEmailsLeaveTheCache: the app may be gone by the time the
+// daemon removes an email, and opens with the cached list next time.
+func TestDaemon_RemovedEmailsLeaveTheCache(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	d := New(&config.Config{})
+	d.providers["a"] = removalProvider{}
+	d.providers["refused"] = removalProvider{err: errors.New("imap: NO read-only")}
+	for _, account := range []string{"a", "refused"} {
+		uids := []uint32{1}
+		for method, call := range map[string]func() (any, error){
+			"delete": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.DeleteEmailsParams{AccountID: account, Folder: "INBOX", UIDs: uids})
+				return d.handleDeleteEmails(context.Background(), nil, params)
+			},
+			"archive": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.ArchiveEmailsParams{AccountID: account, Folder: "INBOX", UIDs: uids})
+				return d.handleArchiveEmails(context.Background(), nil, params)
+			},
+			"move": func() (any, error) {
+				params, _ := json.Marshal(daemonrpc.MoveEmailsParams{AccountID: account, SourceFolder: "INBOX", DestFolder: "Work", UIDs: uids})
+				return d.handleMoveEmails(context.Background(), nil, params)
+			},
+		} {
+			if err := config.SaveFolderEmailCache("INBOX", []config.CachedEmail{{UID: 1, AccountID: account}, {UID: 2, AccountID: account}}); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if _, err := call(); err != nil {
+				want = 2 // still there
+			}
+			cached, err := config.LoadFolderEmailCache("INBOX")
+			if err != nil || len(cached) != want {
+				t.Errorf("%s %s: the cache holds %+v (%v), want %d emails", account, method, cached, err, want)
+			}
+		}
+	}
+}
+
+// TestDaemon_RefreshCachesTheList: apps take the list from there when they hear
+// that the folder was synced.
+func TestDaemon_RefreshCachesTheList(t *testing.T) {
+	home := t.TempDir()
+	testhome.Use(t, home)
+	mail := filepath.Join(home, "Mail")
+	for _, dir := range []string{"cur", "new", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(mail, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mail, "new", "1.host"), []byte("Subject: hello\r\n\r\nhi\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := New(&config.Config{Accounts: []config.Account{{ID: "a", Protocol: "maildir", MaildirPath: mail}}})
+	params, _ := json.Marshal(daemonrpc.RefreshFolderParams{AccountID: "a", Folder: "INBOX"})
+	if _, err := d.handleRefreshFolder(t.Context(), nil, params); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if cached, _ := config.LoadFolderEmailCache("INBOX"); len(cached) == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the list of the folder was not cached")
+		}
 	}
 }

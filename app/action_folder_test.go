@@ -43,6 +43,8 @@ func (s *actionService) MoveEmails(account string, uids []uint32, src, dst strin
 	return s.err
 }
 
+func (s *actionService) Close() error { return nil }
+
 // newTrashShownModel is a model whose list shows Trash while INBOX also holds
 // an email with the same UID, as when the user tabbed over to Trash after
 // pressing a key in INBOX.
@@ -244,8 +246,8 @@ func TestActionsAfterOpeningTheInboxWithARunningService(t *testing.T) {
 }
 
 // blockBodyCache makes the body cache lookup wait until the returned release
-// function is called, as the first lookup does while it loads the cache from
-// disk. It reports each lookup on the returned channel.
+// function is called, as a slow disk would. It reports each lookup on the
+// returned channel.
 func blockBodyCache(t *testing.T, body *config.CachedEmailBody) (<-chan struct{}, func()) {
 	t.Helper()
 	entered := make(chan struct{}, 4)
@@ -316,4 +318,89 @@ func TestViewEmailDoesNotLoadTheBodyCacheInUpdate(t *testing.T) {
 		}
 	}
 	t.Fatal("view request never issued the cached body")
+}
+
+// TestQuickFolderSwitchesListOnlyTheLastFolder: a folder that was only passed
+// on the way must not have its emails listed under the next one, where a key
+// would act on another email with the same UID.
+func TestQuickFolderSwitchesListOnlyTheLastFolder(t *testing.T) {
+	useFreshHome(t)
+	useFetchRecorder(t)
+	accounts := []config.Account{{ID: "a", Email: "me@example.com"}}
+	m := newTestModel(t)
+	m.config = &config.Config{Accounts: accounts}
+	m.folderInbox = tui.NewFolderInbox([]string{"INBOX", "Bills", "Contracts"}, accounts)
+	m.current = m.folderInbox
+	m.updateSubordinates()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.store.FolderEmails["Bills"] = []fetcher.Email{{UID: 7, AccountID: "a", Subject: "a bill", IsRead: true}}
+
+	tab := tea.KeyPressMsg{Code: tea.KeyTab}
+	_, toBills := m.Update(tab)
+	_, toContracts := m.Update(tab) // Contracts has no emails yet: it is still loading
+	for _, cmd := range []tea.Cmd{toContracts, toBills} {
+		for _, msg := range runBatch(cmd) {
+			m.Update(msg)
+		}
+	}
+	if got := m.folderInbox.GetCurrentFolder(); got != "Contracts" {
+		t.Fatalf("showing %q, want Contracts", got)
+	}
+	if e := m.folderInbox.GetInbox().GetSelectedEmail(); e != nil {
+		t.Fatalf("%q of Bills is listed under Contracts", e.Subject)
+	}
+}
+
+// TestFolderListWithoutTheOpenFolder: when the open folder is missing from a
+// new list, because it was removed or its account could not be reached, the
+// app used to take the listed emails for the first folder's.
+func TestFolderListWithoutTheOpenFolder(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	m.Update(tui.FoldersFetchedMsg{
+		MergedFolders:    []fetcher.Folder{{Name: "INBOX"}, {Name: "Work"}},
+		FoldersByAccount: map[string][]fetcher.Folder{"a": {{Name: "INBOX"}, {Name: "Work"}}},
+	})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	var deletedIn []string
+	for _, msg := range runBatch(cmd) {
+		if del, ok := msg.(tui.DeleteEmailMsg); ok {
+			deletedIn = append(deletedIn, del.Folder)
+		}
+	}
+	if !slices.Equal(deletedIn, []string{"Trash"}) {
+		t.Fatalf("delete on an email of Trash acts on %q", deletedIn)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := m.folderInbox.GetCurrentFolder(); got != "INBOX" {
+		t.Errorf("the next folder key opens %q, want the first folder", got)
+	}
+}
+
+func TestCachedBodyIsNotSavedAgain(t *testing.T) {
+	m, _ := newTrashShownModel(t)
+	_, release := blockBodyCache(t, &config.CachedEmailBody{UID: 6, AccountID: "a", Body: "cached", BodyMIMEType: "text/plain"})
+	release()
+
+	shown := 0
+	for _, open := range []tea.Msg{
+		tui.UpdatePreviewMsg{UID: 6, AccountID: "a", Folder: "Trash"},
+		tui.ViewEmailMsg{UID: 6, AccountID: "a", Folder: "Trash"},
+	} {
+		_, cmd := m.Update(open)
+		for _, msg := range runBatch(cmd) {
+			switch msg.(type) {
+			case tui.PreviewBodyFetchedMsg, tui.EmailBodyFetchedMsg:
+				m.Update(msg)
+				shown++
+			}
+		}
+	}
+	if shown != 2 {
+		t.Fatalf("%d of 2 cached bodies were shown", shown)
+	}
+	backgroundWrites.Wait()
+	// The lookup above is a stub: only a save puts the body on the disk.
+	if config.GetCachedEmailBody("Trash", 6, "a", 1<<20) != nil {
+		t.Error("a body from the cache was written to it again")
+	}
 }

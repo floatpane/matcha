@@ -12,14 +12,13 @@ import (
 // SyncMacOSContacts fetches contacts from the macOS Contacts framework
 // and merges them into the local contacts cache for all configured accounts.
 //
-// It reloads the configuration (re-running pass_cmd and keyring lookups);
-// when a loaded config is at hand, call SyncMacOSContactsForAccounts with its
-// account IDs instead.
+// It reloads the configuration; when a loaded config is at hand, call
+// SyncMacOSContactsForAccounts with its account IDs instead.
 func SyncMacOSContacts() error {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
-	cfg, err := LoadConfig()
+	cfg, err := LoadConfigWithoutPasswords()
 	if err != nil {
 		return err
 	}

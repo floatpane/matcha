@@ -166,7 +166,7 @@ func (c *imapConn) open(ctx context.Context, mailbox string, opts *imap.SelectOp
 		}
 	}
 	var err error
-	if c.Client, err = connectContext(ctx, c.account); err != nil || mailbox == "" {
+	if c.Client, err = connectContext(ctx, c.account, nil); err != nil || mailbox == "" {
 		return nil, err
 	}
 	return c.selectMailbox(ctx, mailbox, opts)

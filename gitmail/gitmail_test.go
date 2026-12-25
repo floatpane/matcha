@@ -86,6 +86,25 @@ func TestReverse(t *testing.T) {
 	}
 }
 
+func TestApplyReportsWhatItCannotApply(t *testing.T) {
+	const binary = "Subject: [PATCH] new logo\n\n---\ndiff --git a/logo.png b/logo.png\nindex 111..222 100644\nGIT binary patch\nliteral 3\nKcmZQzWMTjS\n\nliteral 3\nKcmZQzWMTjR\n\n-- \n2.45.1\n"
+	for name, raw := range map[string]string{
+		"no diff":     "Subject: hi\n\njust a normal email, no diff\n",
+		"binary file": binary,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "logo.png"), []byte("\x00\x01\x02"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := gitmail.Apply([]byte(raw), dir, gitmail.Options{}); err == nil {
+			t.Errorf("%s: Apply reported %+v, want an error", name, s)
+		}
+		if s, err := gitmail.ApplySeries([]byte(raw), dir, gitmail.Options{}); err == nil {
+			t.Errorf("%s: ApplySeries reported %+v, want an error", name, s)
+		}
+	}
+}
+
 func TestIsPatch(t *testing.T) {
 	if !gitmail.IsPatch([]byte(patchEmail)) {
 		t.Error("IsPatch = false for a real patch")

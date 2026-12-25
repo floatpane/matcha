@@ -13,8 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
-	"net/mail"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +29,8 @@ import (
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/charset"
+	"github.com/floatpane/matcha/internal/loglevel"
 )
 
 const inboxFolder = "INBOX"
@@ -46,8 +48,8 @@ func init() {
 //   - Maildir++ (dovecot style): the root itself is INBOX (has cur/new/tmp),
 //     and subfolders are sibling directories prefixed with "." (e.g. ".Sent").
 //   - Nested (mbsync/isync/fastmail style): the root contains one directory
-//     per folder, each holding its own cur/new/tmp. INBOX is the child
-//     directory named "INBOX".
+//     per folder, each holding its own cur/new/tmp and any subfolders. INBOX
+//     is the child directory named "INBOX", in upper or lower case.
 //
 // The layout is auto-detected at New() time by probing for `<root>/cur`.
 type Provider struct {
@@ -90,20 +92,33 @@ func New(account *config.Account) (*Provider, error) {
 
 // dirForFolder resolves a logical folder name to the on-disk Maildir directory.
 // Maildir++ layout: "" and "INBOX" map to the root; other names become
-// ".Sub.Folder" siblings. Nested layout: every folder is a child directory
-// named verbatim, with "/" preserved as a path separator.
+// ".Sub.Folder" siblings. Nested layout: every folder but INBOX is a child
+// directory named verbatim, with "/" preserved as a path separator.
 func (p *Provider) dirForFolder(folder string) emaildir.Dir {
 	if p.nested {
-		if folder == "" {
-			folder = inboxFolder
+		first, rest, _ := strings.Cut(folder, "/")
+		if first == "" || first == inboxFolder {
+			first = p.inboxDir()
 		}
-		return emaildir.Dir(filepath.Join(p.root, filepath.FromSlash(folder)))
+		return emaildir.Dir(filepath.Join(p.root, first, filepath.FromSlash(rest)))
 	}
 	if folder == "" || strings.EqualFold(folder, inboxFolder) {
 		return emaildir.Dir(p.root)
 	}
 	subdir := "." + strings.ReplaceAll(folder, "/", ".")
 	return emaildir.Dir(filepath.Join(p.root, subdir))
+}
+
+// inboxDir returns the name of the INBOX directory in the nested layout.
+// mbsync setups often call it "Inbox".
+func (p *Provider) inboxDir() string {
+	entries, _ := os.ReadDir(p.root)
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), inboxFolder) {
+			return entry.Name()
+		}
+	}
+	return inboxFolder
 }
 
 // archiveDir returns the on-disk path of the Archive folder for the active
@@ -115,39 +130,16 @@ func (p *Provider) archiveDir() string {
 	return filepath.Join(p.root, ".Archive")
 }
 
-// FetchFolders returns INBOX plus any subfolders found at the root, using
-// whichever on-disk layout the provider detected.
+// FetchFolders returns INBOX plus any other folders, using whichever on-disk
+// layout the provider detected.
 func (p *Provider) FetchFolders(_ context.Context) ([]backend.Folder, error) {
+	if p.nested {
+		return p.nestedFolders()
+	}
+
 	entries, err := os.ReadDir(p.root)
 	if err != nil {
 		return nil, fmt.Errorf("maildir read root: %w", err)
-	}
-
-	if p.nested {
-		var folders []backend.Folder
-		seenInbox := false
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			if name == "." || name == ".." {
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(p.root, name, "cur")); err != nil {
-				continue
-			}
-			if strings.EqualFold(name, inboxFolder) {
-				seenInbox = true
-				folders = append([]backend.Folder{{Name: inboxFolder, Delimiter: "/"}}, folders...)
-				continue
-			}
-			folders = append(folders, backend.Folder{Name: name, Delimiter: "/"})
-		}
-		if !seenInbox {
-			folders = append([]backend.Folder{{Name: inboxFolder, Delimiter: "/"}}, folders...)
-		}
-		return folders, nil
 	}
 
 	folders := []backend.Folder{{Name: inboxFolder, Delimiter: "/"}}
@@ -168,6 +160,61 @@ func (p *Provider) FetchFolders(_ context.Context) ([]backend.Folder, error) {
 	return folders, nil
 }
 
+// nestedFolders returns INBOX plus every directory below the root, at any
+// depth, that has a cur/.
+func (p *Provider) nestedFolders() ([]backend.Folder, error) {
+	folders := []backend.Folder{{Name: inboxFolder, Delimiter: "/"}}
+	inbox := p.inboxDir()
+	root := os.DirFS(p.root)
+	err := fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case name == ".":
+			return err
+		case err != nil:
+			return fs.SkipDir // unreadable, which must not hide the other folders
+		case !entry.IsDir():
+			return nil
+		}
+		if _, err := fs.Stat(root, name+"/cur"); err != nil {
+			// Do not read all the mail, nor hidden directories such as .notmuch.
+			if base := entry.Name(); base == "cur" || base == "new" || base == "tmp" || strings.HasPrefix(base, ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if name == inbox {
+			return nil
+		}
+		if sub, ok := strings.CutPrefix(name, inbox+"/"); ok {
+			name = inboxFolder + "/" + sub
+		}
+		folders = append(folders, backend.Folder{Name: name, Delimiter: "/"})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("maildir read root: %w", err)
+	}
+	return folders, nil
+}
+
+// messages returns the messages in dir, except those marked as trashed. Files
+// with names go-maildir cannot read are skipped, unless there is nothing else.
+func messages(dir emaildir.Dir) ([]*emaildir.Message, error) {
+	msgs, err := dir.Messages()
+	var badName *emaildir.MailfileError
+	var badFlags *emaildir.FlagError
+	if len(msgs) > 0 && (errors.As(err, &badName) || errors.As(err, &badFlags)) {
+		loglevel.Debugf("maildir: skipped files in %s: %v", dir, err)
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(msgs, func(m *emaildir.Message) bool {
+		return slices.Contains(m.Flags(), emaildir.FlagTrashed)
+	}), nil
+}
+
 // FetchEmails returns messages from the folder, newest first. Any messages
 // sitting in new/ are first promoted to cur/ (same semantics as mutt opening
 // a Maildir): they remain unread (no Seen flag) but become trackable.
@@ -176,7 +223,7 @@ func (p *Provider) FetchEmails(_ context.Context, folder string, limit, offset u
 	if _, err := dir.Unseen(); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("maildir promote new/: %w", err)
 	}
-	msgs, err := dir.Messages()
+	msgs, err := messages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("maildir messages: %w", err)
 	}
@@ -240,33 +287,22 @@ func (p *Provider) readHeader(msg *emaildir.Message) (backend.Email, error) {
 }
 
 // FetchEmailBody returns the chosen body, MIME type, and attachments.
-func (p *Provider) FetchEmailBody(_ context.Context, folder string, uid uint32) (string, string, []backend.Attachment, error) {
-	msg, err := p.findMessageByUID(folder, uid)
+func (p *Provider) FetchEmailBody(ctx context.Context, folder string, uid uint32) (string, string, []backend.Attachment, error) {
+	raw, err := p.FetchRawMessage(ctx, folder, uid)
 	if err != nil {
 		return "", "", nil, err
 	}
-	rc, err := msg.Open()
-	if err != nil {
-		return "", "", nil, fmt.Errorf("maildir open: %w", err)
-	}
-	defer rc.Close() //nolint:errcheck
-
-	return parseMessageBody(rc)
+	body, mimeType, atts := backend.ReadMessage(raw)
+	return body, mimeType, atts, nil
 }
 
 // FetchAttachment returns the raw bytes of an attachment part.
-func (p *Provider) FetchAttachment(_ context.Context, folder string, uid uint32, partID, _ string) ([]byte, error) {
-	msg, err := p.findMessageByUID(folder, uid)
+func (p *Provider) FetchAttachment(ctx context.Context, folder string, uid uint32, partID, _ string) ([]byte, error) {
+	raw, err := p.FetchRawMessage(ctx, folder, uid)
 	if err != nil {
 		return nil, err
 	}
-	rc, err := msg.Open()
-	if err != nil {
-		return nil, fmt.Errorf("maildir open: %w", err)
-	}
-	defer rc.Close() //nolint:errcheck
-
-	return findAttachmentData(rc, partID)
+	return backend.ReadPart(raw, partID)
 }
 
 // FetchRawMessage returns the full raw RFC822 message bytes.
@@ -398,15 +434,18 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 	if _, err := dir.Unseen(); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("maildir promote new/: %w", err)
 	}
-	msgs, err := dir.Messages()
+	msgs, err := messages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("maildir messages: %w", err)
 	}
 
 	results := make([]backend.Email, 0)
 	for _, m := range msgs {
-		if query.Limit > 0 && uint32(len(results)) >= query.Limit {
-			break
+		if query.LargerThan > 0 {
+			info, err := os.Stat(m.Filename())
+			if err != nil || info.Size() <= int64(query.LargerThan) {
+				continue
+			}
 		}
 		email, body, err := p.matchOpen(m)
 		if err != nil {
@@ -417,10 +456,14 @@ func (p *Provider) Search(_ context.Context, folder string, query backend.Search
 		}
 		results = append(results, email)
 	}
+	slices.SortStableFunc(results, func(a, b backend.Email) int { return b.Date.Compare(a.Date) })
+	if query.Limit > 0 && len(results) > int(query.Limit) {
+		results = results[:query.Limit]
+	}
 	return results, nil
 }
 
-// matchOpen returns the email metadata and a plain-text body slice for search.
+// matchOpen returns the email metadata and the text of all parts for search.
 func (p *Provider) matchOpen(msg *emaildir.Message) (backend.Email, string, error) {
 	rc, err := msg.Open()
 	if err != nil {
@@ -438,13 +481,23 @@ func (p *Provider) matchOpen(msg *emaildir.Message) (backend.Email, string, erro
 		email.IsRead = true
 	}
 
-	// Lightweight body read: only needed if query asks for it.
-	var body string
-	if b, err := io.ReadAll(entity.Body); err == nil {
-		body = string(b)
+	var body strings.Builder
+	mr := gomail.NewReader(entity)
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		contentType, params, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if kind, _, _ := strings.Cut(contentType, "/"); kind != "" && kind != "text" && kind != "message" {
+			continue
+		}
+		if data, err := io.ReadAll(part.Body); err == nil {
+			body.WriteString(charset.Decode(data, params["charset"]))
+		}
 	}
 
-	return email, body, nil
+	return email, body.String(), nil
 }
 
 // matchesQuery applies the parsed search filters to an email + body.
@@ -475,6 +528,12 @@ func matchesQuery(email backend.Email, body string, query backend.SearchQuery) b
 	}
 	if !containsCI(body, query.Body) {
 		return false
+	}
+	for _, term := range query.Text {
+		inTerm := func(s string) bool { return containsCI(s, term) }
+		if !inTerm(email.Subject) && !inTerm(email.From) && !inTerm(body) && !slices.ContainsFunc(email.To, inTerm) {
+			return false
+		}
 	}
 	if !query.Since.IsZero() && email.Date.Before(query.Since) {
 		return false
@@ -510,7 +569,7 @@ func (p *Provider) Capabilities() backend.Capabilities {
 // findMessageByUID locates a Maildir message by its UID hash.
 func (p *Provider) findMessageByUID(folder string, uid uint32) (*emaildir.Message, error) {
 	dir := p.dirForFolder(folder)
-	msgs, err := dir.Messages()
+	msgs, err := messages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("maildir messages: %w", err)
 	}
@@ -537,16 +596,15 @@ func hashUID(key string) uint32 {
 
 // headerToEmail converts a parsed message Header into a backend.Email.
 func headerToEmail(header *message.Header, key, accountID string) backend.Email {
-	from := header.Get("From")
-	subject := header.Get("Subject")
-	dateStr := header.Get("Date")
+	from := charset.DecodeHeader(header.Get("From"))
+	subject := charset.DecodeHeader(header.Get("Subject"))
 	messageID := header.Get("Message-ID")
 	inReplyTo := firstMessageID(header.Get("In-Reply-To"))
 	references := messageIDList(header.Get("References"))
 
 	var to []string
-	if toHeader := header.Get("To"); toHeader != "" {
-		if addrs, err := mail.ParseAddressList(toHeader); err == nil {
+	for _, toHeader := range []string{header.Get("To"), header.Get("Cc")} {
+		if addrs, err := charset.ParseAddressList(toHeader); err == nil {
 			for _, addr := range addrs {
 				to = append(to, addr.Address)
 			}
@@ -555,26 +613,11 @@ func headerToEmail(header *message.Header, key, accountID string) backend.Email 
 
 	var replyTo []string
 	if replyToHeader := header.Get("Reply-To"); replyToHeader != "" {
-		if addrs, err := mail.ParseAddressList(replyToHeader); err == nil {
+		if addrs, err := charset.ParseAddressList(replyToHeader); err == nil {
 			for _, addr := range addrs {
 				replyTo = append(replyTo, addr.Address)
 			}
 		}
-	}
-
-	var date time.Time
-	if dateStr != "" {
-		if parsed, err := mail.ParseDate(dateStr); err == nil {
-			date = parsed
-		}
-	}
-
-	dec := new(mime.WordDecoder)
-	if decoded, err := dec.DecodeHeader(subject); err == nil {
-		subject = decoded
-	}
-	if decoded, err := dec.DecodeHeader(from); err == nil {
-		from = decoded
 	}
 
 	return backend.Email{
@@ -583,7 +626,7 @@ func headerToEmail(header *message.Header, key, accountID string) backend.Email 
 		To:         to,
 		ReplyTo:    replyTo,
 		Subject:    subject,
-		Date:       date,
+		Date:       backend.MessageDate(header),
 		MessageID:  messageID,
 		InReplyTo:  inReplyTo,
 		References: references,
@@ -605,99 +648,6 @@ func messageIDList(value string) []string {
 		return strings.Fields(value)
 	}
 	return matches
-}
-
-// parseMessageBody extracts the body text and attachments from a raw message.
-// Mirrors the POP3 backend's logic since the on-wire representation is the
-// same RFC822 stream.
-func parseMessageBody(r io.Reader) (string, string, []backend.Attachment, error) {
-	mr, err := gomail.CreateReader(r)
-	if err != nil {
-		body, rerr := io.ReadAll(r)
-		if rerr != nil {
-			return "", "", nil, rerr
-		}
-		return string(body), "", nil, nil
-	}
-
-	var bodyText string
-	var htmlBody string
-	var attachments []backend.Attachment
-	partIdx := 0
-
-	for {
-		part, err := mr.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			break
-		}
-		partIdx++
-
-		contentType, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
-		disposition, dParams, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-
-		data, readErr := io.ReadAll(part.Body)
-		if readErr != nil {
-			continue
-		}
-
-		switch {
-		case disposition == "attachment" || (disposition == "inline" && !strings.HasPrefix(contentType, "text/")):
-			filename := dParams["filename"]
-			if filename == "" {
-				_, cp, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
-				filename = cp["name"]
-			}
-			att := backend.Attachment{
-				Filename: filename,
-				PartID:   fmt.Sprintf("%d", partIdx),
-				Data:     data,
-				MIMEType: contentType,
-				Inline:   disposition == "inline",
-			}
-			if cid := part.Header.Get("Content-ID"); cid != "" {
-				att.ContentID = strings.Trim(cid, "<>")
-			}
-			attachments = append(attachments, att)
-		case contentType == "text/html":
-			htmlBody = string(data)
-		case contentType == "text/plain" && bodyText == "":
-			bodyText = string(data)
-		}
-	}
-
-	if htmlBody != "" {
-		return htmlBody, "text/html", attachments, nil
-	}
-	return bodyText, "text/plain", attachments, nil
-}
-
-// findAttachmentData walks a raw message to find attachment data by partID.
-func findAttachmentData(r io.Reader, targetPartID string) ([]byte, error) {
-	mr, err := gomail.CreateReader(r)
-	if err != nil {
-		return nil, fmt.Errorf("not a multipart message")
-	}
-
-	partIdx := 0
-	for {
-		part, err := mr.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			break
-		}
-		partIdx++
-
-		if fmt.Sprintf("%d", partIdx) == targetPartID {
-			return io.ReadAll(part.Body)
-		}
-	}
-
-	return nil, fmt.Errorf("maildir: attachment part %s not found", targetPartID)
 }
 
 // Verify interface compliance at compile time.

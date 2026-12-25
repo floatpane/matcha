@@ -165,6 +165,9 @@ func (m Choice) Init() tea.Cmd {
 	return nil
 }
 
+// TakesText implements TextTaker.
+func (m Choice) TakesText() bool { return false }
+
 // open moves the cursor to entry i and opens it.
 func (m Choice) open(i int) (tea.Model, tea.Cmd) {
 	if i < 0 || i >= len(m.entries) {
