@@ -32,8 +32,8 @@ var ErrStopTimeout = errors.New("idle watcher: stop timed out")
 // Delays and limits; tests shorten them.
 var (
 	idleInitialBackoff = 5 * time.Second
-	// idleRefusedBackoff follows a refused login. It is long because servers
-	// lock accounts after repeated wrong passwords.
+	// idleRefusedBackoff follows a refused login or folder. It is long because
+	// servers lock accounts after repeated wrong passwords.
 	idleRefusedBackoff = 15 * time.Minute
 	// idleSetupTimeout limits connecting, and each start and end of IDLE.
 	idleSetupTimeout = time.Minute
@@ -46,15 +46,16 @@ var (
 // accountIdle manages a single IDLE connection for one account.
 type accountIdle struct {
 	account *config.Account
-	folder  string
 	notify  chan<- IdleUpdate
 	stop    chan struct{}
 	done    chan struct{}
+	moved   chan struct{} // tells that folder changed
 
+	mu     sync.Mutex // guards the fields below
+	folder string
 	// Mailbox counters, kept across reconnects so mail that arrives while
 	// disconnected is noticed. The handlers run on the socket-reader
-	// goroutine, so mu guards them.
-	mu      sync.Mutex
+	// goroutine.
 	exists  uint32
 	uidNext uint32 // 0 until the first SELECT reports one
 	// uidValidity is the SELECT's UIDVALIDITY: UIDNEXT values only compare
@@ -99,6 +100,7 @@ func (w *IdleWatcher) Watch(account *config.Account, folder string) {
 		notify:  w.notify,
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
+		moved:   make(chan struct{}, 1),
 	}
 	w.watchers[acct.ID] = a
 	w.wg.Go(func() {
@@ -106,22 +108,36 @@ func (w *IdleWatcher) Watch(account *config.Account, folder string) {
 	})
 }
 
-// WatchAll watches folder on each of accounts and on no other account. A
-// working connection is kept if its account has not changed. One that failed
-// starts over at once, as the reason may be gone (a password that was fixed,
-// a keyring that was unlocked).
+// WatchAll watches folder on each of accounts and on no other account; see
+// WatchFolders.
 func (w *IdleWatcher) WatchAll(accounts []config.Account, folder string) {
+	folders := make(map[string]string, len(accounts))
+	for i := range accounts {
+		folders[accounts[i].ID] = folder
+	}
+	w.WatchFolders(accounts, folders)
+}
+
+// WatchFolders watches the folder that folders has for the ID of each of
+// accounts, and nothing else. A working connection is kept if its account has
+// not changed, and moves to another folder without a new login. One that
+// failed starts over at once, as the reason may be gone (a password that was
+// fixed, a keyring that was unlocked).
+func (w *IdleWatcher) WatchFolders(accounts []config.Account, folders map[string]string) {
 	wanted := make(map[string]bool, len(accounts))
 	for i := range accounts {
 		acct := &accounts[i]
-		if !supportsIdle(acct) {
+		folder := folders[acct.ID]
+		if folder == "" || !supportsIdle(acct) {
 			continue
 		}
 		wanted[acct.ID] = true
 		w.mu.Lock()
 		current := w.watchers[acct.ID]
 		w.mu.Unlock()
-		if current == nil || !current.canKeep(acct, folder) {
+		if current != nil && current.canKeep(acct) {
+			current.moveTo(folder)
+		} else {
 			w.Watch(acct, folder)
 		}
 	}
@@ -205,14 +221,29 @@ func (w *IdleWatcher) StopAllAndWaitTimeout(d time.Duration) error {
 	}
 }
 
-// canKeep reports whether a new watcher for account and folder would do no
-// better than this one.
-func (a *accountIdle) canKeep(account *config.Account, folder string) bool {
+// canKeep reports whether a new watcher for account would do no better than
+// this one.
+func (a *accountIdle) canKeep(account *config.Account) bool {
 	running, wanted := *a.account, *account
 	running.SC, wanted.SC = nil, nil // the TLS session cache is new on each load
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return !a.failed && a.folder == folder && running == wanted
+	return !a.failed && running == wanted
+}
+
+// moveTo makes the connection watch folder from now on.
+func (a *accountIdle) moveTo(folder string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.folder == folder {
+		return
+	}
+	a.folder = folder
+	a.exists, a.uidNext, a.uidValidity = 0, 0, 0
+	select {
+	case a.moved <- struct{}{}:
+	default:
+	}
 }
 
 func (a *accountIdle) setFailed(failed bool) {
@@ -225,19 +256,21 @@ func (a *accountIdle) setFailed(failed bool) {
 // or the connection was lost.
 var errLogin = errors.New("authentication error")
 
-// loginRefused reports whether the server turned the login down, other than
-// for a reason it calls temporary. A connection lost while logging in is not
-// a refusal.
-func loginRefused(err error) bool {
+// refused reports whether the server turned down the login or the folder, other
+// than for a reason it calls temporary. A connection lost while logging in is
+// not a refusal.
+func refused(err error) bool {
 	var refusal *imap.Error
-	if !errors.Is(err, errLogin) || !errors.As(err, &refusal) {
+	if !errors.As(err, &refusal) {
 		return false
 	}
 	switch refusal.Code {
 	case imap.ResponseCodeUnavailable, imap.ResponseCodeInUse, imap.ResponseCodeLimit, imap.ResponseCodeServerBug:
 		return false
-	default:
+	case imap.ResponseCodeNonExistent, imap.ResponseCodeNoPerm:
 		return true
+	default:
+		return errors.Is(err, errLogin)
 	}
 }
 
@@ -273,7 +306,7 @@ func (a *accountIdle) run() {
 		// logins for a while, and nothing else would watch the account again.
 		a.setFailed(true)
 		wait := backoff
-		if loginRefused(err) {
+		if refused(err) {
 			wait = idleRefusedBackoff
 		}
 		log.Printf("IDLE error for account %s: %v (reconnecting in %v)", a.account.Email, err, wait)
@@ -341,8 +374,11 @@ func (a *accountIdle) idleOnce() error {
 	// announce, such as after it ended IDLE by itself, and is how to watch a
 	// server without IDLE.
 	for first := true; ; first = false {
+		a.mu.Lock()
+		folder := a.folder
+		a.mu.Unlock()
 		guard := time.AfterFunc(idleSetupTimeout, func() { c.Close() }) //nolint:errcheck,gosec
-		selectData, err := c.Select(a.folder, nil).Wait()
+		selectData, err := c.Select(folder, nil).Wait()
 		if err != nil {
 			guard.Stop()
 			return err
@@ -354,7 +390,7 @@ func (a *accountIdle) idleOnce() error {
 		// takes the mail for known.
 		select {
 		case <-newMail:
-			if !a.report() {
+			if !a.report(folder) {
 				guard.Stop()
 				return nil
 			}
@@ -373,10 +409,10 @@ func (a *accountIdle) idleOnce() error {
 		guard.Stop()
 		a.setFailed(false)
 		if first {
-			log.Printf("IDLE watching %s of %s", a.folder, a.account.Email)
+			log.Printf("IDLE watching %s of %s", folder, a.account.Email)
 		}
 
-		if !a.wait(c, newMail, round) {
+		if !a.wait(c, folder, newMail, round) {
 			return nil
 		}
 		if idleCmd != nil {
@@ -393,9 +429,10 @@ func (a *accountIdle) idleOnce() error {
 	}
 }
 
-// wait reports new mail until the round is over or the connection is lost. It
-// returns false if the watcher was stopped.
-func (a *accountIdle) wait(c *imapclient.Client, newMail <-chan struct{}, round time.Duration) bool {
+// wait reports new mail in folder until the round is over, another folder is
+// to be watched or the connection is lost. It returns false if the watcher was
+// stopped.
+func (a *accountIdle) wait(c *imapclient.Client, folder string, newMail <-chan struct{}, round time.Duration) bool {
 	timer := time.NewTimer(round)
 	defer timer.Stop()
 	for {
@@ -403,9 +440,11 @@ func (a *accountIdle) wait(c *imapclient.Client, newMail <-chan struct{}, round 
 		case <-a.stop:
 			return false
 		case <-newMail:
-			if !a.report() {
+			if !a.report(folder) {
 				return false
 			}
+		case <-a.moved:
+			return true
 		case <-timer.C:
 			return true
 		case <-c.Closed():
@@ -414,10 +453,11 @@ func (a *accountIdle) wait(c *imapclient.Client, newMail <-chan struct{}, round 
 	}
 }
 
-// report tells about new mail. It returns false if the watcher was stopped.
-func (a *accountIdle) report() bool {
+// report tells about new mail in folder. It returns false if the watcher was
+// stopped.
+func (a *accountIdle) report(folder string) bool {
 	select {
-	case a.notify <- IdleUpdate{AccountID: a.account.ID, FolderName: a.folder}:
+	case a.notify <- IdleUpdate{AccountID: a.account.ID, FolderName: folder}:
 		return true
 	case <-a.stop:
 		return false

@@ -2,6 +2,8 @@ package fetcher
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -247,6 +249,43 @@ func TestIdleWatcher_WatchAll(t *testing.T) {
 	expectConns(3, "removed account")
 }
 
+// TestIdleWatcher_MovesToAnotherFolder: following the folder that is open must
+// not log in again for each one, nor take its mail for new.
+func TestIdleWatcher_MovesToAnotherFolder(t *testing.T) {
+	s, account := startFakeIdleServer(t, 3, 4)
+	accounts := []config.Account{*account}
+	w, updates := startIdleTestWatcher(t, s, account)
+	expect := func(folder string) {
+		t.Helper()
+		s.push(fmt.Sprintf("* %d EXISTS", s.exists+1))
+		select {
+		case update := <-updates:
+			if update.FolderName != folder {
+				t.Fatalf("new mail reported in %q, want %q", update.FolderName, folder)
+			}
+		case <-time.After(idleTestTimeout):
+			t.Fatal("new mail was not reported")
+		}
+	}
+
+	s.arrive() // the server's next SELECT finds more mail, but in another folder
+	w.WatchFolders(accounts, map[string]string{account.ID: "Work"})
+	waitIdling(t, s)
+	if got := s.selectedFolders(); !slices.Equal(got, []string{"INBOX", "Work"}) {
+		t.Fatalf("selected %q, want INBOX, then Work", got)
+	}
+	expectNoIdleUpdate(t, updates)
+	expect("Work")
+	if n := s.conns.Load(); n != 1 {
+		t.Errorf("connected %d times, want one connection", n)
+	}
+
+	w.WatchFolders(accounts, nil)
+	if len(w.watchers) != 0 {
+		t.Errorf("still watching %v with no folder open", w.watchers)
+	}
+}
+
 // TestIdleWatcher_WatchAllRetriesFailedAccount: a reload does not wait out the
 // long delay after a refused login, as the reload may be what fixed it.
 func TestIdleWatcher_WatchAllRetriesFailedAccount(t *testing.T) {
@@ -257,7 +296,7 @@ func TestIdleWatcher_WatchAllRetriesFailedAccount(t *testing.T) {
 
 	w.WatchAll([]config.Account{*account}, "INBOX")
 	deadline := time.Now().Add(idleTestTimeout)
-	for w.watchers[account.ID].canKeep(account, "INBOX") {
+	for w.watchers[account.ID].canKeep(account) {
 		if time.Now().After(deadline) {
 			t.Fatal("the refused login was never noticed")
 		}

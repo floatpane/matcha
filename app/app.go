@@ -102,9 +102,6 @@ type quitWaitExpiredMsg struct{ gen int }
 // to the mail service (or, without the daemon, sent over SMTP).
 const quitSendWait = 15 * time.Second
 
-// staleWatch marks a direct IDLE connection that must be restarted.
-const staleWatch = "\x00stale"
-
 const maxBodyFetchRetries = 3
 
 // fetchStaleAfter is how long a folder fetch may run before it is taken for
@@ -201,9 +198,6 @@ type Model struct {
 	eventsListening bool
 	// idleListening is set once a command waits on direct IDLE updates.
 	idleListening bool
-	// directWatch is the folder each account's direct IDLE connection
-	// watches (no daemon), to avoid reconnecting for an unchanged folder.
-	directWatch map[string]string
 	// fetchStarted is when the fetch of each folder in flight began, and
 	// fetchWanted marks the folders another fetch was asked for meanwhile.
 	fetchStarted map[string]time.Time
@@ -234,7 +228,7 @@ type Model struct {
 // idleWatching keeps direct IMAP IDLE connections (no daemon); a seam for
 // tests over *fetcher.IdleWatcher.
 type idleWatching interface {
-	Watch(account *config.Account, folder string)
+	WatchFolders(accounts []config.Account, folders map[string]string)
 	Stop(accountID string)
 	StopAll()
 }
@@ -693,23 +687,7 @@ func (m *Model) watchFolder(folder string) tea.Cmd {
 		m.subs.set(want)
 		return tea.Batch(m.subs.syncCmd(m.service), m.listenForEvents())
 	}
-	if m.directWatch == nil {
-		m.directWatch = make(map[string]string)
-	}
-	for i := range m.config.Accounts {
-		acct := &m.config.Accounts[i]
-		folderFor := want[acct.ID]
-		if m.directWatch[acct.ID] == folderFor {
-			continue
-		}
-		if folderFor == "" {
-			m.idleWatcher.Stop(acct.ID)
-			delete(m.directWatch, acct.ID)
-			continue
-		}
-		m.idleWatcher.Watch(acct, folderFor)
-		m.directWatch[acct.ID] = folderFor
-	}
+	m.idleWatcher.WatchFolders(m.config.Accounts, want)
 	return nil
 }
 
@@ -723,15 +701,6 @@ func (m *Model) listenForEvents() tea.Cmd {
 		m.eventsListening = true
 	}
 	return listen
-}
-
-// forgetDirectWatches makes the next watchFolder restart every direct IDLE
-// connection. They keep a copy of the account settings, and one whose login
-// was refused waits a long time before it tries again.
-func (m *Model) forgetDirectWatches() {
-	for id := range m.directWatch {
-		m.directWatch[id] = staleWatch
-	}
 }
 
 // handleDaemonEvent reacts to one event pushed by the daemon.
@@ -937,7 +906,6 @@ func (m *Model) sendEmailNotice(msg tui.SendEmailMsg) string {
 
 func (m *Model) shutdownService() {
 	m.idleWatcher.StopAll()
-	m.directWatch = nil
 	m.inboxOpen = false
 	if m.service != nil {
 		// Close does not block (a service still starting is closed once it
@@ -994,7 +962,6 @@ func (m *Model) reloadService() {
 		m.daemonMayBeStale = true
 	}
 	// Without the daemon, IDLE runs here on a copy of the old settings.
-	m.forgetDirectWatches()
 	if m.inboxOpen && m.folderInbox != nil && m.serviceReady() && !m.service.IsDaemon() {
 		m.watchFolder(m.folderInbox.GetCurrentFolder()) // direct mode returns no command
 	}
@@ -1825,8 +1792,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.current = m.folderInbox
 		m.updateCurrentWindowSize()
 		m.inboxOpen = true
-		// Entering the inbox restarts direct IDLE with the current settings.
-		m.forgetDirectWatches()
 		batchCmds := []tea.Cmd{
 			m.current.Init(),
 			fetchcmd.FetchFoldersCmd(m.config),

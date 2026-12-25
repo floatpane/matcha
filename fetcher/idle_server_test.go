@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ type fakeIdleServer struct {
 	failIdles  int  // how many IDLEs are refused
 	endIdles   bool // the server ends every IDLE at once
 	hangs      int  // how many SELECTs get no answer
+	selected   []string
 }
 
 type fakeIdleConn struct {
@@ -80,6 +82,13 @@ func (s *fakeIdleServer) arrive() {
 	defer s.mu.Unlock()
 	s.exists++
 	s.uidNext++
+}
+
+// selectedFolders returns the folders selected so far, over all connections.
+func (s *fakeIdleServer) selectedFolders() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.selected)
 }
 
 func (s *fakeIdleServer) push(lines ...string) {
@@ -211,6 +220,7 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 			write("%s %s", tag, reply)
 		case "SELECT":
 			s.mu.Lock()
+			s.selected = append(s.selected, strings.Trim(fields[2], `"`))
 			exists, uidNext := s.exists, s.uidNext
 			hang := s.hangs > 0
 			s.hangs--

@@ -345,6 +345,7 @@ func (d *Daemon) handleSubscribe(_ context.Context, conn *daemonrpc.Conn, params
 		// It disconnected meanwhile, so nothing else would clean this up.
 		delete(d.subscriptions, conn)
 	}
+	d.openFoldersChanged()
 	d.subMu.Unlock()
 
 	log.Printf("daemon: client subscribed to %s", key)
@@ -363,6 +364,7 @@ func (d *Daemon) handleUnsubscribe(_ context.Context, conn *daemonrpc.Conn, para
 	if subs, ok := d.subscriptions[conn]; ok {
 		delete(subs, key)
 	}
+	d.openFoldersChanged()
 	d.subMu.Unlock()
 
 	return true, nil
