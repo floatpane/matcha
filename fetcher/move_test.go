@@ -37,6 +37,8 @@ type moveServer struct {
 	// the connection, which counts from 1. TAG stands for the command's tag.
 	answer func(conn int, cmd string) string
 
+	listener net.Listener
+
 	mu      sync.Mutex
 	cmds    []string
 	connOf  []int // the connection of each command
@@ -68,26 +70,25 @@ func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
 	})
 
 	cert := newTestTLSCertificate(t)
+	srv.listener = listener
 	srv.open = map[int]net.Conn{}
-	go func() {
+	srv.conns.Go(func() {
 		for n := 1; ; n++ {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			srv.conns.Add(1)
 			srv.mu.Lock()
 			srv.open[n] = conn
 			srv.mu.Unlock()
-			go func() {
-				defer srv.conns.Done()
+			srv.conns.Go(func() {
 				srv.serve(conn, n, cert)
 				srv.mu.Lock()
 				delete(srv.open, n)
 				srv.mu.Unlock()
-			}()
+			})
 		}
-	}()
+	})
 
 	host, portText, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portText)
@@ -106,10 +107,17 @@ func startMoveIMAPServer(t *testing.T, srv *moveServer) *config.Account {
 
 // commands closes the kept connections and returns the commands received once
 // every connection has closed, so commands the client pipelined before closing
-// are included.
+// are included. The server takes no new connections after that.
 func (s *moveServer) commands(t *testing.T) []string {
 	t.Helper()
 	CloseConnections()
+	// A client that gave up may have left a connection that is not accepted
+	// yet. They are accepted in order: once this one is greeted, all are.
+	if conn, err := net.Dial("tcp", s.listener.Addr().String()); err == nil {
+		_, _ = conn.Read(make([]byte, 1))
+		conn.Close()
+	}
+	s.listener.Close()
 	done := make(chan struct{})
 	go func() {
 		s.conns.Wait()
