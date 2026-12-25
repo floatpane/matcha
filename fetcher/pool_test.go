@@ -51,14 +51,13 @@ func (s *moveServer) waitClosedFor(t *testing.T, conn int, limit time.Duration) 
 	}
 }
 
-// received returns the commands of a connection but the requests for the
-// capabilities, which go-imap sends by itself some time after the login.
+// received returns the commands of a connection.
 func (s *moveServer) received(conn int) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var cmds []string
 	for i, cmd := range s.cmds {
-		if s.connOf[i] == conn && cmd != "CAPABILITY" {
+		if s.connOf[i] == conn {
 			cmds = append(cmds, cmd)
 		}
 	}

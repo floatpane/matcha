@@ -328,7 +328,9 @@ func TestIdleWatcher_ServerThatDoesNotAnnounceMail(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			shortenIdle(t)
 			s, account := startFakeIdleServer(t, 3, 4)
+			s.mu.Lock()
 			limit(s)
+			s.mu.Unlock()
 			updates := make(chan IdleUpdate, 8)
 			w := NewIdleWatcher(updates)
 			t.Cleanup(w.StopAllAndWait)
@@ -365,7 +367,9 @@ func TestIdleWatcher_IdleFailsAfterMailWasNoticed(t *testing.T) {
 func TestIdleWatcher_StalledServer(t *testing.T) {
 	shortenIdle(t)
 	s, account := startFakeIdleServer(t, 3, 4)
+	s.mu.Lock()
 	s.hangs = 1
+	s.mu.Unlock()
 	updates := make(chan IdleUpdate, 8)
 	w := NewIdleWatcher(updates)
 	w.Watch(account, "INBOX")

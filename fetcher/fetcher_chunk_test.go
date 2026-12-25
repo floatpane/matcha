@@ -119,7 +119,8 @@ func serveFetchRecorderIMAPConn(conn net.Conn, messages uint32, fetchCommands ch
 		return writer.Flush() == nil
 	}
 
-	if !writeIMAPLine("* OK matcha test server") {
+	// See moveServer.serve for why the replies announce the capabilities.
+	if !writeIMAPLine("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS] matcha test server") {
 		return
 	}
 
@@ -144,7 +145,7 @@ func serveFetchRecorderIMAPConn(conn net.Conn, messages uint32, fetchCommands ch
 				return
 			}
 		case "STARTTLS":
-			if !writeIMAPLine("%s OK BEGIN TLS negotiation", tag) {
+			if !writeIMAPLine("%s OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] BEGIN TLS negotiation", tag) {
 				return
 			}
 			writer.Flush()
@@ -157,7 +158,7 @@ func serveFetchRecorderIMAPConn(conn net.Conn, messages uint32, fetchCommands ch
 			reader = bufio.NewReader(tlsConn)
 			writer = bufio.NewWriter(tlsConn)
 		case "LOGIN":
-			if !writeIMAPLine("%s OK LOGIN completed", tag) {
+			if !writeIMAPLine("%s OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] LOGIN completed", tag) {
 				return
 			}
 		case "SELECT":

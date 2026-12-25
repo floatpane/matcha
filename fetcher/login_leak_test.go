@@ -58,7 +58,8 @@ func startRejectingIMAPServer(t *testing.T) (*config.Account, <-chan struct{}) {
 			writer.Flush()
 		}
 
-		write("* OK matcha test server")
+		// See moveServer.serve for why the replies announce the capabilities.
+		write("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS] matcha test server")
 		for {
 			line, err := reader.ReadString('\n')
 			if err != nil {
@@ -74,7 +75,7 @@ func startRejectingIMAPServer(t *testing.T) (*config.Account, <-chan struct{}) {
 				write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS")
 				write("%s OK CAPABILITY completed", tag)
 			case "STARTTLS":
-				write("%s OK BEGIN TLS negotiation", tag)
+				write("%s OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] BEGIN TLS negotiation", tag)
 				tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
 				if err := tlsConn.Handshake(); err != nil {
 					return
