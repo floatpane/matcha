@@ -122,7 +122,12 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 		writer.Flush()
 	}
 
-	write("* OK matcha test server")
+	capabilities := "IMAP4rev1 AUTH=PLAIN"
+	if !s.noIdle {
+		capabilities += " IDLE"
+	}
+	// See moveServer.serve for why the replies announce them.
+	write("* OK [CAPABILITY %s STARTTLS] matcha test server", capabilities)
 	for upgraded := false; !upgraded; {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -134,10 +139,10 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 		}
 		switch strings.ToUpper(fields[1]) {
 		case "CAPABILITY":
-			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS IDLE")
+			write("* CAPABILITY %s STARTTLS", capabilities)
 			write("%s OK CAPABILITY completed", fields[0])
 		case "STARTTLS":
-			write("%s OK BEGIN TLS negotiation", fields[0])
+			write("%s OK [CAPABILITY %s] BEGIN TLS negotiation", fields[0], capabilities)
 			tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
 			if err := tlsConn.Handshake(); err != nil {
 				return
@@ -169,10 +174,6 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 	}()
 
 	idleTag := ""
-	capabilities := "IMAP4rev1 AUTH=PLAIN"
-	if !s.noIdle {
-		capabilities += " IDLE"
-	}
 	for {
 		var line string
 		select {
@@ -209,7 +210,7 @@ func (s *fakeIdleServer) serve(conn net.Conn, cert tls.Certificate) {
 			write("%s OK CAPABILITY completed", tag)
 		case "LOGIN":
 			s.mu.Lock()
-			reply := "OK LOGIN completed"
+			reply := "OK [CAPABILITY " + capabilities + "] LOGIN completed"
 			if len(s.failLogins) > 0 {
 				reply, s.failLogins = s.failLogins[0], s.failLogins[1:]
 			}

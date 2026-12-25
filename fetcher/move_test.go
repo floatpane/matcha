@@ -194,7 +194,11 @@ func (s *moveServer) serve(conn net.Conn, n int, cert tls.Certificate) {
 		}
 	}
 
-	write("* OK matcha test server")
+	// The greeting and the replies to STARTTLS and LOGIN announce the capabilities.
+	// go-imap asks for them by itself otherwise, and an answer that comes while the
+	// client hangs up is a data race inside go-imap.
+	caps := strings.TrimSpace("IMAP4rev1 AUTH=PLAIN STARTTLS " + s.caps)
+	write("* OK [CAPABILITY %s] matcha test server", caps)
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -266,12 +270,12 @@ func (s *moveServer) serve(conn net.Conn, n int, cert tls.Certificate) {
 				write("%s NO [LIMIT] too many connections", tag)
 				continue
 			}
-			write("%s OK LOGIN completed", tag)
+			write("%s OK [CAPABILITY %s] LOGIN completed", tag, caps)
 		case "CAPABILITY":
-			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS %s", s.caps)
+			write("* CAPABILITY %s", caps)
 			write("%s OK CAPABILITY completed", tag)
 		case "STARTTLS":
-			write("%s OK BEGIN TLS negotiation", tag)
+			write("%s OK [CAPABILITY %s] BEGIN TLS negotiation", tag, caps)
 			tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
 			if err := tlsConn.Handshake(); err != nil {
 				return

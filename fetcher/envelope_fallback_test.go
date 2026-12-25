@@ -200,7 +200,8 @@ func serveICloudIMAPConn(conn net.Conn, cert tls.Certificate) {
 		writer.Flush()
 	}
 
-	write("* OK matcha test server")
+	// See moveServer.serve for why the replies announce the capabilities.
+	write("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS] matcha test server")
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -217,13 +218,15 @@ func serveICloudIMAPConn(conn net.Conn, cert tls.Certificate) {
 			write("* CAPABILITY IMAP4rev1 AUTH=PLAIN STARTTLS")
 			write("%s OK CAPABILITY completed", tag)
 		case "STARTTLS":
-			write("%s OK BEGIN TLS negotiation", tag)
+			write("%s OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] BEGIN TLS negotiation", tag)
 			tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
 			if err := tlsConn.Handshake(); err != nil {
 				return
 			}
 			reader = bufio.NewReader(tlsConn)
 			writer = bufio.NewWriter(tlsConn)
+		case "LOGIN":
+			write("%s OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] LOGIN completed", tag)
 		case "SELECT":
 			write("* 3 EXISTS")
 			write("%s OK [READ-WRITE] SELECT completed", tag)
