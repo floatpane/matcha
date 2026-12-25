@@ -127,8 +127,11 @@ type Account struct {
 	// OAuth2 settings
 	AuthMethod string `json:"auth_method,omitempty"` // "password" (default) or "oauth2"
 	// PassCmd is a shell command whose stdout is used as the password (e.g. "pass show email/user").
-	// When set, the keyring is bypassed and the command is evaluated at startup.
+	// When set, the keyring is bypassed and the command is evaluated by LoadPasswords.
 	PassCmd string `json:"pass_cmd,omitempty"`
+	// PasswordsPending is set until LoadPasswords has looked up Password,
+	// SMTPPassword and PGPPIN: an empty one does not mean that there is none.
+	PasswordsPending bool `json:"-"`
 
 	// Multi-protocol settings
 	Protocol     string `json:"protocol,omitempty"`      // "imap" (default), "jmap", or "pop3"
@@ -683,6 +686,12 @@ func SaveConfig(config *Config) error {
 	if err != nil {
 		return err
 	}
+	if secureMode {
+		// With encryption on, passwords are looked for in this file only.
+		for i := range config.Accounts {
+			config.Accounts[i].LoadPasswords()
+		}
+	}
 	accounts, passwordsInFile := config.Accounts, secureMode
 	var secretErr error
 	if !secureMode {
@@ -803,6 +812,20 @@ func encodeConfig(config *Config, accounts []Account, withPasswords bool) ([]byt
 // LoadConfig loads the configuration from the config file and passwords from the keyring.
 // It automatically migrates plain-text passwords to the OS keyring if they exist.
 func LoadConfig() (*Config, error) {
+	config, err := LoadConfigWithoutPasswords()
+	if err != nil {
+		return nil, err
+	}
+	for i := range config.Accounts {
+		config.Accounts[i].LoadPasswords()
+	}
+	return config, nil
+}
+
+// LoadConfigWithoutPasswords is LoadConfig for commands that need no password,
+// or only those of one account, which LoadPasswords looks up. Each lookup can
+// take a second or ask the user for a passphrase.
+func LoadConfigWithoutPasswords() (*Config, error) {
 	path, err := configFile()
 	if err != nil {
 		return nil, err
@@ -970,6 +993,7 @@ func parseConfig(path string, data []byte, secureMode bool) (*Config, error) {
 			CatchAll:           rawAcc.CatchAll,
 			Signature:          rawAcc.Signature,
 			SC:                 &SessionCache{},
+			PasswordsPending:   !secureMode || rawAcc.PassCmd != "",
 		}
 
 		// Validate PGPKeySource
@@ -979,12 +1003,7 @@ func parseConfig(path string, data []byte, secureMode bool) (*Config, error) {
 
 		switch {
 		case rawAcc.PassCmd != "":
-			// Evaluate the external command and use its stdout as the password.
-			if pwd, err := resolvePassCmd(rawAcc.PassCmd); err != nil {
-				log.Printf("matcha: pass_cmd for %s failed: %v", acc.Email, err)
-			} else {
-				acc.Password = pwd
-			}
+			// It takes the place of a password in the file.
 		case secureMode:
 			// In secure mode, passwords and PINs are stored in the encrypted config JSON
 			acc.Password = rawAcc.Password
@@ -992,32 +1011,14 @@ func parseConfig(path string, data []byte, secureMode bool) (*Config, error) {
 			// Found a plain-text password! Move it to the OS Keyring.
 			acc.Password = rawAcc.Password
 			needsMigration = true
-		default:
-			// No plaintext password in JSON, fetch from Keyring as normal.
-			if pwd, err := keyring.Get(keyringServiceName, acc.Email); err == nil {
-				acc.Password = pwd
-			}
 		}
 
 		if secureMode {
 			acc.PGPPIN = rawAcc.PGPPIN
 			acc.SMTPPassword = rawAcc.SMTPPassword
-		} else {
-			// Load YubiKey PIN from keyring if using YubiKey
-			if acc.PGPKeySource == "yubikey" {
-				if pin, err := keyring.Get(keyringServiceName, acc.Email+":pgp-pin"); err == nil {
-					acc.PGPPIN = pin
-				}
-			}
-			// Load or migrate SMTP-specific password in non-secure mode.
-			if acc.PassCmd == "" {
-				if rawAcc.SMTPPassword != "" {
-					acc.SMTPPassword = rawAcc.SMTPPassword
-					needsMigration = true
-				} else if smtpPwd, err := keyring.Get(keyringServiceName, acc.Email+":smtp-password"); err == nil {
-					acc.SMTPPassword = smtpPwd
-				}
-			}
+		} else if acc.PassCmd == "" && rawAcc.SMTPPassword != "" {
+			acc.SMTPPassword = rawAcc.SMTPPassword
+			needsMigration = true
 		}
 
 		config.Accounts = append(config.Accounts, acc)
@@ -1047,6 +1048,37 @@ func migrateConfig(config *Config) {
 	}
 	if err != nil {
 		log.Printf("matcha: the config file keeps its passwords: %v", err)
+	}
+}
+
+// LoadPasswords looks up the passwords of an account that comes from
+// LoadConfigWithoutPasswords. For any other account it does nothing.
+func (a *Account) LoadPasswords() {
+	if !a.PasswordsPending {
+		return
+	}
+	a.PasswordsPending = false
+	fromKeyring := func(field *string, suffix string) {
+		if *field != "" {
+			return // the config file had it
+		}
+		if secret, err := keyring.Get(keyringServiceName, a.Email+suffix); err == nil {
+			*field = secret
+		}
+	}
+	if a.PassCmd != "" {
+		// Evaluate the external command and use its stdout as the password.
+		pwd, err := resolvePassCmd(a.PassCmd)
+		if err != nil {
+			log.Printf("matcha: pass_cmd for %s failed: %v", a.Email, err)
+		}
+		a.Password = pwd
+	} else {
+		fromKeyring(&a.Password, "")
+		fromKeyring(&a.SMTPPassword, ":smtp-password")
+	}
+	if a.PGPKeySource == "yubikey" {
+		fromKeyring(&a.PGPPIN, ":pgp-pin")
 	}
 }
 
@@ -1103,6 +1135,11 @@ func (c *Config) AddAccount(account Account) {
 func (c *Config) RemoveAccount(id string) bool {
 	for i, acc := range c.Accounts {
 		if acc.ID == id {
+			// Another account may have the same login. SaveConfig stores its
+			// passwords again, for which they have to be known.
+			for j := range c.Accounts {
+				c.Accounts[j].LoadPasswords()
+			}
 			deleteSecret(acc.Email)
 			deleteSecret(acc.Email + ":smtp-password")
 			deleteSecret(acc.Email + ":pgp-pin")

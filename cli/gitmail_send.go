@@ -121,6 +121,7 @@ func sendPatchEmail(account *config.Account, to, cc string, rawPatch []byte) err
 	}
 
 	// Send via SMTP
+	account.LoadPasswords()
 	if err := sender.DeliverRaw(account, recipients, rawPatch); err != nil {
 		return fmt.Errorf("failed to send patch: %w", err)
 	}
