@@ -614,6 +614,9 @@ func (m *Drafts) SetDrafts(drafts []config.Draft) {
 	m.list.SetItems(draftListItems(drafts))
 }
 
+// TakesText implements TextTaker.
+func (m *Drafts) TakesText() bool { return m.list.FilterState() == list.Filtering }
+
 // IsFilterActive reports whether the list filter is being typed or applied.
 func (m *Drafts) IsFilterActive() bool {
 	return m != nil && (m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied)

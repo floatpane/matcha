@@ -1,10 +1,11 @@
 package daemoncmd
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 
 	"github.com/floatpane/matcha/config"
 	matchaDaemon "github.com/floatpane/matcha/daemon"
@@ -35,7 +36,7 @@ func Run(args []string) {
 	case "run":
 		runRun()
 	default:
-		log.Fatalf("unknown daemon command: %s", args[0])
+		log.Fatalf("unknown daemon command: %q", args[0]) //nolint:gosec // quoted, and from the command line
 	}
 }
 
@@ -46,42 +47,25 @@ func runStart() {
 		return
 	}
 
-	exe, err := os.Executable()
+	client, err := daemonclient.StartDaemon()
 	if err != nil {
-		log.Fatalf("cannot find executable: %v", err)
+		log.Fatalf("the daemon did not start: %v", err)
 	}
+	client.Close() //nolint:errcheck,gosec
 
-	cmd := exec.Command(exe, "daemon", "run") //nolint:noctx
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Stdin = nil
-
-	cmd.SysProcAttr = daemonclient.DaemonProcAttr()
-
-	if err := cmd.Start(); err != nil {
-		log.Fatalf("failed to start daemon: %v", err)
-	}
-
-	log.Printf("Daemon started (PID %d)\n", cmd.Process.Pid)
+	pid, _ := matchaDaemon.IsRunning(pidPath)
+	log.Printf("Daemon started (PID %d)\n", pid)
 }
 
 func runStop() {
-	pidPath := daemonrpc.PIDPath()
-	pid, running := matchaDaemon.IsRunning(pidPath)
-	if !running {
+	pid, err := daemonclient.StopDaemon()
+	if err != nil {
+		log.Fatalf("failed to stop daemon: %v", err)
+	}
+	if pid == 0 {
 		log.Println("Daemon is not running")
 		return
 	}
-
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		log.Fatalf("cannot find process %d: %v", pid, err)
-	}
-
-	if err := process.Signal(os.Interrupt); err != nil {
-		log.Fatalf("failed to stop daemon: %v", err)
-	}
-
 	log.Printf("Daemon stopped (PID %d)\n", pid)
 }
 
@@ -94,6 +78,7 @@ func runStatus() {
 		} else {
 			log.Println("Daemon is not running")
 		}
+		printLogPath()
 		return
 	}
 	status, err := client.Status()
@@ -103,15 +88,29 @@ func runStatus() {
 	}
 
 	log.Printf("Daemon running (PID %d)\n", status.PID)
+	log.Printf("Version: %s\n", cmp.Or(status.Build, "unknown"))
+	if status.Build != daemonrpc.Build {
+		log.Printf("The daemon must be restarted to run this version, %s: matcha daemon stop, then matcha daemon start\n", daemonrpc.Build)
+	}
 	log.Printf("Uptime: %s\n", FormatUptime(status.Uptime))
 	log.Printf("Accounts: %d\n", len(status.Accounts))
 	for _, acct := range status.Accounts {
 		log.Printf("  - %s\n", acct)
 	}
+	printLogPath()
+}
+
+func printLogPath() {
+	log.Printf("Log: %s, or the journal if systemd runs the daemon\n", daemonclient.LogPath())
 }
 
 func runRun() {
 	cfg, err := config.LoadConfig()
+	if errors.Is(err, config.ErrLocked) {
+		// Not a failure, or systemd would start it again and again.
+		log.Println("daemon: not running, as it cannot read the encrypted local data; matcha works without it")
+		return
+	}
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}

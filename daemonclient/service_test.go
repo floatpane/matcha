@@ -3,6 +3,7 @@ package daemonclient
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"strings"
@@ -246,5 +247,80 @@ func TestNewCLIClient_NoAutoStart(t *testing.T) {
 
 	if svc.IsDaemon() {
 		t.Error("expected IsDaemon() to be false (direct service fallback) when autoStart is false and daemon is not running")
+	}
+}
+
+func TestIsUnreachable(t *testing.T) {
+	noSocket := &net.OpError{Op: "dial", Net: "unix", Err: errors.New("no such file or directory")}
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{&daemonrpc.Error{Code: daemonrpc.ErrCodeUnreachable, Message: "dial tcp: connection refused"}, true},
+		{&daemonrpc.Error{Code: daemonrpc.ErrCodeInternal, Message: "imap: NO connection closed"}, false},
+		{fmt.Errorf("daemon unavailable: %w", noSocket), true},
+		{errDaemonGone, true},
+		{fmt.Errorf("connection closed"), true},
+		{errors.New("service not initialized"), false},
+		{nil, false},
+	} {
+		if got := IsUnreachable(tt.err); got != tt.want {
+			t.Errorf("IsUnreachable(%v) = %v, want %v", tt.err, got, tt.want)
+		}
+	}
+}
+
+// TestDirectServiceKeepsWhyAProviderFailed: a JMAP provider logs in when it is
+// built, so without a network there is none.
+func TestDirectServiceKeepsWhyAProviderFailed(t *testing.T) {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "http://" + free.Addr().String()
+	free.Close()
+	svc := newDirectService(&config.Config{Accounts: []config.Account{{ID: "a", Protocol: "jmap", JMAPEndpoint: endpoint, Password: "token"}}})
+	defer svc.Close()
+	if err := svc.DeleteEmails("a", "INBOX", []uint32{1}); !IsUnreachable(err) {
+		t.Fatalf("error %v does not say that the server is unreachable", err)
+	}
+}
+
+// TestCloseLetsRunningCallsFinish: leaving the inbox while a delete ran used
+// to report it as failed, though the daemon went on with it.
+func TestCloseLetsRunningCallsFinish(t *testing.T) {
+	origDial := dialDaemonFunc
+	t.Cleanup(func() { dialDaemonFunc = origDial })
+	dialDaemonFunc = func() (*Client, error) { return nil, errors.New("no daemon") }
+	client, server := newTestClient(t)
+	defer server.Close()
+	svc := newDaemonService(nil, client)
+
+	result := make(chan error, 1)
+	go func() { result <- svc.DeleteEmails("a", "INBOX", []uint32{1}) }()
+	msg, err := server.ReceiveMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() {
+		svc.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Error("Close did not wait for the running delete")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := server.SendResponse(msg.Request.ID, true); err != nil {
+		t.Error(err)
+	}
+	if err := <-result; err != nil {
+		t.Errorf("the running delete failed: %v", err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close still waits")
 	}
 }

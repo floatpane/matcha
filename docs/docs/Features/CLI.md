@@ -5,7 +5,7 @@ sidebar_position: 10
 
 # CLI Commands
 
-Matcha provides several subcommands for non-interactive use. These work without launching the TUI and are ideal for scripts, cron jobs, and AI agent integration.
+Matcha provides several subcommands for non-interactive use. These work without launching the TUI and are ideal for scripts, cron jobs, and AI agent integration. A command that cannot do what you asked, or does not know one of its arguments, prints the reason to stderr and exits with a status other than `0`.
 
 ## matcha send
 
@@ -21,7 +21,7 @@ matcha send --to <recipients> --subject <subject> [flags]
 |------|-------------|
 | `--to` | Recipient(s), comma-separated **(required)** |
 | `--subject` | Email subject **(required)** |
-| `--body` | Email body (Markdown supported). Use `"-"` to read from stdin |
+| `--body` | Email body (Markdown supported). Use `"-"` to read from stdin. An email with an image that cannot be read is not sent |
 | `--from` | Sender account email. Defaults to first configured account |
 | `--cc` | CC recipient(s), comma-separated |
 | `--bcc` | BCC recipient(s), comma-separated |
@@ -162,6 +162,8 @@ matcha apply --reverse fix.patch --repo ~/src/myproject
   matcha will not silently patch the wrong place.
 - **Path-confined.** Patches whose paths try to escape `--repo` (via `../` or
   an absolute path) are rejected before any file is touched.
+- **Text files only.** Patches that change a binary file are rejected. Use
+  `git am` for them.
 - **Series caveat.** `--series` is transactional per patch, not across the
   whole series: if patch 3 of 5 conflicts, patches 1–2 are already written.
   Use `--check --series` first to validate the whole set.
@@ -196,7 +198,7 @@ matcha send-patch [flags]
 
 | Flag | Description |
 |------|-------------|
-| `--to` | Recipient email address **(required)** |
+| `--to` | Recipient(s), comma-separated **(required)** |
 | `--repo` | Path to the git repository (default: current directory) |
 | `--range` | Git commit range (default: `HEAD~1..HEAD`; e.g. `origin/main..HEAD`) |
 | `--cc` | CC recipient(s), comma-separated |
@@ -243,14 +245,16 @@ matcha send-patch --from work@company.com --to reviewer@example.com
 ### How it behaves
 
 - **Patch generation.** Matcha runs `git format-patch --stdout` on the
-  specified `--range` inside `--repo`. The output is a standard RFC 5322 email
-  containing the commit message and unified diff.
+  specified `--range` inside `--repo`. As with `git send-email`, every commit
+  is sent as an email of its own, and the later ones of a series are replies to
+  the first. `--subject` works only for a single commit.
 - **From rewriting.** The `From:` header is rewritten to your configured
-  account's sending identity so the SMTP server accepts it. The original git
-  author is preserved in the patch body's `From:` line, as `git format-patch`
-  always includes it.
-- **Recipient collection.** Recipients are merged from the patch's own `To:`
-  and `Cc:` headers, the `--cc` flag, and the `--to` flag (deduplicated).
+  account's sending identity so the SMTP server accepts it. If somebody else
+  wrote the commit, a `From:` line at the start of the text names the author,
+  which `git am` and Matcha use when they apply the patch.
+- **Recipient collection.** Every patch goes to the `--to` and `--cc`
+  recipients. Without `--cc`, the `format.cc` of your git config is used.
+  `Cc:` lines in a commit message are not followed.
 - **Sent folder.** The sent message is appended to your Sent folder
   automatically, except for Gmail (which auto-appends sent messages).
 
@@ -427,7 +431,7 @@ Check for and install the latest version of Matcha.
 matcha update
 ```
 
-Automatically detects your installation method (Homebrew, Snap, Flatpak, WinGet, or binary) and updates accordingly.
+Automatically detects your installation method (Homebrew, Snap, Flatpak, AUR, Nix, WinGet, Scoop, or binary) and updates accordingly. Only Matcha is updated, and a Snap stays on the channel it follows. A downloaded binary replaces the old one only if its checksum matches the release.
 
 ## matcha oauth
 

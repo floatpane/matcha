@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,8 +42,7 @@ type FolderInbox struct {
 	// Move-to-folder overlay state
 	movingEmail      bool
 	moveTargetIdx    int
-	moveUID          uint32   // Legacy: single UID
-	moveUIDs         []uint32 // Batch: multiple UIDs
+	moveUIDs         []uint32
 	moveAccountID    string
 	moveSourceFolder string
 
@@ -248,7 +248,7 @@ func (m *FolderInbox) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // screen, which passes on to the inbox what it does not handle itself.
 func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 	switch msg := msg.(type) {
-	case remoteImagesLoadedMsg, LoadRemoteImagesMsg, ImageProtocolChangedMsg:
+	case remoteImagesLoadedMsg, inlineImagesDrawnMsg, LoadRemoteImagesMsg, ImageProtocolChangedMsg:
 		if m.previewPane != nil {
 			_, cmd := m.previewPane.Update(msg)
 			return m, cmd
@@ -267,14 +267,16 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		}
 		return m, nil
 	}
-	// If move overlay is active, handle its input
-	if m.movingEmail {
-		return m.updateMoveOverlay(msg)
-	}
-
-	// If jump-to-folder overlay is active, handle its input
-	if m.jumpingToFolder {
-		return m.updateJumpOverlay(msg)
+	// An open overlay takes what the user types, pastes and clicks. The rest,
+	// such as a new size or mail that arrives, is for the screen under it.
+	switch msg.(type) {
+	case tea.KeyMsg, tea.PasteMsg, tea.MouseMsg:
+		if m.movingEmail {
+			return m.updateMoveOverlay(msg)
+		}
+		if m.jumpingToFolder {
+			return m.updateJumpOverlay(msg)
+		}
 	}
 
 	switch msg := msg.(type) {
@@ -341,7 +343,7 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 			return m, m.switchFolder()
 		case kb.Global.Cancel:
 			// Close split preview if open
-			if m.previewPane != nil {
+			if m.hasSplit() {
 				m.closeSplitPreview()
 				return m, nil
 			}
@@ -378,7 +380,6 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 				m.movingEmail = true
 				m.clearHover()
 				m.moveTargetIdx = 0
-				m.moveUID = selectedItem.uid
 				m.moveUIDs = []uint32{selectedItem.uid}
 				m.moveAccountID = selectedItem.accountID
 				m.moveSourceFolder = m.currentFolder
@@ -401,6 +402,7 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 
 	case JumpToFolderMsg:
 		// Start jump-to-folder flow from command palette
+		m.movingEmail = false
 		m.jumpingToFolder = true
 		m.clearHover()
 		m.jumpTargetIdx = 0
@@ -440,18 +442,6 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 		m.inbox.appendEmails(msg.AccountID, msg.Emails)
 		return m, m.wrapInboxCmd(m.inbox.continueUnreadFetch())
 
-	case EmailMovedMsg:
-		if msg.Err != nil {
-			// Error handled by main model
-			return m, nil
-		}
-		m.inbox.RemoveEmail(msg.UID, msg.AccountID)
-		// Clear preview if moved email was being previewed
-		if msg.UID == m.previewedUID {
-			m.closeSplitPreview()
-		}
-		return m, nil
-
 	case UpdatePreviewMsg:
 		// Stale update, ignore
 		if msg.UID == m.previewedUID && m.previewPane != nil {
@@ -464,11 +454,14 @@ func (m *FolderInbox) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocycl
 
 	case PreviewBodyFetchedMsg:
 		// Stale fetch or no preview active
-		if msg.UID != m.previewedUID {
+		if msg.UID != m.previewedUID || msg.AccountID != m.previewedAccountID {
 			return m, nil
 		}
 		if msg.Err != nil {
-			// Show error in preview pane
+			// The app shows the error; a preview that has arrived stays.
+			if m.previewPane == nil {
+				m.closeSplitPreview()
+			}
 			return m, nil
 		}
 		// Find email and create preview
@@ -603,17 +596,11 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 			choices := m.moveFolderChoices(m.moveAccountID)
 			if len(choices) > 0 && m.moveTargetIdx < len(choices) {
 				destFolder := choices[m.moveTargetIdx]
+				uids, accountID, sourceFolder := m.moveUIDs, m.moveAccountID, m.moveSourceFolder
 				m.closeMoveOverlay()
+				m.inbox.exitVisualMode()
 
-				if len(m.moveUIDs) > 1 {
-					// Batch move
-					uids := m.moveUIDs
-					m.moveUIDs = nil
-					accountID, sourceFolder := m.moveAccountID, m.moveSourceFolder
-
-					// Exit visual mode in inbox
-					m.inbox.exitVisualMode()
-
+				if len(uids) > 1 {
 					return m, func() tea.Msg {
 						return BatchMoveEmailsMsg{
 							UIDs:         uids,
@@ -623,11 +610,9 @@ func (m *FolderInbox) updateMoveOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 						}
 					}
 				}
-				// Single move
-				uid, accountID, sourceFolder := m.moveUID, m.moveAccountID, m.moveSourceFolder
 				return m, func() tea.Msg {
 					return MoveEmailToFolderMsg{
-						UID:          uid,
+						UID:          uids[0],
 						AccountID:    accountID,
 						SourceFolder: sourceFolder,
 						DestFolder:   destFolder,
@@ -670,17 +655,19 @@ func (m *FolderInbox) updateJumpOverlay(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Esc cancels the entire jump overlay
 				m.closeJumpOverlay()
 				return m, nil
-			default:
-				// All other keys go to the filter input
-				var cmd tea.Cmd
-				m.jumpFilterInput, cmd = m.jumpFilterInput.Update(msg)
-				// Apply filter after each keystroke
-				m.applyJumpFilter()
-				m.jumpTargetIdx = 0
-				return m, cmd
+			case "ctrl+v":
+				return m, PasteClipboard
 			}
 		}
-		return m, nil
+		// All other keys and pasted text go to the filter input
+		before := m.jumpFilterInput.Value()
+		var cmd tea.Cmd
+		m.jumpFilterInput, cmd = m.jumpFilterInput.Update(msg)
+		if m.jumpFilterInput.Value() != before {
+			m.applyJumpFilter()
+			m.jumpTargetIdx = 0
+		}
+		return m, cmd
 	}
 
 	// Filter input not focused - handle navigation
@@ -753,6 +740,16 @@ func (m *FolderInbox) getJumpList() []int {
 	return all
 }
 
+// jumpNames returns the folders the jump overlay lists (see getJumpList).
+func (m *FolderInbox) jumpNames() []string {
+	indices := m.getJumpList()
+	names := make([]string, len(indices))
+	for i, folderIdx := range indices {
+		names[i] = m.folders[folderIdx]
+	}
+	return names
+}
+
 // moveFolderChoices returns the folders of the account the emails to move
 // belong to, except the current one. On the ALL tab m.folders lists the
 // folders of every account, which the emails' account may not have.
@@ -797,6 +794,12 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 		m.clearHover()
 		prevFolder := m.currentFolder
 		m.currentFolder = m.folders[m.activeFolderIdx]
+		m.inbox.leaveFolder()
+		if m.previewPane == nil && m.hasSplit() {
+			// Still loading, and the body of another folder's email is
+			// not shown once it arrives.
+			m.closeSplitPreview()
+		}
 		m.inbox.loading = true
 		m.inbox.SetFolderName(m.currentFolder)
 		// Clear current emails while loading
@@ -812,19 +815,17 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 // followAccountTab lists the folders of the newly selected account tab and,
 // when the current folder is not among them, opens the first one.
 func (m *FolderInbox) followAccountTab() tea.Cmd {
-	folder := m.currentFolder
 	m.showFolders()
-	if m.currentFolder == folder {
+	if m.activeFolderIdx >= 0 {
 		return nil
 	}
-	m.currentFolder = folder
+	m.activeFolderIdx = 0
 	return m.switchFolder()
 }
 
 // SetFolders updates the folders of all accounts together.
 func (m *FolderInbox) SetFolders(folders []string) {
-	m.allFolders = folders
-	m.showFolders()
+	m.changeFolders(func() { m.allFolders = folders })
 }
 
 // SetAccountFolders updates the folders of one account, which its tab
@@ -833,31 +834,52 @@ func (m *FolderInbox) SetAccountFolders(accountID string, folders []string) {
 	if m.accountFolders == nil {
 		m.accountFolders = make(map[string][]string)
 	}
-	m.accountFolders[accountID] = folders
+	m.changeFolders(func() { m.accountFolders[accountID] = folders })
+}
+
+// GetAccountFolders returns the folders of one account, none while they are
+// not known.
+func (m *FolderInbox) GetAccountFolders(accountID string) []string {
+	return m.accountFolders[accountID]
+}
+
+// changeFolders makes a change to the folders and lists them. The jump and the
+// move box only know the row of the folder selected in them, so it selects that
+// folder again. When it is gone the move box closes: the mail must not go to
+// another one.
+func (m *FolderInbox) changeFolders(change func()) {
+	selected := func(names []string, row int) string {
+		if row < len(names) {
+			return names[row]
+		}
+		return ""
+	}
+	jump := selected(m.jumpNames(), m.jumpTargetIdx)
+	move := selected(m.moveFolderChoices(m.moveAccountID), m.moveTargetIdx)
+
+	change()
 	m.showFolders()
+
+	m.applyJumpFilter()
+	m.jumpTargetIdx = max(0, slices.Index(m.jumpNames(), jump))
+	if row := slices.Index(m.moveFolderChoices(m.moveAccountID), move); row >= 0 {
+		m.moveTargetIdx = row
+	} else if m.movingEmail {
+		m.closeMoveOverlay()
+	}
 }
 
 // showFolders lists the selected account tab's folders, or all accounts'
-// on the ALL tab and for an account whose folders are not known yet.
+// on the ALL tab and for an account whose folders are not known yet. A
+// current folder that is not among them stays open, with none marked in the
+// sidebar: its emails are still listed, and their UIDs mean others elsewhere.
 func (m *FolderInbox) showFolders() {
 	folders, ok := m.accountFolders[m.inbox.currentAccountID]
 	if !ok {
 		folders = m.allFolders
 	}
 	m.folders = sortFolders(folders)
-	// Keep current folder if it still exists (search sorted list)
-	found := false
-	for i, f := range m.folders {
-		if f == m.currentFolder {
-			m.activeFolderIdx = i
-			found = true
-			break
-		}
-	}
-	if !found && len(m.folders) > 0 {
-		m.activeFolderIdx = 0
-		m.currentFolder = m.folders[0]
-	}
+	m.activeFolderIdx = slices.Index(m.folders, m.currentFolder)
 	m.ensureActiveFolderVisible()
 }
 
@@ -913,6 +935,9 @@ func (m *FolderInbox) IsJumpFilterActive() bool {
 	return m.jumpingToFolder && m.jumpFilterInput.Focused()
 }
 
+// TakesText implements TextTaker.
+func (m *FolderInbox) TakesText() bool { return m.inbox.TakesText() || m.IsJumpFilterActive() }
+
 // HasSplitPreview reports whether the split preview pane is currently open.
 func (m *FolderInbox) HasSplitPreview() bool {
 	return m.previewPane != nil
@@ -934,22 +959,44 @@ func (m *FolderInbox) GetAccounts() []config.Account {
 	return m.accounts
 }
 
-// RemoveEmail removes an email from the embedded inbox.
-func (m *FolderInbox) RemoveEmail(uid uint32, accountID string) {
-	m.inbox.RemoveEmail(uid, accountID)
+// RemoveEmails takes emails of folder off the list, if it shows that folder,
+// and closes the split preview if it shows one of them: a key pressed there
+// would act on it again. The preview stays open while the user looks at
+// other folders, so the two need not show the same one.
+func (m *FolderInbox) RemoveEmails(folder string, uids []uint32, accountID string) {
+	if folder == m.currentFolder {
+		m.inbox.RemoveEmails(uids, accountID)
+	}
+	previewFolder := m.currentFolder
+	if m.previewPane != nil {
+		previewFolder = m.previewPane.GetFolder()
+	}
+	if folder == previewFolder && accountID == m.previewedAccountID && slices.Contains(uids, m.previewedUID) {
+		m.closeSplitPreview()
+	}
+}
+
+// RestoreHits lists emails that RemoveEmails removed among the results of a
+// search again. The folder's own list gets them back through SetEmails.
+func (m *FolderInbox) RestoreHits(uids []uint32, accountID string) {
+	for _, uid := range uids {
+		delete(m.inbox.removedHits, inboxEmailID(fetcher.Email{UID: uid, AccountID: accountID}))
+	}
+	m.inbox.updateList()
 }
 
 // footerContext is what the folder screen adds to the inbox's footer (see
 // inboxFooterContext): the next-folder key while the sidebar shows more
 // than one folder, the pane keys while a split preview is open (its focus
-// keys and the cancel key act only once the preview has arrived), and no
-// keys at all while the move or jump overlay lists its own.
+// keys act only once the preview has arrived), and no keys at all while the
+// move or jump overlay lists its own.
 func (m *FolderInbox) footerContext() inboxFooterContext {
 	preview := m.previewPane != nil
 	return inboxFooterContext{
 		folders:        m.effectiveSidebarWidth() > 0 && len(m.folders) > 1,
 		preview:        preview,
 		previewFocused: preview && m.focusedPane == FocusPreview,
+		split:          m.hasSplit(),
 		overlay:        m.movingEmail || m.jumpingToFolder,
 	}
 }
@@ -982,6 +1029,12 @@ func (r paneRect) contains(x, y int) bool {
 // hasSplit reports whether the split preview (or its loading placeholder) is shown.
 func (m *FolderInbox) hasSplit() bool {
 	return m.previewPane != nil || m.previewedUID != 0
+}
+
+// CancelCloses reports whether the cancel key closes or ends something on the
+// mail screen, rather than leave it.
+func (m *FolderInbox) CancelCloses() bool {
+	return m.movingEmail || m.jumpingToFolder || m.hasSplit() || m.inbox.CancelCloses()
 }
 
 // contentRect is the area right of the sidebar.

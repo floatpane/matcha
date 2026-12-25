@@ -6,12 +6,13 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/floatpane/matcha/theme"
+	"github.com/floatpane/matcha/view/diffview"
 )
 
 func TestHighlightCodeGo(t *testing.T) {
 	theme.ActiveTheme = theme.Matcha
 	code := "func main() {\n\tfmt.Println(\"hello\")\n\treturn 42\n}"
-	out := highlightCode(code, "go")
+	out := diffview.Highlight(code, "go")
 	if !strings.Contains(out, "\x1b[") {
 		t.Errorf("expected ANSI escapes, got plain: %q", out)
 	}
@@ -43,7 +44,7 @@ func TestHighlightCodeMultipleLanguages(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.lang, func(t *testing.T) {
-			out := highlightCode(tc.code, tc.lang)
+			out := diffview.Highlight(tc.code, tc.lang)
 			if !strings.Contains(out, "\x1b[") {
 				t.Errorf("language %q: expected ANSI escapes, got plain: %q", tc.lang, out)
 			}
@@ -58,14 +59,14 @@ func TestHighlightCodeMultipleLanguages(t *testing.T) {
 func TestHighlightCodeUnknownLang(t *testing.T) {
 	theme.ActiveTheme = theme.Matcha
 	code := "some weird text"
-	out := highlightCode(code, "klingon")
+	out := diffview.Highlight(code, "klingon")
 	if out != code {
 		t.Errorf("unknown lang should return code unchanged, got %q", out)
 	}
 }
 
 func TestHighlightCodeEmpty(t *testing.T) {
-	out := highlightCode("", "go")
+	out := diffview.Highlight("", "go")
 	if out != "" {
 		t.Errorf("empty code should return empty, got %q", out)
 	}
@@ -74,7 +75,7 @@ func TestHighlightCodeEmpty(t *testing.T) {
 func TestHighlightCodeEmptyLang(t *testing.T) {
 	theme.ActiveTheme = theme.Matcha
 	code := "plain code without language"
-	out := highlightCode(code, "")
+	out := diffview.Highlight(code, "")
 	if out != code {
 		t.Errorf("empty lang should return code unchanged, got %q", out)
 	}
@@ -83,32 +84,9 @@ func TestHighlightCodeEmptyLang(t *testing.T) {
 func TestHighlightCodeLangAlias(t *testing.T) {
 	theme.ActiveTheme = theme.Matcha
 	// "py" should resolve to "python" and produce highlighting
-	out := highlightCode("def foo(): pass", "py")
+	out := diffview.Highlight("def foo(): pass", "py")
 	if !strings.Contains(out, "\x1b[") {
 		t.Errorf("alias 'py' should produce highlighting, got: %q", out)
-	}
-}
-
-func TestNormalizeLang(t *testing.T) {
-	cases := map[string]string{
-		"Go":       "go",
-		"Python":   "python",
-		"py":       "python",
-		"JS":       "javascript",
-		"js":       "javascript",
-		"ts":       "typescript",
-		"sh":       "bash",
-		"  Rust  ": "rust",
-		"rs":       "rust",
-		"rb":       "ruby",
-		"yml":      "yaml",
-		"":         "",
-		"unknown":  "unknown",
-	}
-	for in, want := range cases {
-		if got := normalizeLang(in); got != want {
-			t.Errorf("normalizeLang(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 
@@ -137,6 +115,20 @@ func TestRenderCodeBlockEmpty(t *testing.T) {
 	out := renderCodeBlock("", "go")
 	if out != "" {
 		t.Errorf("empty code block should return empty string, got: %q", out)
+	}
+}
+
+// TestCodeBoxAsLipglossDrawsIt compares the box with what lipgloss makes of
+// the whole content.
+func TestCodeBoxAsLipglossDrawsIt(t *testing.T) {
+	theme.ActiveTheme = theme.Matcha
+	for _, content := range []string{
+		"", "one", "\n", "short\na longer line\n\n\tindented\t.", "\x1b[31mred\x1b[m\nplain  ",
+		"日本語\n👨‍👩‍👧 1\ufe0f\u20e3\ne\u0301", "\x1b[31mred\nto here\x1b[m", "a\r\nbell\a", "broken \xc3\nhalf \x1b",
+	} {
+		if got, want := codeBox(content), codeBoxStyle().Render(content); got != want {
+			t.Errorf("codeBox(%q):\n got %q\nwant %q", content, got, want)
+		}
 	}
 }
 
