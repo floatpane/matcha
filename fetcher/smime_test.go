@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/floatpane/matcha/backend"
 	"go.mozilla.org/pkcs7"
 )
 
@@ -21,10 +22,7 @@ import (
 // incoming email with such an application/pkcs7-signature part used to crash
 // the TUI when opened or previewed.
 func TestSafePKCS7ParseMalformedDoesNotPanic(t *testing.T) {
-	payload, err := decodeAttachmentData([]byte("MII="), "base64")
-	if err != nil {
-		t.Fatal(err)
-	}
+	payload := backend.DecodePart([]byte("MII="), "base64")
 	if string(payload) != "0\x82" {
 		t.Fatalf("decoded payload = %q", payload)
 	}

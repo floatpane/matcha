@@ -406,3 +406,15 @@ func TestTextAttachmentIsKeptAsSent(t *testing.T) {
 		t.Errorf("FetchAttachment = %x, %v; want %x", data, err, sent)
 	}
 }
+
+func TestUnreadableDateIsTheDateOfArrival(t *testing.T) {
+	root := makeMaildir(t)
+	deliver(t, root, "1700000000.a.host", "Received: from a by b; Thu, 24 Dec 2026 12:00:00 +0000\r\nDate: Do, 24 Dez 2026 13:00\r\n\r\nhi")
+	emails, err := newProvider(t, root).FetchEmails(context.Background(), "INBOX", 0, 0)
+	if err != nil || len(emails) != 1 {
+		t.Fatalf("FetchEmails = %+v, %v; want one message", emails, err)
+	}
+	if want := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC); !emails[0].Date.Equal(want) {
+		t.Errorf("date = %v, want %v", emails[0].Date, want)
+	}
+}

@@ -3,17 +3,16 @@ package fetcher
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"mime"
-	"mime/quotedprintable"
 	"net/textproto"
 	"os"
 	"regexp"
@@ -27,9 +26,9 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-pgpmail"
+	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
 	"github.com/floatpane/matcha/internal/charset"
 	"github.com/floatpane/matcha/internal/loglevel"
@@ -46,7 +45,6 @@ var (
 const (
 	mimeTextPlain = "text/plain"
 	mimeTextHTML  = "text/html"
-	partExtracted = "extracted"
 	// defaultArchiveMailbox is the IMAP folder name used as the archive
 	// destination for any provider that does not have a custom mapping
 	// (e.g. Gmail's "[Gmail]/All Mail").
@@ -235,55 +233,16 @@ func firstEnvelopeInReplyTo(values []string) string {
 	return values[0]
 }
 
-func decodeAttachmentData(rawBytes []byte, encoding string) ([]byte, error) {
-	switch strings.ToLower(encoding) {
-	case "base64":
-		decoder := base64.NewDecoder(base64.StdEncoding, bytes.NewReader(rawBytes))
-		data, err := io.ReadAll(decoder)
-		if err != nil {
-			return nil, err
-		}
-		return data, nil
-	case "quoted-printable":
-		data, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(rawBytes)))
-		if err != nil {
-			return nil, err
-		}
-		return data, nil
-	default:
-		return rawBytes, nil
+// readRawMessage returns the text of a raw message, its MIME type and its
+// attachments. These hold their data but no part ID, since the message may
+// have been inside an encrypted one, and the server does not know its parts.
+func readRawMessage(raw []byte) (body, mimeType string, atts []Attachment) {
+	body, mimeType, parts := backend.ReadMessage(raw)
+	atts = backendAttachmentsToFetcher(parts)
+	for i := range atts {
+		atts[i].PartID = ""
 	}
-}
-
-// parseRawMessage extracts body text and MIME type from raw RFC822 message bytes.
-// Used as fallback when BODYSTRUCTURE parsing fails (e.g., non-standard bounce messages).
-func parseRawMessage(rawBytes []byte) (body, mimeType string) {
-	mr, err := mail.CreateReader(bytes.NewReader(rawBytes))
-	if err != nil {
-		return string(rawBytes), mimeTextPlain
-	}
-	for {
-		p, err := mr.NextPart()
-		if err != nil {
-			break
-		}
-		cType, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-		b, readErr := io.ReadAll(p.Body)
-		if readErr != nil {
-			continue
-		}
-		if cType == mimeTextHTML {
-			return charset.Decode(b, params["charset"]), mimeTextHTML
-		}
-		if cType == mimeTextPlain && body == "" {
-			body = charset.Decode(b, params["charset"])
-			mimeType = mimeTextPlain
-		}
-	}
-	if body == "" {
-		return string(rawBytes), mimeTextPlain
-	}
-	return body, mimeType
+	return body, mimeType, atts
 }
 
 // parsePartID converts a string part ID like "1.2.3" to []int{1, 2, 3}.
@@ -303,18 +262,6 @@ func parsePartID(partID string) []int {
 		parts = append(parts, n)
 	}
 	return parts
-}
-
-// formatPartPath converts a Walk path like []int{1, 2, 3} to "1.2.3".
-func formatPartPath(path []int) string {
-	if len(path) == 0 {
-		return ""
-	}
-	parts := make([]string, len(path))
-	for i, p := range path {
-		parts[i] = fmt.Sprintf("%d", p)
-	}
-	return strings.Join(parts, ".")
 }
 
 // getBodyStructureBoundary extracts the boundary parameter from a multipart body structure.
@@ -784,10 +731,10 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		return nil, fmt.Errorf("could not fetch whole message")
 	}
 
-	fetchInlinePart := func(partID, encoding string) ([]byte, error) {
-		part := parsePartID(partID)
+	// fetchPart returns a part as it was sent, or nil if the server left it out.
+	fetchPart := func(partID string) ([]byte, error) {
 		section := &imap.FetchItemBodySection{
-			Part: part,
+			Part: parsePartID(partID),
 			Peek: true,
 		}
 
@@ -795,20 +742,21 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			BodySection: []*imap.FetchItemBodySection{section},
 		})
 		msgs, err := fetchCmd.Collect()
+		if err != nil || len(msgs) == 0 {
+			return nil, err
+		}
+		return msgs[0].FindBodySection(section), nil
+	}
+
+	fetchInlinePart := func(partID, encoding string) ([]byte, error) {
+		rawBytes, err := fetchPart(partID)
 		if err != nil {
 			return nil, err
 		}
-
-		if len(msgs) == 0 {
-			return nil, fmt.Errorf("could not fetch inline part %s", partID)
-		}
-
-		rawBytes := msgs[0].FindBodySection(section)
 		if rawBytes == nil {
 			return nil, fmt.Errorf("could not get inline part body %s", partID)
 		}
-
-		return decodeAttachmentData(rawBytes, encoding)
+		return backend.DecodePart(rawBytes, encoding), nil
 	}
 
 	// The sender comes from the From header, not ENVELOPE: iCloud can send
@@ -828,8 +776,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		if rawErr != nil {
 			return "", "", nil, fmt.Errorf("body structure fetch failed: %w; raw fetch also failed: %w", err, rawErr)
 		}
-		body, mimeType := parseRawMessage(rawBytes)
-		return body, mimeType, nil, nil
+		body, mimeType, atts := readRawMessage(rawBytes)
+		return body, mimeType, atts, nil
 	}
 
 	if len(bsMsgs) == 0 || bsMsgs[0].BodyStructure == nil {
@@ -843,8 +791,6 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		senderEmail = from[0].Addr()
 	}
 
-	var plainPartID, plainPartEncoding, plainPartCharset string
-	var htmlPartID, htmlPartEncoding, htmlPartCharset string
 	var attachments []Attachment
 	var extractedBody string // Used if we intercept and decrypt a payload
 	// MIME type of extractedBody. Set alongside every assignment to extractedBody
@@ -875,62 +821,15 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		loglevel.Debugf("fetcher: multipart/digest detected but parseDigest found no messages; falling back")
 	}
 
-	var checkPart func(part *imap.BodyStructureSinglePart, partID string) //nolint:staticcheck
-	checkPart = func(part *imap.BodyStructureSinglePart, partID string) {
-		// Check for text content (prefer html over plain)
-		if strings.EqualFold(part.Type, "text") {
-			sub := strings.ToLower(part.Subtype)
-			switch sub {
-			case "html":
-				if htmlPartID == "" {
-					htmlPartID = partID
-					htmlPartEncoding = part.Encoding
-					htmlPartCharset = part.Params["charset"]
-				}
-			case "plain":
-				if plainPartID == "" {
-					plainPartID = partID
-					plainPartEncoding = part.Encoding
-					plainPartCharset = part.Params["charset"]
-				}
-			}
-		}
-
-		// Check for attachments using multiple methods
-		filename := part.Filename()
-		// Fallback: check Params (for name parameter)
-		if filename == "" {
-			if fn, ok := part.Params["name"]; ok && fn != "" {
-				filename = fn
-			}
-		}
-		// Fallback: check Params for filename
-		if filename == "" {
-			if fn, ok := part.Params["filename"]; ok && fn != "" {
-				filename = fn
-			}
-		}
-
-		// Add as attachment if it has a disposition or a filename (and not just plain text).
-		// Allow inline parts without filenames (common for cid images).
-		contentID := strings.Trim(part.ID, "<>")
-		mimeType := part.MediaType()
-		dispValue := ""
-		dispParams := map[string]string{}
-		if part.Disposition() != nil {
-			dispValue = part.Disposition().Value
-			dispParams = part.Disposition().Params
-		}
-		_ = dispParams // used below in attachment fallback checks
-		isCID := contentID != ""
-		isInline := strings.EqualFold(dispValue, "inline") || isCID
-
-		if filename == "" && isInline && strings.HasPrefix(mimeType, "image/") {
-			filename = "inline"
-		}
+	parts := backend.Parts(msg.BodyStructure)
+	hasText := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.Text })
+	isPGPMessage := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.MIMEType == "application/pgp-encrypted" })
+	checkPart := func(part backend.Part) {
+		partID, filename, mimeType, contentID := part.ID, part.Filename, part.MIMEType, part.ContentID
+		isInline := part.Inline || contentID != ""
 
 		// === S/MIME ENCRYPTION AND OPAQUE VERIFICATION ===
-		if filename == "smime.p7m" || mimeType == "application/pkcs7-mime" {
+		if isSMIMEMessage(part) {
 			data, err := fetchInlinePart(partID, part.Encoding)
 			if err != nil && partID == "1" {
 				// Fallback for single-part messages where PEEK[1] fails
@@ -940,7 +839,6 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			if err != nil {
 				extractedBody = fmt.Sprintf("**S/MIME Error:** Failed to fetch encrypted part from IMAP server: %v\n", err)
 				extractedBodyMIMEType = mimeTextPlain
-				htmlPartID = partExtracted
 			} else {
 				// parseSMIMEPayload also retries with a manual base64 decode for
 				// servers that drop the transfer-encoding header, and never panics
@@ -950,7 +848,6 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				if parseErr != nil {
 					extractedBody = fmt.Sprintf("**S/MIME Error:** Failed to parse PKCS7 payload: %v\n", parseErr)
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				} else {
 					var innerBytes []byte
 					isEncrypted, isOpaqueSigned, smimeTrusted := false, false, false
@@ -988,6 +885,12 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 									if err == nil {
 										innerBytes = dec
 										isEncrypted = true
+										// Outlook signs a message before it encrypts it.
+										if inner := backend.ParseMessage(dec); len(inner) == 1 && isSMIMEMessage(inner[0]) {
+											if signed, _, err := parseSMIMEPayload(inner[0].Content()); err == nil {
+												p7 = signed
+											}
+										}
 									} else {
 										decryptionErr = fmt.Sprintf("PKCS7 Decrypt failed: %v", err)
 									}
@@ -1000,8 +903,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 						decryptionErr = "S/MIME Cert or Key path is missing in settings."
 					}
 
-					// 2. If not encrypted, check if it's an opaque signature
-					if !isEncrypted && len(p7.Signers) > 0 {
+					// 2. Check if it's an opaque signature
+					if len(p7.Signers) > 0 {
 						isOpaqueSigned = true
 						innerBytes = p7.Content
 						decryptionErr = "" // Clear encryption error because it wasn't encrypted to begin with
@@ -1016,48 +919,11 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 
 					// 3. Parse Inner MIME payload
 					if len(innerBytes) > 0 {
-						mr, err := mail.CreateReader(bytes.NewReader(innerBytes))
-						if err == nil {
-							for {
-								p, err := mr.NextPart()
-								if err != nil {
-									break
-								}
-								cType, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-								disp, dParams, _ := mime.ParseMediaType(p.Header.Get("Content-Disposition"))
-								b, readErr := io.ReadAll(p.Body) // Auto-decodes quoted-printable/base64
-								if readErr != nil {
-									log.Printf("fetcher: reading inner MIME part body: %v", readErr)
-									continue
-								}
-
-								if disp == "attachment" || disp == "inline" || (!strings.HasPrefix(cType, "multipart/") && cType != mimeTextPlain && cType != mimeTextHTML) {
-									fn := dParams["filename"]
-									if fn == "" {
-										_, cp, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-										fn = cp["name"]
-									}
-									attachments = append(attachments, Attachment{
-										Filename: charset.DecodeHeader(fn), Data: b, MIMEType: cType, Inline: disp == "inline",
-									})
-								} else {
-									if cType == mimeTextHTML {
-										extractedBody = charset.Decode(b, params["charset"])
-										extractedBodyMIMEType = mimeTextHTML
-										htmlPartID = partExtracted // Skip IMAP fetch
-									} else if cType == mimeTextPlain && extractedBody == "" {
-										extractedBody = charset.Decode(b, params["charset"])
-										extractedBodyMIMEType = mimeTextPlain
-										plainPartID = partExtracted
-									}
-								}
-							}
-						} else {
-							extractedBody = fmt.Sprintf("**S/MIME Error:** Failed to read inner decrypted MIME: %v\n\n```\n%s\n```", err, string(innerBytes))
-							extractedBodyMIMEType = mimeTextPlain
-							htmlPartID = partExtracted
+						body, bodyMIMEType, atts := readRawMessage(innerBytes)
+						if extractedBody == "" {
+							extractedBody, extractedBodyMIMEType = body, bodyMIMEType
 						}
-
+						attachments = append(attachments, atts...)
 						attachments = append(attachments, Attachment{
 							Filename:         "smime-status.internal",
 							IsSMIMESignature: isOpaqueSigned,
@@ -1068,7 +934,6 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 					}
 					extractedBody = fmt.Sprintf("**S/MIME Decryption Failed:** %s\n", decryptionErr)
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				}
 			}
 		}
@@ -1167,63 +1032,31 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				decrypted, decErr := decryptPGPMessage(data, account)
 				loglevel.Debugf("pgp: decryptPGPMessage returned len=%d decErr=%v", len(decrypted), decErr)
 				switch {
+				case hasText && !isPGPMessage && !hasContentType(decrypted):
+					// An encrypted file, so the text stays and the file is listed
 				case decErr == nil:
-					// Parse the decrypted MIME content.
-					// mail.CreateReader can return (reader, non-nil-error) for
-					// unknown charsets — accept the reader in that case too.
-					mr, parseErr := mail.CreateReader(bytes.NewReader(decrypted))
-					if mr != nil && (parseErr == nil || message.IsUnknownCharset(parseErr)) {
-						for {
-							p, err := mr.NextPart()
-							if errors.Is(err, io.EOF) {
-								break
-							}
-							if err != nil && !message.IsUnknownCharset(err) {
-								break
-							}
-							if p == nil {
-								continue
-							}
-
-							if h, ok := p.Header.(*mail.InlineHeader); ok {
-								ct, params, _ := h.ContentType()
-								if strings.HasPrefix(ct, mimeTextHTML) {
-									body, _ := io.ReadAll(p.Body)
-									extractedBody = charset.Decode(body, params["charset"])
-									extractedBodyMIMEType = mimeTextHTML
-									htmlPartID = "decrypted"
-								} else if strings.HasPrefix(ct, mimeTextPlain) && extractedBody == "" {
-									body, _ := io.ReadAll(p.Body)
-									extractedBody = charset.Decode(body, params["charset"])
-									extractedBodyMIMEType = mimeTextPlain
-									plainPartID = "decrypted"
-								}
-							}
-						}
+					body, bodyMIMEType, atts := readRawMessage(decrypted)
+					if body == "" && len(atts) == 0 {
+						body, bodyMIMEType = strings.TrimSpace(string(decrypted)), mimeTextPlain
 					}
-
-					// Fallback: if MIME parsing failed or yielded no body, treat
-					// the raw decrypted bytes as plain text.
 					if extractedBody == "" {
-						extractedBody = strings.TrimSpace(string(decrypted))
-						extractedBodyMIMEType = mimeTextPlain
-						plainPartID = "decrypted"
+						extractedBody, extractedBodyMIMEType = body, bodyMIMEType
 					}
-
+					attachments = append(attachments, atts...)
 					attachments = append(attachments, Attachment{
 						Filename:       "pgp-status.internal",
 						IsPGPEncrypted: true,
 						PGPVerified:    true,
 					})
+					return // What was inside is listed instead
 				case !errors.Is(decErr, errPGPKeyNotConfigured):
 					extractedBody = fmt.Sprintf("**PGP Decryption Failed:** %s\n", decErr)
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				default:
 					extractedBody = "**PGP Encrypted:** Key not configured\n"
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				}
+				part.Filename = cmp.Or(filename, "encrypted.asc")
 			}
 		}
 
@@ -1281,7 +1114,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		} else if mimeType == "text/calendar" || strings.HasSuffix(strings.ToLower(filename), ".ics") {
 			// === CALENDAR INVITE DETECTION ===
 			att := Attachment{
-				Filename:         filename,
+				Filename:         part.Name(),
 				PartID:           partID,
 				Encoding:         part.Encoding,
 				MIMEType:         mimeType,
@@ -1294,9 +1127,9 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				// Parse will be done lazily in calendar package when needed
 			}
 			attachments = append(attachments, att)
-		} else if (filename != "" || isCID) && (strings.EqualFold(dispValue, "attachment") || isInline || !strings.EqualFold(part.Type, "text")) {
+		} else if part.Attachment {
 			att := Attachment{
-				Filename:  filename,
+				Filename:  part.Name(),
 				PartID:    partID,
 				Encoding:  part.Encoding, // Store encoding for proper decoding
 				MIMEType:  mimeType,
@@ -1312,38 +1145,17 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		}
 	}
 
-	// Walk the body structure tree
-	msg.BodyStructure.Walk(func(path []int, part imap.BodyStructure) bool {
-		if sp, ok := part.(*imap.BodyStructureSinglePart); ok {
-			partID := formatPartPath(path)
-			checkPart(sp, partID)
-		}
-		return true
-	})
+	for _, part := range parts {
+		checkPart(part)
+	}
 
 	// If we hijacked and decrypted the body, return it immediately
 	if extractedBody != "" {
 		return extractedBody, extractedBodyMIMEType, attachments, nil
 	}
 
-	var body string
-	var bodyMIMEType string
-	textPartID := ""
-	textPartEncoding := ""
-	textPartCharset := ""
-	if htmlPartID != "" {
-		textPartID = htmlPartID
-		textPartEncoding = htmlPartEncoding
-		textPartCharset = htmlPartCharset
-		bodyMIMEType = mimeTextHTML
-	} else if plainPartID != "" {
-		textPartID = plainPartID
-		textPartEncoding = plainPartEncoding
-		textPartCharset = plainPartCharset
-		bodyMIMEType = mimeTextPlain
-	}
 	if os.Getenv("DEBUG_KITTY_IMAGES") != "" {
-		msg := fmt.Sprintf("[kitty-img] body selection html=%s plain=%s chosen=%s\n", htmlPartID, plainPartID, textPartID)
+		msg := fmt.Sprintf("[kitty-img] body selection %+v\n", parts)
 		log.Print(msg)
 		if path := os.Getenv("DEBUG_KITTY_LOG"); path != "" {
 			// Use a closure with defer so a panic between open and
@@ -1358,32 +1170,10 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			}()
 		}
 	}
-	if textPartID != "" {
-		part := parsePartID(textPartID)
-		section := &imap.FetchItemBodySection{
-			Part: part,
-			Peek: true,
-		}
-
-		fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
-			BodySection: []*imap.FetchItemBodySection{section},
-		})
-		msgs, err := fetchCmd.Collect()
-		if err != nil {
-			return "", "", nil, err
-		}
-
-		if len(msgs) > 0 {
-			if buf := msgs[0].FindBodySection(section); buf != nil {
-				// Use the encoding from BodyStructure to decode
-				if decoded, err := decodeAttachmentData(buf, textPartEncoding); err == nil {
-					buf = decoded
-				}
-				body = charset.Decode(buf, textPartCharset)
-			}
-		}
+	body, bodyMIMEType, err := backend.Text(parts, func(p backend.Part) ([]byte, error) { return fetchPart(p.ID) })
+	if err != nil {
+		return "", "", nil, err
 	}
-
 	return body, bodyMIMEType, attachments, nil
 }
 
@@ -1395,6 +1185,9 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 		}
 		defer p.Close() //nolint:errcheck
 		return p.FetchAttachment(context.Background(), mailbox, uid, partID, encoding)
+	}
+	if partID == "" {
+		return nil, errors.New("attachment has no part ID") // that would fetch the whole message
 	}
 
 	c, err := connect(account)
@@ -1431,11 +1224,7 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 		return nil, fmt.Errorf("could not get attachment body")
 	}
 
-	decoded, err := decodeAttachmentData(rawBytes, encoding)
-	if err != nil {
-		return rawBytes, nil
-	}
-	return decoded, nil
+	return backend.DecodePart(rawBytes, encoding), nil
 }
 
 // accountSlots holds one single-slot channel per account, the lock withIMAP
@@ -2443,6 +2232,13 @@ func loadPGPKeyring(account *config.Account) openpgp.EntityList {
 	}
 
 	return keyring
+}
+
+// hasContentType reports whether decrypted content is a message with a header,
+// and not only a text or a file.
+func hasContentType(decrypted []byte) bool {
+	header, err := textproto.NewReader(bufio.NewReader(bytes.NewReader(decrypted))).ReadMIMEHeader()
+	return err == nil && header.Get("Content-Type") != ""
 }
 
 // errPGPKeyNotConfigured indicates a PGP provider could not be constructed for

@@ -84,8 +84,8 @@ func TestSignedMailInAnotherCharset(t *testing.T) {
 
 func TestRawMessageInAnotherCharset(t *testing.T) {
 	part := "Content-Type: text/plain; charset=koi8-r\r\nContent-Transfer-Encoding: base64\r\n\r\n8NLJ18XU\r\n"
-	if body, _ := parseRawMessage([]byte("From: a@example.com\r\n" + part)); body != "Привет" {
-		t.Errorf("parseRawMessage() = %q, want Привет", body)
+	if body, _, _ := readRawMessage([]byte("From: a@example.com\r\n" + part)); body != "Привет" {
+		t.Errorf("readRawMessage() = %q, want Привет", body)
 	}
 
 	digest := "Content-Type: multipart/digest; boundary=b\r\n\r\n--b\r\n\r\n" +

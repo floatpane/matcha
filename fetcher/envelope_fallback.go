@@ -26,9 +26,10 @@ var envelopeHeaderSection = &imap.FetchItemBodySection{
 // mailbox selected, and the fetch is retried with the envelopes built from
 // the message headers.
 func fetchEnvelopes(c **imapclient.Client, account *config.Account, mailbox string, set imap.NumSet, opts *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, error) {
+	opts.InternalDate = true
 	msgs, err := (*c).Fetch(set, opts).Collect()
 	if err == nil || (*c).State() != imap.ConnStateLogout {
-		return msgs, err
+		return withDates(msgs), err
 	}
 
 	nc, connErr := connect(account)
@@ -51,7 +52,18 @@ func fetchEnvelopes(c **imapclient.Client, account *config.Account, mailbox stri
 	for _, msg := range msgs {
 		msg.Envelope = envelopeFromHeader(msg.FindBodySection(envelopeHeaderSection))
 	}
-	return msgs, nil
+	return withDates(msgs), nil
+}
+
+// withDates gives the messages whose date is missing or cannot be read the
+// one they arrived on.
+func withDates(msgs []*imapclient.FetchMessageBuffer) []*imapclient.FetchMessageBuffer {
+	for _, msg := range msgs {
+		if msg.Envelope != nil && msg.Envelope.Date.IsZero() {
+			msg.Envelope.Date = msg.InternalDate
+		}
+	}
+	return msgs
 }
 
 // envelopeFromHeader builds an envelope from raw header fields, leaving out

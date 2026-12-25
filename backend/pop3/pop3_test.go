@@ -131,8 +131,15 @@ func TestSearchNotSupported(t *testing.T) {
 const koi8Header = "From: =?koi8-r?B?8NLJ18XU?= <alice@example.com>\r\n" +
 	"To: =?koi8-r?B?8NLJ18XU?= <me@example.com>\r\n" +
 	"Subject: =?koi8-r?B?8NLJ18XU?=\r\n" +
+	"Date: 2026-12-24 12:00:00\r\n" +
 	"Content-Type: text/plain; charset=koi8-r\r\n" +
 	"Content-Transfer-Encoding: base64\r\n\r\n"
+
+// partsMessage has text on both sides of a file.
+const partsMessage = "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+	"--b\r\nContent-Type: text/plain\r\n\r\none\r\n" +
+	"--b\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nPDF\r\n" +
+	"--b\r\nContent-Type: text/plain\r\n\r\ntwo\r\n--b--\r\n"
 
 // fakePOP3 serves a single plain-TCP POP3 session holding the given UIDL
 // entries and records every command received until the connection closes.
@@ -190,6 +197,8 @@ func newFakePOP3(t *testing.T, uidls []string, deleResp string) *fakePOP3 {
 				send(".")
 			case "TOP":
 				send("+OK\r\n" + koi8Header + ".")
+			case "RETR":
+				send("+OK\r\n" + partsMessage + ".")
 			case "DELE":
 				send(deleResp)
 			case "QUIT":
@@ -294,40 +303,22 @@ func TestFetchEmailsListsMailInAnyCharset(t *testing.T) {
 	if got.Subject != "Привет" || got.From != "Привет <alice@example.com>" || !slices.Equal(got.To, []string{"me@example.com"}) {
 		t.Errorf("listed %q from %q to %q", got.Subject, got.From, got.To)
 	}
-}
-
-func TestParseMessageBodyDecodesAnyCharset(t *testing.T) {
-	for name, tt := range map[string]struct{ raw, want string }{
-		"single part":     {koi8Header + "8NLJ18XU", "Привет"},
-		"unknown charset": {"Content-Type: text/html; charset=x-nobody-knows\r\n\r\n<p>caf\xe9</p>", "<p>café</p>"},
-		"no content type": {"Subject: hi\r\n\r\ncaf\xe9", "café"},
-		"broken type":     {"Content-Type: text/plain; charset=iso-8859-1; broken\r\n\r\ncaf\xe9", "café"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			body, _, _, err := parseMessageBody(strings.NewReader(tt.raw))
-			if err != nil || body != tt.want {
-				t.Errorf("body = %q, %v; want %q", body, err, tt.want)
-			}
-		})
+	if want := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC); !got.Date.Equal(want) {
+		t.Errorf("date = %v, want %v", got.Date, want)
 	}
 }
 
-func TestTextAttachmentIsKeptAsSent(t *testing.T) {
-	raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
-		"--b\r\nContent-Type: text/plain; charset=windows-1251\r\nContent-Transfer-Encoding: base64\r\n\r\nz/Do4uXy\r\n" +
-		"--b\r\nContent-Type: text/csv; charset=windows-1251\r\nContent-Transfer-Encoding: base64\r\n" +
-		"Content-Disposition: attachment; filename=\"=?windows-1251?B?z/Do4uXy?=.csv\"\r\n\r\nz/Do4uXy\r\n--b--\r\n"
-	const sent = "\xcf\xf0\xe8\xe2\xe5\xf2"
-
-	body, _, atts, err := parseMessageBody(strings.NewReader(raw))
-	if err != nil || body != "Привет" {
-		t.Errorf("body = %q, %v; want Привет", body, err)
+func TestOpenMessage(t *testing.T) {
+	ctx, uid := context.Background(), hashUID("a")
+	text, _, atts, err := newTestProvider(newFakePOP3(t, []string{"a"}, "+OK").port).FetchEmailBody(ctx, "INBOX", uid)
+	if err != nil || text != "one\n\ntwo" {
+		t.Errorf("text = %q, %v; want both parts", text, err)
 	}
-	if len(atts) != 1 || atts[0].Filename != "Привет.csv" || string(atts[0].Data) != sent {
-		t.Fatalf("attachments = %+v, want Привет.csv as sent", atts)
+	if len(atts) != 1 || atts[0].Filename != "a.pdf" {
+		t.Fatalf("attachments = %+v, want a.pdf", atts)
 	}
-	data, err := findAttachmentData(strings.NewReader(raw), atts[0].PartID)
-	if err != nil || string(data) != sent {
-		t.Errorf("findAttachmentData = %x, %v; want %x", data, err, sent)
+	data, err := newTestProvider(newFakePOP3(t, []string{"a"}, "+OK").port).FetchAttachment(ctx, "INBOX", uid, atts[0].PartID, "")
+	if err != nil || string(data) != "PDF" {
+		t.Errorf("FetchAttachment = %q, %v; want PDF", data, err)
 	}
 }

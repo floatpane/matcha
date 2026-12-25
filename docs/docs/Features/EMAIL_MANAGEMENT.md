@@ -20,7 +20,8 @@ Matcha supports rendering various email formats:
 - HTML email rendering with proper formatting.
 - Markdown support for plain-text emails.
 - Styled headers and body text.
-- Proper handling of quoted-printable encoding.
+- All of a text that the sender split around pictures and files.
+- Proper handling of quoted-printable encoding, also where the sender got it wrong.
 - Mail in any character set, such as Windows-1252, GB2312 or ISO-2022-JP.
 
 ## Actions
@@ -29,6 +30,8 @@ Matcha supports rendering various email formats:
 - **🗑️ Delete & Archive**: Manage your inbox by deleting or archiving messages.
 - **📎 Attachment Support**:
   - Download email attachments to your Downloads folder.
+  - Attached emails, pictures and calendar files are listed even if the sender gave them no name.
+  - Files inside encrypted emails are listed like any other.
   - Automatic file opening after download.
   - Smart filename handling (prevents overwrites with auto-numbering).
   - Support for various attachment encodings.
