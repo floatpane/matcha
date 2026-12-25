@@ -94,6 +94,20 @@ type sendFinishedMsg struct {
 // being undone, which usually means it was already sent.
 type undoFailedMsg struct{}
 
+// autosaveDelay is how long a change to an email may go unsaved: what a crash
+// or an empty battery costs at most. It is a variable so tests can shorten it.
+var autosaveDelay = 5 * time.Second
+
+// autosaveMsg says that a change to the email in composer is due to be saved.
+type autosaveMsg struct{ composer *tui.Composer }
+
+// autosavedMsg reports that the email in composer was saved as draft.
+type autosavedMsg struct {
+	composer *tui.Composer
+	draft    config.Draft
+	err      error
+}
+
 // quitWaitExpiredMsg ends the wait for in-flight sends after a quit.
 type quitWaitExpiredMsg struct{ gen int }
 
@@ -138,6 +152,11 @@ type Model struct {
 	sentFrom      tea.Model // the screen the email in its undo window was sent from
 	sendNotice    string
 	pendingExport *emailstore.PendingExport
+
+	// autosaving is set from a change to an email until it is saved.
+	// lastDraftSave is what draftSave returned last.
+	autosaving    bool
+	lastDraftSave func() error
 
 	actionManager *emailactions.Manager
 	pluginBridge  *pluginbridge.Manager
@@ -873,17 +892,39 @@ func (m *Model) writing() bool {
 	return getCurrentComposer(m.current) != nil || getCurrentComposer(m.previousModel) != nil
 }
 
-// saveDraft keeps the email being written in view, if any, as a draft.
+// saveDraft keeps the email being written in view, if any, as a draft. One that
+// was emptied leaves none behind.
 func (m *Model) saveDraft(view tea.Model) error {
 	composer := getCurrentComposer(view)
-	if composer == nil || !composer.HasContent() {
+	if composer == nil {
 		return nil
 	}
-	err := config.SaveDraft(composer.ToDraft())
+	err := m.draftSave(composer)()
 	if err != nil {
 		log.Printf("Error saving draft: %v", err)
 	}
 	return err
+}
+
+// draftSave returns the call that saves the email in composer, as it is now, as
+// a draft. It can be made from any goroutine, but saves only once and after the
+// one returned before: an autosave that is late must not replace newer text, nor
+// bring back the draft of an email that was sent.
+func (m *Model) draftSave(composer *tui.Composer) func() error {
+	draft, empty, before := composer.ToDraft(), !composer.HasContent(), m.lastDraftSave
+	m.lastDraftSave = sync.OnceValue(func() error {
+		if before != nil {
+			_ = before()
+		}
+		switch {
+		case !empty:
+			return config.SaveDraft(draft)
+		case config.GetDraft(draft.ID) != nil:
+			return config.DeleteDraft(draft.ID)
+		}
+		return nil
+	})
+	return m.lastDraftSave
 }
 
 // saveDrafts keeps the email being written, on screen or behind a file picker,
@@ -893,12 +934,34 @@ func (m *Model) saveDrafts() {
 	_ = m.saveDraft(m.current)
 }
 
-// sendWithDraft wraps sendCmd, which sends the email in draft: the draft is
-// saved first and stays until the email is sent, so that a failed send never
+// scheduleAutosave has a changed email on screen saved as a draft in a while.
+func (m *Model) scheduleAutosave() tea.Cmd {
+	composer := getCurrentComposer(m.current)
+	if m.autosaving || composer == nil || !composer.Unsaved() {
+		return nil
+	}
+	m.autosaving = true
+	return tea.Tick(autosaveDelay, func(time.Time) tea.Msg { return autosaveMsg{composer} })
+}
+
+// autosave saves the email in composer as a draft in the background, unless it
+// has been left or sent meanwhile.
+func (m *Model) autosave(composer *tui.Composer) tea.Cmd {
+	written := composer == getCurrentComposer(m.current) || composer == getCurrentComposer(m.previousModel)
+	if !written || !composer.Unsaved() {
+		m.autosaving = false
+		return nil
+	}
+	draft, save := composer.ToDraft(), m.draftSave(composer)
+	return func() tea.Msg { return autosavedMsg{composer, draft, save()} }
+}
+
+// sendWithDraft wraps sendCmd, which sends the email of a draft: save saves the
+// draft first and it stays until the email is sent, so that a failed send never
 // loses it. For the same reason an email that cannot be saved is not sent.
-func sendWithDraft(draft config.Draft, sendCmd tea.Cmd) tea.Cmd {
+func sendWithDraft(draftID string, save func() error, sendCmd tea.Cmd) tea.Cmd {
 	return func() tea.Msg {
-		if err := config.SaveDraft(draft); err != nil {
+		if err := save(); err != nil {
 			return tui.EmailResultMsg{Err: fmt.Errorf("could not save draft: %w", err)}
 		}
 		result := sendCmd()
@@ -910,7 +973,7 @@ func sendWithDraft(draft config.Draft, sendCmd tea.Cmd) tea.Cmd {
 			// Without a job the email is already sent. The daemon deletes the
 			// drafts of the emails it queues.
 			if msg.JobID == "" {
-				if err := config.DeleteDraft(draft.ID); err != nil {
+				if err := config.DeleteDraft(draftID); err != nil {
 					log.Printf("Error deleting draft after send: %v", err)
 				}
 			}
@@ -1538,7 +1601,7 @@ func (m *Model) reconcile(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !m.quitting {
 		// After quitCmd removed the images, placing them again would leave
 		// them drawn on the user's shell.
-		cmds = append(cmds, m.graphics.Sync(m.visibleImages()), m.pointerShapeCmd())
+		cmds = append(cmds, m.graphics.Sync(m.visibleImages()), m.pointerShapeCmd(), m.scheduleAutosave())
 	}
 	return model, tea.Batch(cmds...)
 }
@@ -1862,15 +1925,23 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		return m, m.setChoiceMenu()
 
 	case tui.DiscardDraftMsg:
-		if msg.ComposerState != nil {
-			draft := msg.ComposerState.ToDraft()
-			if err := config.SaveDraft(draft); err != nil {
-				log.Printf("Error saving draft: %v", err)
-				// Stay in the composer so the text is not lost.
-				return m, m.showErrorCmd(fmt.Sprintf("Could not save draft: %v", err))
-			}
+		if err := m.saveDraft(msg.ComposerState); err != nil {
+			// Stay in the composer so the text is not lost.
+			return m, m.showErrorCmd(fmt.Sprintf("Could not save draft: %v", err))
 		}
 		return m, m.setChoiceMenu()
+
+	case autosaveMsg:
+		return m, m.autosave(msg.composer)
+
+	case autosavedMsg:
+		m.autosaving = false
+		if msg.err != nil {
+			log.Printf("Error saving draft: %v", msg.err)
+			return m, nil
+		}
+		msg.composer.MarkSaved(msg.draft)
+		return m, nil
 
 	case tui.OAuth2ProgressMsg:
 		if login, ok := m.current.(*tui.Login); ok {
@@ -3119,7 +3190,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		serviceCmd := m.ensureService()
 		sendCmd := send.SendEmailCmd(m.sendEmailDependencies(), msg)
 		if composer != nil {
-			sendCmd = sendWithDraft(composer.ToDraft(), sendCmd)
+			sendCmd = sendWithDraft(msg.DraftID, m.draftSave(composer), sendCmd)
 		}
 		m.sendNotice = m.sendEmailNotice(msg)
 		m.current = m.newHomeMenu()

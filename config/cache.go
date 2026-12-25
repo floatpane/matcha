@@ -677,6 +677,7 @@ type Draft struct {
 	Bcc             string            `json:"bcc,omitempty"`
 	Subject         string            `json:"subject"`
 	Body            string            `json:"body"`
+	Signature       *string           `json:"signature,omitempty"` // nil in drafts from before it was kept
 	AttachmentPaths []string          `json:"attachment_paths,omitempty"`
 	AccountID       string            `json:"account_id"`
 	FromOverride    string            `json:"from_override,omitempty"`

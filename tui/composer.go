@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode"
@@ -166,8 +167,10 @@ type Composer struct {
 	showSuggestions    bool
 	lastToValue        string
 
-	// Draft persistence
+	// Draft persistence. saved is the email as it was opened or last saved
+	// (see Unsaved).
 	draftID string
+	saved   config.Draft
 
 	// CC/BCC visibility
 	showCcBcc bool
@@ -709,6 +712,9 @@ func (m *Composer) SetSpellcheckOptions(disableCheck, disableSuggestions bool) {
 }
 
 func (m *Composer) Init() tea.Cmd {
+	if m.saved.ID == "" { // not when it comes back to the screen
+		m.saved = m.ToDraft()
+	}
 	cmds := []tea.Cmd{textinput.Blink}
 	if !m.disableSpellcheck {
 		cmds = append(cmds, loadSpellcheckCmd())
@@ -1942,8 +1948,25 @@ func (m *Composer) HasContent() bool {
 		m.attachmentCount() > 0
 }
 
+// Unsaved reports whether the email has changed since it was opened or last
+// saved, and still holds something.
+func (m *Composer) Unsaved() bool {
+	now, saved := m.ToDraft(), m.saved
+	// Moving through the recipient fields tidies them up.
+	for _, list := range []*string{&now.To, &now.Cc, &now.Bcc, &saved.To, &saved.Cc, &saved.Bcc} {
+		*list, _ = normalizeEmailList(*list)
+	}
+	return m.HasContent() && !reflect.DeepEqual(now, saved)
+}
+
+// MarkSaved records that the email was saved as draft.
+func (m *Composer) MarkSaved(draft config.Draft) {
+	m.saved = draft
+}
+
 // ToDraft converts the composer state to a Draft for saving.
 func (m *Composer) ToDraft() config.Draft {
+	signature := m.signatureInput.Value()
 	return config.Draft{
 		ID:              m.draftID,
 		To:              m.toInput.Value(),
@@ -1951,6 +1974,7 @@ func (m *Composer) ToDraft() config.Draft {
 		Bcc:             m.bccInput.Value(),
 		Subject:         m.subjectInput.Value(),
 		Body:            m.bodyInput.Value(),
+		Signature:       &signature,
 		AttachmentPaths: m.attachmentPaths,
 		AccountID:       m.GetSelectedAccountID(),
 		FromOverride:    m.fromInput.Value(),
@@ -1971,6 +1995,9 @@ func NewComposerFromDraft(draft config.Draft, accounts []config.Account, hideTip
 	m.ccInput.SetValue(draft.Cc)
 	m.bccInput.SetValue(draft.Bcc)
 	m.draftID = draft.ID
+	if draft.Signature != nil {
+		m.signatureInput.SetValue(*draft.Signature)
+	}
 	m.attachmentPaths = draft.AttachmentPaths
 	m.attachmentNames = make(map[string]string, len(m.attachmentPaths))
 	for _, path := range m.attachmentPaths {
