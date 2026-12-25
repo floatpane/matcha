@@ -1,11 +1,20 @@
 package fetcher
 
 import (
+	"crypto/tls"
+	"io"
+	"log"
+	"net"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/testhome"
 )
 
 func TestMergeSync(t *testing.T) {
@@ -77,5 +86,78 @@ func TestCachedEmailRoundTripKeepsReplyTo(t *testing.T) {
 	out := FromCachedEmails(ToCachedEmails(in))
 	if len(out) != 1 || len(out[0].ReplyTo) != 1 || out[0].ReplyTo[0] != "list@example.com" {
 		t.Fatalf("round trip = %+v", out)
+	}
+}
+
+// A folder that is deleted and made again numbers its emails from the start,
+// under a new UIDVALIDITY. The cached body of an old email must not be shown
+// for the new one with its UID.
+func TestRenumberedFolderLosesItsCachedBodies(t *testing.T) {
+	testhome.Use(t, t.TempDir())
+	user := imapmemserver.NewUser("user@example.com", "password")
+	newFolder := func(folder string) {
+		t.Helper()
+		_ = user.Delete(folder)
+		if err := user.Create(folder, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := user.Append(folder, strings.NewReader("To: user@example.com\r\n\r\nHi"), &imap.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newFolder("Work")
+	newFolder("Archive")
+	mem := imapmemserver.New()
+	mem.AddUser(user)
+	server := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return mem.NewSession(), nil, nil
+		},
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{newTestTLSCertificate(t)}},
+		Logger:    log.New(io.Discard, "", 0),
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Close() })
+	host, port, _ := net.SplitHostPort(listener.Addr().String())
+	account := &config.Account{
+		ID: "a", Email: "user@example.com", Password: "password", ServiceProvider: "custom",
+		IMAPServer: host, Insecure: true, SC: &config.SessionCache{},
+	}
+	account.IMAPPort, _ = strconv.Atoi(port)
+
+	const threshold = 1 << 20
+	sync := func() {
+		t.Helper()
+		for _, folder := range []string{"Work", "Archive"} {
+			if emails, err := SyncFolderEmails(account, folder); err != nil || len(emails) != 1 || emails[0].UID != 1 {
+				t.Fatalf("sync of %s: %+v, %v; want the email with UID 1", folder, emails, err)
+			}
+		}
+	}
+	sync()
+	for _, b := range []struct{ folder, accountID string }{{"Work", "a"}, {"Archive", "a"}, {"Work", "b"}} {
+		if err := config.SaveEmailBody(b.folder, config.CachedEmailBody{UID: 1, AccountID: b.accountID, Body: "old"}, threshold); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync()
+	if config.GetCachedEmailBody("Work", 1, "a", threshold) == nil {
+		t.Fatal("the body is gone although the folder is the same")
+	}
+
+	newFolder("Work")
+	sync()
+	if got := config.GetCachedEmailBody("Work", 1, "a", threshold); got != nil {
+		t.Errorf("the new email shows the body of the old one, %q", got.Body)
+	}
+	if config.GetCachedEmailBody("Archive", 1, "a", threshold) == nil {
+		t.Error("the body in another folder is gone")
+	}
+	if config.GetCachedEmailBody("Work", 1, "b", threshold) == nil {
+		t.Error("the body of another account is gone")
 	}
 }

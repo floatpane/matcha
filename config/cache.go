@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -870,145 +872,119 @@ type CachedAttachment struct {
 
 // CachedEmailBody stores the body and attachment metadata for a single email.
 type CachedEmailBody struct {
-	UID            uint32             `json:"uid"`
-	AccountID      string             `json:"account_id"`
-	Body           string             `json:"body"`
-	BodyMIMEType   string             `json:"body_mime_type,omitempty"` // empty for cache rows written before MIME-type tracking; renderer falls back to legacy markdown→HTML pre-pass
-	Attachments    []CachedAttachment `json:"attachments,omitempty"`
-	CachedAt       time.Time          `json:"cached_at"`
-	LastAccessedAt time.Time          `json:"last_accessed_at"`
-	SizeBytes      int                `json:"size_bytes"`
+	UID          uint32             `json:"uid"`
+	AccountID    string             `json:"account_id"`
+	Body         string             `json:"body"`
+	BodyMIMEType string             `json:"body_mime_type,omitempty"`
+	Attachments  []CachedAttachment `json:"attachments,omitempty"`
+	CachedAt     time.Time          `json:"cached_at"`
 }
 
-// EmailBodyCache stores cached email bodies for a folder.
-type EmailBodyCache struct {
-	FolderName string            `json:"folder_name"`
-	Bodies     []CachedEmailBody `json:"bodies"`
-	UpdatedAt  time.Time         `json:"updated_at"`
-}
-
-// bodyCacheDir returns the directory for body cache files.
-func bodyCacheDir() (string, error) {
+// bodyCacheDir returns the directory of the email body cache, or of the part
+// that belongs to an account or to one of its folders. Every email has a file
+// of its own there, last modified when the email was last opened.
+func bodyCacheDir(accountAndFolder ...string) (string, error) {
 	dir, err := cacheDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "email_bodies"), nil
+	dir = filepath.Join(dir, "email_bodies")
+	for _, name := range accountAndFolder {
+		dir = filepath.Join(dir, cacheFileName(name))
+	}
+	return dir, nil
 }
 
-// bodyBacheFile returns the file path for a folder's body cache.
-func bodyCacheFile(folderName string) (string, error) {
-	dir, err := bodyCacheDir()
+// bodyCacheFile returns the file path for the cached body of an email.
+func bodyCacheFile(folderName string, uid uint32, accountID string) (string, error) {
+	dir, err := bodyCacheDir(accountID, folderName)
 	if err != nil {
 		return "", err
 	}
-	safe := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_").Replace(folderName)
-	return filepath.Join(dir, safe+".json"), nil
-}
-
-// LoadEmailBodyCache loads the body cache for a folder.
-func LoadEmailBodyCache(folderName string) (*EmailBodyCache, error) {
-	path, err := bodyCacheFile(folderName)
-	if err != nil {
-		return nil, err
-	}
-	data, err := SecureReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var cache EmailBodyCache
-	if err := json.Unmarshal(data, &cache); err != nil {
-		return nil, err
-	}
-	return &cache, nil
-}
-
-func writeBodyCacheFile(path string, cache *EmailBodyCache) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	cache.UpdatedAt = time.Now()
-	data, err := json.Marshal(cache)
-	if err != nil {
-		return err
-	}
-	return SecureWriteFile(path, data, 0600)
-}
-
-// updateBodyCacheFile runs fn on a folder's body cache under the file lock.
-// fn returns whether the file changed; a cache left without bodies is
-// removed. A body cache that cannot be decoded is discarded (it is only a
-// cache), unless the vault is locked.
-func updateBodyCacheFile(folderName string, fn func(cache *EmailBodyCache) bool) error {
-	path, err := bodyCacheFile(folderName)
-	if err != nil {
-		return err
-	}
-	defer lockFile(path)()
-	cache := &EmailBodyCache{FolderName: folderName}
-	found, err := loadJSONForUpdate(path, cache, true)
-	if err != nil {
-		return err
-	}
-	if !found {
-		cache = &EmailBodyCache{FolderName: folderName}
-	}
-	if !fn(cache) {
-		return nil
-	}
-	if len(cache.Bodies) == 0 {
-		if !found {
-			return nil
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	return writeBodyCacheFile(path, cache)
+	return filepath.Join(dir, formatUID(uid)+".json"), nil
 }
 
 // GetCachedEmailBody returns the cached body for a specific email, or nil if
-// not cached. It never touches the disk; the access time it records is
-// persisted lazily (see FlushEmailBodyCache).
-func GetCachedEmailBody(folderName string, uid uint32, accountID string, threshold int) *CachedEmailBody {
-	lru := GetLRUInstance(threshold)
-	return lru.Get(folderName, uid, accountID)
-}
-
-func calculateEmailBodySize(body *CachedEmailBody) int {
-	size := len(body.Body)
-	for _, att := range body.Attachments {
-		size += len(att.Filename)
-		size += len(att.PartID)
-		size += len(att.Encoding)
-		size += len(att.MIMEType)
-		size += len(att.ContentID)
-		size += len(att.CalendarData)
-		size += len(att.Data)
+// not cached.
+func GetCachedEmailBody(folderName string, uid uint32, accountID string, _ int) *CachedEmailBody {
+	path, err := bodyCacheFile(folderName, uid, accountID)
+	if err != nil {
+		return nil
 	}
-	return size
+	data, err := SecureReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var body CachedEmailBody
+	if json.Unmarshal(data, &body) != nil {
+		return nil
+	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+	return &body
 }
 
-// SaveEmailBody saves or updates a cached email body for a folder.
+// SaveEmailBody saves or updates a cached email body for a folder. The whole
+// cache takes at most threshold bytes.
 func SaveEmailBody(folderName string, body CachedEmailBody, threshold int) error {
+	dir, err := bodyCacheDir()
+	if err != nil {
+		return err
+	}
+	path, err := bodyCacheFile(folderName, body.UID, body.AccountID)
+	if err != nil {
+		return err
+	}
 	body.CachedAt = time.Now()
-	body.SizeBytes = calculateEmailBodySize(&body)
-
-	lru := GetLRUInstance(threshold)
-	lru.Put(folderName, body.UID, body.AccountID, &body)
-
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	// removeBodies must not miss a body that is on its way to the disk.
+	defer lockFile(dir)()
+	// Don't cache empty bodies to prevent storing incomplete fetches, nor
+	// bodies larger than the whole cache.
+	if strings.TrimSpace(body.Body) == "" || len(data) > threshold {
+		return removeIfExists(path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	if err := SecureWriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	evictBodies(dir, threshold)
 	return nil
 }
 
-// FlushEmailBodyCache persists access times recorded by GetCachedEmailBody.
-// Call it on shutdown; it is a no-op when the cache was never used.
-func FlushEmailBodyCache() {
-	lruMu.Lock()
-	l := lru
-	lruMu.Unlock()
-	if l != nil {
-		l.flushAccessTimes()
+// evictBodies removes the bodies not opened for the longest time until the
+// others take at most threshold bytes.
+// ponytail: looks at every file whenever a body is saved, which takes 0.1s for
+// 20,000 of them; keep a running total if caches ever get that large.
+func evictBodies(dir string, threshold int) {
+	type file struct {
+		path string
+		info fs.FileInfo
+	}
+	var files []file
+	total := 0
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil //nolint:nilerr // removed meanwhile
+		}
+		if info, err := entry.Info(); err == nil {
+			files = append(files, file{path, info})
+			total += int(info.Size())
+		}
+		return nil
+	})
+	slices.SortFunc(files, func(a, b file) int { return a.info.ModTime().Compare(b.info.ModTime()) })
+	for _, f := range files {
+		if total <= threshold {
+			return
+		}
+		_ = os.Remove(f.path)
+		total -= int(f.info.Size())
 	}
 }
 
@@ -1016,89 +992,52 @@ func FlushEmailBodyCache() {
 // longer exist on the server. valid maps account ID -> UIDs still present in
 // the folder; UIDs are only unique per account, so both are needed. Accounts
 // that are absent from valid (e.g. whose fetch failed) are left untouched.
-func PruneEmailBodyCacheByAccount(folderName string, valid map[string]map[uint32]bool, threshold int) error {
-	keep := func(uid uint32, accountID string) bool {
-		uids, covered := valid[accountID]
-		return !covered || uids[uid]
-	}
-	return GetLRUInstance(threshold).pruneFolder(folderName, keep)
-}
-
-// PruneEmailBodyCache removes cached bodies for emails that are no longer in the folder.
-// validUIDs is a map of UID -> AccountID for emails still present.
-//
-// Prefer PruneEmailBodyCacheByAccount: a UID-keyed map cannot represent two
-// accounts that share a UID (normal for IMAP), so one of them used to lose its
-// cached bodies on every fetch. Accounts that do not appear in validUIDs are
-// left untouched.
-func PruneEmailBodyCache(folderName string, validUIDs map[uint32]string, threshold int) error {
-	valid := make(map[string]map[uint32]bool)
-	for uid, accountID := range validUIDs {
-		if valid[accountID] == nil {
-			valid[accountID] = make(map[uint32]bool)
-		}
-		valid[accountID][uid] = true
-	}
-	return PruneEmailBodyCacheByAccount(folderName, valid, threshold)
-}
-
-func removeAccountFromEmailBodyCaches(accountID string) error {
-	lruMu.Lock()
-	l := lru
-	lruMu.Unlock()
-	if l != nil {
-		l.removeAccount(accountID)
-	}
-
-	dir, err := bodyCacheDir()
-	if err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-
+func PruneEmailBodyCacheByAccount(folderName string, valid map[string]map[uint32]bool) error {
 	var errs []error
-	for _, entry := range entries {
-		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue // skip in-flight temp files of atomic writes
+	for accountID, uids := range valid {
+		dir, err := bodyCacheDir(accountID, folderName)
+		if err != nil {
+			return err
 		}
-		path := filepath.Join(dir, entry.Name())
-		if err := removeAccountFromBodyFile(path, accountID); err != nil {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
+		}
+		for _, entry := range entries {
+			uid, err := strconv.ParseUint(strings.TrimSuffix(entry.Name(), ".json"), 10, 32)
+			if err == nil && !uids[uint32(uid)] {
+				errs = append(errs, removeIfExists(filepath.Join(dir, entry.Name())))
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func removeAccountFromBodyFile(path, accountID string) error {
-	defer lockFile(path)()
-	var cache EmailBodyCache
-	found, err := loadJSONForUpdate(path, &cache, false)
-	if err != nil || !found {
+// RemoveFolderBodies removes the cached bodies of an account's folder.
+func RemoveFolderBodies(folderName, accountID string) error {
+	return removeBodies(accountID, folderName)
+}
+
+// removeBodies removes the email body cache, or the part that belongs to an
+// account or to one of its folders.
+func removeBodies(accountAndFolder ...string) error {
+	all, err := bodyCacheDir()
+	if err != nil {
 		return err
 	}
-	filtered := cache.Bodies[:0]
-	for _, body := range cache.Bodies {
-		if body.AccountID != accountID {
-			filtered = append(filtered, body)
-		}
+	dir, err := bodyCacheDir(accountAndFolder...)
+	if err != nil {
+		return err
 	}
-	if len(filtered) == len(cache.Bodies) {
-		return nil
+	defer lockFile(all)()
+	return os.RemoveAll(dir)
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	if len(filtered) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	cache.Bodies = filtered
-	return writeBodyCacheFile(path, &cache)
+	return nil
 }
 
 // CleanupAccountCache removes cached data associated with an account.
@@ -1111,7 +1050,7 @@ func CleanupAccountCache(accountID string) error {
 		removeAccountFromEmailCache(accountID),
 		removeAccountFromFolderCache(accountID),
 		removeAccountFromFolderEmailCaches(accountID),
-		removeAccountFromEmailBodyCaches(accountID),
+		removeBodies(accountID),
 		removeAccountFromContactsCache(accountID),
 		removeAccountFromDraftsCache(accountID),
 	)

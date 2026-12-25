@@ -59,6 +59,14 @@ func SyncFolderEmails(account *config.Account, folder string) ([]Email, error) {
 		return nil, err
 	}
 
+	if !hasPrev || prev.UIDValidity != state.UIDValidity {
+		// The UIDs name other emails than before, or may do so.
+		if err := config.RemoveFolderBodies(folder, account.ID); err != nil {
+			log.Printf("sync: could not remove cached emails of %s: %v", folder, err)
+			return emails, nil // the next sync tries again
+		}
+	}
+
 	// The list is written before the state: if the state write is lost, the
 	// next sync redoes some work but never misses mail.
 	if err := config.ReplaceAccountFolderEmails(folder, account.ID, ToCachedEmails(emails)); err != nil {

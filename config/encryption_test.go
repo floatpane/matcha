@@ -361,7 +361,6 @@ func saveOneOfEach(t *testing.T) *Config {
 // changed, and that no file is plain text while encryption is on.
 func checkOneOfEach(t *testing.T, home, when string) {
 	t.Helper()
-	resetLRU()
 	cfg, err := LoadConfig()
 	if err != nil {
 		t.Errorf("%s: LoadConfig: %v", when, err)
@@ -508,6 +507,7 @@ func TestUnlockRecoversFromBeingKilledWhileSwitchingEncryption(t *testing.T) {
 func TestSwitchingEncryptionThatFailsKeepsEverything(t *testing.T) {
 	home := freshVault(t)
 	cfg := saveOneOfEach(t)
+	inbox := cacheFileName("INBOX") + ".json"
 	var cannotWrite func(name string) bool
 	replaceRenameFile(t, func(from, to string) error {
 		if cannotWrite(filepath.Base(to)) {
@@ -534,7 +534,7 @@ func TestSwitchingEncryptionThatFailsKeepsEverything(t *testing.T) {
 		}
 	}
 
-	for _, file := range []string{secureMetaFile, "INBOX.json", "config.json"} {
+	for _, file := range []string{secureMetaFile, inbox, "config.json"} {
 		cannotWrite = only(file)
 		if err := EnableSecureMode(testPassword, cfg); err == nil {
 			t.Fatalf("EnableSecureMode returned no error, but could not write %s", file)
@@ -546,7 +546,7 @@ func TestSwitchingEncryptionThatFailsKeepsEverything(t *testing.T) {
 		checkOneOfEach(t, home, "turning encryption on failed at "+file)
 	}
 
-	cannotWrite = since("INBOX.json") // so that it cannot be undone either
+	cannotWrite = since(inbox) // so that it cannot be undone either
 	if err := EnableSecureMode(testPassword, cfg); err == nil {
 		t.Fatal("EnableSecureMode returned no error on a full disk")
 	}
@@ -554,7 +554,7 @@ func TestSwitchingEncryptionThatFailsKeepsEverything(t *testing.T) {
 	unlock()
 	checkOneOfEach(t, home, "turning encryption on failed and could not be undone")
 
-	for _, file := range []string{"INBOX.json", "config.json"} {
+	for _, file := range []string{inbox, "config.json"} {
 		cannotWrite = only(file)
 		if err := DisableSecureMode(cfg); err == nil {
 			t.Fatalf("DisableSecureMode returned no error, but could not write %s", file)
@@ -566,7 +566,7 @@ func TestSwitchingEncryptionThatFailsKeepsEverything(t *testing.T) {
 		checkOneOfEach(t, home, "turning encryption off failed at "+file)
 	}
 
-	cannotWrite = since("INBOX.json")
+	cannotWrite = since(inbox)
 	if err := DisableSecureMode(cfg); err == nil {
 		t.Fatal("DisableSecureMode returned no error on a full disk")
 	}
@@ -712,5 +712,89 @@ func TestNothingIsEncryptedWithoutSecureMeta(t *testing.T) {
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != plain {
 		t.Fatalf("config.json = %q, %v; want it left alone", got, err)
+	}
+}
+
+// Cached email bodies are not converted when encryption is turned on or off.
+// None may stay behind in plain text, also not one that is saved meanwhile.
+func TestSwitchingEncryptionRemovesCachedBodies(t *testing.T) {
+	freshVault(t)
+	const threshold = 1 << 20
+	cfg := &Config{Accounts: []Account{{ID: "a", Email: "user@example.com", Password: "imap-secret", SC: &SessionCache{}}}}
+	save := func(uid uint32) error {
+		return SaveEmailBody("INBOX", CachedEmailBody{UID: uid, AccountID: "a", Body: "readable-text"}, threshold)
+	}
+	readable := func() (n int) {
+		dir, err := bodyCacheDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, _ error) error {
+			if raw, err := os.ReadFile(path); err == nil && strings.Contains(string(raw), "readable-text") {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	whileSaving := func(fn func(*Config) error) {
+		t.Helper()
+		stop, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			for uid := uint32(1); ; uid++ {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = save(uid)
+				}
+			}
+		}()
+		err := fn(cfg)
+		close(stop)
+		<-done
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := save(1); err != nil {
+		t.Fatal(err)
+	}
+	if n := readable(); n != 1 {
+		t.Fatalf("%d plain bodies without encryption, want 1", n)
+	}
+	whileSaving(func(cfg *Config) error { return EnableSecureMode("correct horse battery", cfg) })
+	if n := readable(); n != 0 {
+		t.Errorf("%d bodies are plain text although encryption is on", n)
+	}
+	if err := save(1); err != nil {
+		t.Fatal(err)
+	}
+	if GetCachedEmailBody("INBOX", 1, "a", threshold) == nil {
+		t.Error("a body saved with encryption on cannot be read")
+	}
+
+	// Turning encryption off fails when the config cannot be saved, and
+	// encryption stays on.
+	whileSaving(func(cfg *Config) error {
+		path, err := configFile()
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			return err
+		}
+		if err := DisableSecureMode(cfg); err == nil || !IsSecureModeEnabled() {
+			t.Errorf("DisableSecureMode without a writable config: err = %v, encryption on = %v", err, IsSecureModeEnabled())
+		}
+		return os.Remove(path)
+	})
+	if n := readable(); n != 0 {
+		t.Errorf("%d bodies are plain text although encryption is still on", n)
 	}
 }

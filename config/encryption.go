@@ -138,10 +138,20 @@ func VerifyPassword(password string) ([]byte, error) {
 // keyring into the encrypted config. If the process dies on the way, the next
 // VerifyPassword finishes the job.
 func EnableSecureMode(password string, cfg *Config) error {
+	// Cached email bodies are removed, not encrypted: before there is a vault,
+	// so that a crash cannot leave them in plain text, and after it for any
+	// saved meanwhile.
+	if err := removeBodies(); err != nil {
+		return fmt.Errorf("could not remove cached emails: %w", err)
+	}
 	if err := createVault(password); err != nil {
 		return fmt.Errorf("could not initialise secure vault: %w", err)
 	}
-	if err := encryptData(cfg); err != nil {
+	err := removeBodies()
+	if err == nil {
+		err = encryptData(cfg)
+	}
+	if err != nil {
 		// secure.meta may only go once no file needs it any more. config.json
 		// never does here: it is the last file to be encrypted.
 		if undoErr := DisableSecureMode(nil); undoErr != nil {
@@ -237,6 +247,13 @@ func finishEncryption() error {
 // The config must be passed so passwords can be restored to the OS keyring. If
 // the process dies on the way, the next VerifyPassword encrypts all files again.
 func DisableSecureMode(cfg *Config) error {
+	// Cached email bodies are removed, not decrypted, and also when this
+	// fails: one saved meanwhile may be plain text while encryption stays on.
+	defer func() {
+		if err := removeBodies(); err != nil {
+			log.Printf("matcha: could not remove cached emails: %v", err)
+		}
+	}()
 	v := getVault()
 	if v.Locked() {
 		return ErrLocked

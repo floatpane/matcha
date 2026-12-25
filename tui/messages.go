@@ -220,6 +220,7 @@ type PreviewBodyFetchedMsg struct {
 	// per folder, so cache writes and staleness checks must key on it rather
 	// than on whatever folder is current when the result arrives.
 	Folder string
+	Cached bool // the body comes from the body cache
 }
 
 type FetchErr error
@@ -476,6 +477,7 @@ type EmailBodyFetchedMsg struct {
 	Mailbox      MailboxKind
 	// Folder is the folder the body was fetched from (see PreviewBodyFetchedMsg).
 	Folder string
+	Cached bool // the body comes from the body cache
 }
 
 // --- Multi-Account Messages ---

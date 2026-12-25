@@ -68,6 +68,7 @@ func main() {
 	if err := config.MigrateCacheFiles(); err != nil {
 		log.Printf("warning: cache migration failed: %v", err)
 	}
+	go config.RemoveOldCacheFiles() // they can be large
 
 	if err := i18n.Init("en"); err != nil {
 		log.Printf("Failed to initialize i18n: %v", err)
@@ -117,7 +118,6 @@ func main() {
 
 	plugins.CallHook(plugin.HookShutdown)
 	plugins.Close()
-	config.FlushEmailBodyCache()
 	fetcher.CloseDebugFiles()
 }
 

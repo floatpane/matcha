@@ -609,7 +609,7 @@ func (m *Model) notifyNewMail(accountID, folderName string) {
 var startService = daemonclient.StartService
 
 // cachedEmailBody looks an email body up in the on-disk cache (a seam for
-// tests). The first call loads the whole cache, so it must not run in Update.
+// tests). It reads a file, so it must not run in Update.
 var cachedEmailBody = config.GetCachedEmailBody
 
 // fetchFolderEmails fetches a folder for every account (a seam for tests).
@@ -761,7 +761,7 @@ func (m *Model) handleDaemonEvent(event *daemonrpc.Event) []tea.Cmd {
 }
 
 // cachedBodyCmd answers from the body cache, or else runs fetch. The lookup
-// can load the whole cache from disk, so it runs in the command, not in Update.
+// reads a file, so it runs in the command, not in Update.
 func (m *Model) cachedBodyCmd(folder string, uid uint32, accountID string, fromCache func(*config.CachedEmailBody, []fetcher.Attachment) tea.Msg, fetch tea.Cmd) tea.Cmd {
 	threshold := m.config.GetBodyCacheThreshold()
 	return func() tea.Msg {
@@ -1087,7 +1087,7 @@ func (m *Model) setFolderInboxEmails(folderName string, emails []fetcher.Email) 
 // cacheFolderEmailBodies saves the folder list and prunes cached bodies of
 // mail that is gone. Accounts whose fetch failed are left untouched.
 func (m *Model) cacheFolderEmailBodies(folderName string, emails []fetcher.Email, failed map[string]error) {
-	emailstore.CacheFolderSnapshot(folderName, emails, failed, m.config.GetAccountIDs(), m.config.GetBodyCacheThreshold())
+	emailstore.CacheFolderSnapshot(folderName, emails, failed, m.config.GetAccountIDs())
 }
 
 // fetchFolder fetches a folder unless one is already running for it, in which
@@ -2079,6 +2079,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 					Attachments:  attachments,
 					AccountID:    msg.AccountID,
 					Folder:       folderName,
+					Cached:       true,
 				}
 			},
 			fetchcmd.FetchPreviewBodyCmd(m.config, msg.UID, msg.AccountID, folderName))
@@ -2102,7 +2103,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		if previewFolder != m.folderName() {
 			// The user switched folders while this loaded: UIDs are per
 			// folder, so it must not be shown (or cached) as the new folder's.
-			if strings.TrimSpace(msg.Body) != "" {
+			if strings.TrimSpace(msg.Body) != "" && !msg.Cached {
 				m.cacheEmailBody(previewFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
 			}
 			return m, nil
@@ -2127,7 +2128,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.pendingBodyFetchUID = 0
 		m.pendingBodyFetchCount = 0
 		// Cache the valid body
-		m.cacheEmailBody(previewFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
+		if !msg.Cached {
+			m.cacheEmailBody(previewFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
+		}
 		m.current, cmd = m.current.Update(msg)
 		return m, cmd
 
@@ -2610,6 +2613,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 					AccountID:    msg.AccountID,
 					Mailbox:      msg.Mailbox,
 					Folder:       folderName,
+					Cached:       true,
 				}
 			},
 			fetchcmd.FetchFolderEmailBodyCmd(m.config, msg.UID, msg.AccountID, folderName, msg.Mailbox))
@@ -2663,7 +2667,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.pendingBodyFetchUID = 0
 		m.pendingBodyFetchCount = 0
 		m.store.UpdateEmailBodyByUID(msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
-		m.cacheEmailBody(bodyFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
+		if !msg.Cached {
+			m.cacheEmailBody(bodyFolder, msg.UID, msg.AccountID, msg.Body, msg.BodyMIMEType, msg.Attachments)
+		}
 		email := m.store.GetEmailByUIDAndAccount(msg.UID, msg.AccountID)
 		if email == nil {
 			if m.folderInbox != nil {

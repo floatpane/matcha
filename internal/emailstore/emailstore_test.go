@@ -95,7 +95,7 @@ func TestCacheFolderSnapshotSkipsFailedAccounts(t *testing.T) {
 	_ = config.SaveEmailBody("INBOX", config.CachedEmailBody{UID: 2, AccountID: "a", Body: "deleted on server"}, th)
 
 	emails := []fetcher.Email{{UID: 1, AccountID: "a"}, {UID: 1, AccountID: "b"}}
-	CacheFolderSnapshot("INBOX", emails, map[string]error{"down": errors.New("offline")}, []string{"a", "b", "down"}, th)
+	CacheFolderSnapshot("INBOX", emails, map[string]error{"down": errors.New("offline")}, []string{"a", "b", "down"})
 
 	deadline := time.Now().Add(5 * time.Second)
 	for config.GetCachedEmailBody("INBOX", 2, "a", th) != nil {

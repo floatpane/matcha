@@ -553,19 +553,11 @@ func TestCleanupAccountCacheRemovesOnlyTargetAccountData(t *testing.T) {
 		t.Fatal("Remaining account usage should stay on shared contact")
 	}
 
-	bodyCache, err := LoadEmailBodyCache("INBOX")
-	if err != nil {
-		t.Fatalf("LoadEmailBodyCache(INBOX) failed: %v", err)
+	if GetCachedEmailBody("INBOX", 1, "account-1", 1<<20) != nil || GetCachedEmailBody("OnlyDeleted", 3, "account-1", 1<<20) != nil {
+		t.Fatal("Bodies of the deleted account should be removed")
 	}
-	if len(bodyCache.Bodies) != 1 || bodyCache.Bodies[0].AccountID != "account-2" {
-		t.Fatalf("Unexpected body cache after cleanup: %+v", bodyCache.Bodies)
-	}
-	onlyDeletedBodyPath, err := bodyCacheFile("OnlyDeleted")
-	if err != nil {
-		t.Fatalf("bodyCacheFile() failed: %v", err)
-	}
-	if _, err := os.Stat(onlyDeletedBodyPath); !os.IsNotExist(err) {
-		t.Fatalf("Expected body cache with only deleted account to be removed, stat err=%v", err)
+	if GetCachedEmailBody("INBOX", 2, "account-2", 1<<20) == nil {
+		t.Fatal("Bodies of the remaining account should stay")
 	}
 }
 
