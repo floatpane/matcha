@@ -152,6 +152,10 @@ func TestAutoFetchFailsQuietly(t *testing.T) {
 func TestReturningToAFolderFetchesItAgain(t *testing.T) {
 	m, clock := newAutoFetchModel(t, "INBOX")
 	open := func(folder string) int {
+		m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		for m.folderInbox.GetCurrentFolder() != folder {
+			m.folderInbox.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		}
 		_, cmd := m.Update(tui.SwitchFolderMsg{FolderName: folder})
 		n := started(cmd)
 		m.Update(tui.FolderEmailsFetchedMsg{FolderName: folder, Emails: []fetcher.Email{{UID: 1}}})
