@@ -414,12 +414,6 @@ func uidsToUIDSet(uids []uint32) imap.UIDSet {
 	return uidSet
 }
 
-func connectWithHandler(account *config.Account, handler *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
-	return connectWithOptions(account, &imapclient.Options{
-		UnilateralDataHandler: handler,
-	})
-}
-
 func connect(account *config.Account) (*imapclient.Client, error) {
 	return connectWithOptions(account, nil)
 }
@@ -430,14 +424,14 @@ func connect(account *config.Account) (*imapclient.Client, error) {
 // until the server or the network drops it.
 // ponytail: the caller returns on time but a stuck setup lingers; dial the
 // socket here and close it on ctx if that ever matters.
-func connectContext(ctx context.Context, account *config.Account) (*imapclient.Client, error) {
+func connectContext(ctx context.Context, account *config.Account, handler *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
 	type result struct {
 		c   *imapclient.Client
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		c, err := connect(account)
+		c, err := connectWithOptions(account, &imapclient.Options{UnilateralDataHandler: handler})
 		done <- result{c, err}
 	}()
 	select {
@@ -1554,7 +1548,7 @@ func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclien
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	c, err := connectContext(ctx, account)
+	c, err := connectContext(ctx, account, nil)
 	if err != nil {
 		return err
 	}
