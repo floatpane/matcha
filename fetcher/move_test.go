@@ -23,6 +23,7 @@ type moveServer struct {
 	copyFails bool
 	hang      bool
 	hangLogin bool
+	hangReads bool
 	listFails bool
 
 	// selectDelay holds every SELECT for this long; maxBusy is the most
@@ -156,7 +157,8 @@ func (s *moveServer) serve(conn net.Conn, cert tls.Certificate) {
 		if verb == "UID" && len(fields) > 1 {
 			verb = fields[1]
 		}
-		if (s.hang && (verb == "STORE" || verb == "MOVE")) || (s.hangLogin && verb == "LOGIN") {
+		if (s.hang && (verb == "STORE" || verb == "MOVE")) || (s.hangLogin && verb == "LOGIN") ||
+			(s.hangReads && (verb == "LIST" || verb == "SELECT")) {
 			continue
 		}
 		switch verb {
