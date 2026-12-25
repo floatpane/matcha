@@ -62,9 +62,7 @@ type heldAction struct {
 
 // listedIn reports whether emails holds one of the action's.
 func (h *heldAction) listedIn(emails []fetcher.Email) bool {
-	return slices.ContainsFunc(emails, func(e fetcher.Email) bool {
-		return e.AccountID == h.AccountID && slices.Contains(h.UIDs, e.UID)
-	})
+	return slices.ContainsFunc(emails, fetcher.WithUIDs(h.AccountID, h.UIDs))
 }
 
 // Manager handles delete, archive, and move actions with an undo grace period.
@@ -340,9 +338,7 @@ func (m *Manager) shows(folderName string) bool {
 // folder's list had.
 func (m *Manager) take(folderName, accountID string, uids []uint32) []fetcher.Email {
 	if m.shows(folderName) {
-		for _, uid := range uids {
-			m.store.RemoveEmailFromStores(uid, accountID)
-		}
+		m.store.RemoveEmailsFromStores(uids, accountID)
 	}
 	if m.folderInbox != nil {
 		m.folderInbox.RemoveEmails(folderName, uids, accountID)
