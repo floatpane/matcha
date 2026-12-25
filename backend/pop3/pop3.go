@@ -356,7 +356,7 @@ func entityToEmail(header *message.Header, msgInfo pop3client.MessageID, account
 	references := messageIDList(header.Get("References"))
 
 	var to []string
-	if toHeader := header.Get("To"); toHeader != "" {
+	for _, toHeader := range []string{header.Get("To"), header.Get("Cc")} {
 		if addrs, err := mail.ParseAddressList(toHeader); err == nil {
 			for _, addr := range addrs {
 				to = append(to, addr.Address)
