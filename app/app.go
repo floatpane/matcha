@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -1083,6 +1082,22 @@ func (m *Model) cacheFolderEmailBodies(folderName string, emails []fetcher.Email
 	emailstore.CacheFolderSnapshot(folderName, emails, failed, m.config.GetAccountIDs(), m.config.GetBodyCacheThreshold())
 }
 
+// fetchErrorText says, and logs, what failed for which accounts and why.
+func (m *Model) fetchErrorText(what string, errs map[string]error) string {
+	reasons := make([]string, 0, len(errs))
+	for accountID, err := range errs {
+		name := accountID
+		if acc := m.config.GetAccountByID(accountID); acc != nil {
+			name = cmp.Or(acc.Email, acc.Name, acc.ID)
+		}
+		reasons = append(reasons, fmt.Sprintf("%s: %v", name, err))
+	}
+	slices.Sort(reasons)
+	text := fmt.Sprintf("%s for %d account(s): %s", what, len(reasons), strings.Join(reasons, "; "))
+	log.Print(text)
+	return text
+}
+
 // fetchFolder fetches a folder unless one is already running for it, in which
 // case it only notes that another is wanted: folderFetched starts it once the
 // running one returns. So at most one fetch (one connection per account)
@@ -1877,6 +1892,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 				unread[f.Name] = int(f.Unread)
 			}
 		}
+		// An account whose folders could not be fetched keeps those known so
+		// far, at least its INBOX.
+		for accID := range msg.Errors {
+			known := m.folderInbox.GetAccountFolders(accID)
+			if len(known) == 0 {
+				known = []string{emailstore.FolderInbox}
+			}
+			_, counters := config.GetCachedFolders(accID)
+			for _, name := range known {
+				if !slices.Contains(folderNames, name) {
+					folderNames = append(folderNames, name)
+				}
+				unread[name] += counters[name]
+			}
+		}
 		m.folderInbox.SetFolders(folderNames)
 		m.folderInbox.SetUnreadCounts(unread)
 		type accountFolders struct {
@@ -1906,30 +1936,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			}
 		})
 		if len(msg.Errors) > 0 {
-			lookup := map[string]string{}
-			for _, acc := range m.config.Accounts {
-				name := acc.Email
-				if name == "" {
-					name = acc.Name
-				}
-				if name == "" {
-					name = acc.ID
-				}
-				lookup[acc.ID] = name
-			}
-			parts := make([]string, 0, len(msg.Errors))
-			for accID, err := range msg.Errors {
-				name := lookup[accID]
-				if name == "" {
-					name = accID
-				}
-				parts = append(parts, fmt.Sprintf("%s: %v", name, err))
-			}
-			sort.Strings(parts)
-			return m, m.showErrorCmd(fmt.Sprintf(
-				"Folder fetch failed for %d account(s): %s",
-				len(parts), strings.Join(parts, "; "),
-			))
+			return m, m.showErrorCmd(m.fetchErrorText("Folder fetch failed", msg.Errors))
 		}
 		return m, nil
 
@@ -2007,7 +2014,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		m.cacheFolderEmailBodies(msg.FolderName, emails, msg.Errors)
 		var errCmd tea.Cmd
 		if len(msg.Errors) > 0 {
-			errCmd = m.showErrorCmd(fmt.Sprintf("Could not refresh %s for %d account(s); showing cached mail", msg.FolderName, len(msg.Errors)))
+			errCmd = m.showErrorCmd(m.fetchErrorText("Showing cached mail: could not refresh "+msg.FolderName, msg.Errors))
 		}
 		if m.folderInbox.GetCurrentFolder() != msg.FolderName {
 			return m, tea.Batch(errCmd, followUp)

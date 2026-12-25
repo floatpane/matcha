@@ -752,6 +752,16 @@ func (m *FolderInbox) getJumpList() []int {
 	return all
 }
 
+// jumpNames returns the folders the jump overlay lists (see getJumpList).
+func (m *FolderInbox) jumpNames() []string {
+	indices := m.getJumpList()
+	names := make([]string, len(indices))
+	for i, folderIdx := range indices {
+		names[i] = m.folders[folderIdx]
+	}
+	return names
+}
+
 // moveFolderChoices returns the folders of the account the emails to move
 // belong to, except the current one. On the ALL tab m.folders lists the
 // folders of every account, which the emails' account may not have.
@@ -827,8 +837,7 @@ func (m *FolderInbox) followAccountTab() tea.Cmd {
 
 // SetFolders updates the folders of all accounts together.
 func (m *FolderInbox) SetFolders(folders []string) {
-	m.allFolders = folders
-	m.showFolders()
+	m.changeFolders(func() { m.allFolders = folders })
 }
 
 // SetAccountFolders updates the folders of one account, which its tab
@@ -837,8 +846,39 @@ func (m *FolderInbox) SetAccountFolders(accountID string, folders []string) {
 	if m.accountFolders == nil {
 		m.accountFolders = make(map[string][]string)
 	}
-	m.accountFolders[accountID] = folders
+	m.changeFolders(func() { m.accountFolders[accountID] = folders })
+}
+
+// GetAccountFolders returns the folders of one account, none while they are
+// not known.
+func (m *FolderInbox) GetAccountFolders(accountID string) []string {
+	return m.accountFolders[accountID]
+}
+
+// changeFolders makes a change to the folders and lists them. The jump and the
+// move box only know the row of the folder selected in them, so it selects that
+// folder again. When it is gone the move box closes: the mail must not go to
+// another one.
+func (m *FolderInbox) changeFolders(change func()) {
+	selected := func(names []string, row int) string {
+		if row < len(names) {
+			return names[row]
+		}
+		return ""
+	}
+	jump := selected(m.jumpNames(), m.jumpTargetIdx)
+	move := selected(m.moveFolderChoices(m.moveAccountID), m.moveTargetIdx)
+
+	change()
 	m.showFolders()
+
+	m.applyJumpFilter()
+	m.jumpTargetIdx = max(0, slices.Index(m.jumpNames(), jump))
+	if row := slices.Index(m.moveFolderChoices(m.moveAccountID), move); row >= 0 {
+		m.moveTargetIdx = row
+	} else if m.movingEmail {
+		m.closeMoveOverlay()
+	}
 }
 
 // showFolders lists the selected account tab's folders, or all accounts'
