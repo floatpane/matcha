@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
+	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -281,6 +283,9 @@ func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		m.updateFlags()
 		visible := m.visibleFields()
 		if m.focusIndex == visible[len(visible)-1] {
+			if field, problem := m.missingField(); problem != "" {
+				return m, tea.Batch(m.focusField(field), func() tea.Msg { return NotifyMsg{Message: problem} }), true
+			}
 			return m, m.submitForm(), true
 		}
 		return m, m.moveFocus(1), true
@@ -292,6 +297,34 @@ func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		return m, m.moveFocus(-1), true
 	}
 	return m, nil, false
+}
+
+// missingField returns the first field without which the account cannot work,
+// and what to tell the user. A password is not among them, as pass_cmd can take
+// its place.
+func (m *Login) missingField() (field int, problem string) {
+	required := []int{inputEmail}
+	switch m.protocol() {
+	case protocolJMAP:
+		required = append(required, inputJMAPEndpoint)
+	case protocolPOP3:
+		required = append(required, inputPOP3Server)
+	case protocolMaildir:
+		required = []int{inputMaildirPath}
+	default:
+		if !slices.Contains([]string{"gmail", "outlook", "icloud", "custom"}, m.inputs[inputProvider].Value()) {
+			return inputProvider, "Enter gmail, outlook, icloud or custom as " + t(loginLabelKeys[inputProvider])
+		}
+		if m.showCustom {
+			required = append(required, inputIMAPServer)
+		}
+	}
+	for _, field := range required {
+		if strings.TrimSpace(m.inputs[field].Value()) == "" {
+			return field, "Please fill in: " + t(loginLabelKeys[field])
+		}
+	}
+	return 0, ""
 }
 
 // moveFocus moves the focus delta visible fields on, wrapping around.
