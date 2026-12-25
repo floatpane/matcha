@@ -35,7 +35,7 @@ Files: `htmlconv.c`, `htmlconv.h`, `htmlconv.go`
 
 Markdown-to-HTML conversion using [md4c](https://github.com/mity/md4c) (vendored). Supports GitHub-flavored features: tables, strikethrough, task lists, and permissive autolinks.
 
-- `MarkdownToHTML()` — converts Markdown bytes to HTML bytes.
+- `MarkdownToHTML()` — converts Markdown bytes to HTML bytes and keeps every line break.
 
 Files: `md4c.c`, `md4c.h`, `md4c-html.c`, `md4c-html.h`, `markdown.go`
 

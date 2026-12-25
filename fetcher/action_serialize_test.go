@@ -119,11 +119,51 @@ func TestWaitingActionReturnsWhenItsContextExpires(t *testing.T) {
 	srv.commands(t)
 
 	select {
-	case accountSlot(account) <- struct{}{}:
-		<-accountSlot(account)
+	case poolOf(account).actions <- struct{}{}:
+		<-poolOf(account).actions
 	default:
 		t.Fatal("lock not released after the holder returned")
 	}
+}
+
+// TestQuickActionsDoNotTimeOutWaitingForEachOther: the last of many deletes
+// in a row used to fail while the ones before it still ran, and its email
+// came back.
+func TestQuickActionsDoNotTimeOutWaitingForEachOther(t *testing.T) {
+	previous := actionTimeout
+	actionTimeout = 600 * time.Millisecond
+	t.Cleanup(func() { actionTimeout = previous })
+	srv := &moveServer{caps: "MOVE UIDPLUS", selectDelay: 150 * time.Millisecond}
+	account := startMoveIMAPServer(t, srv)
+
+	var wg sync.WaitGroup
+	start := time.Now()
+	for uid := range uint32(8) {
+		wg.Go(func() {
+			if err := DeleteEmailsFromMailbox(context.Background(), account, "INBOX", []uint32{uid + 1}); err != nil {
+				t.Errorf("delete after %s: %v", time.Since(start), err)
+			}
+		})
+	}
+	wg.Wait()
+	if took := time.Since(start); took < actionTimeout {
+		t.Fatalf("all deletes took %s, too fast for one to wait longer than %s", took, actionTimeout)
+	}
+	srv.commands(t)
+}
+
+// TestStalledActionEndsByItself: with no deadline from the caller, a server
+// that stops answering must not block the actions behind it for good.
+func TestStalledActionEndsByItself(t *testing.T) {
+	previous := actionTimeout
+	actionTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { actionTimeout = previous })
+	srv := &moveServer{caps: "MOVE UIDPLUS", hang: true}
+	account := startMoveIMAPServer(t, srv)
+	if err := DeleteEmailsFromMailbox(context.Background(), account, "INBOX", []uint32{5}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	srv.commands(t)
 }
 
 // TestSpecialFolderIsListedOncePerAccount: finding the Trash or Archive folder

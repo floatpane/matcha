@@ -28,7 +28,11 @@ const (
 
 // RunInstall handles `matcha install [plugin|theme] <name_or_url_or_file>`.
 func RunInstall(args []string) error {
-	if len(args) == 0 {
+	names := len(args)
+	if names > 1 && (args[0] == installKindPlugin || args[0] == installKindTheme) {
+		names--
+	}
+	if names != 1 {
 		return fmt.Errorf("usage: matcha install [plugin|theme] <name_or_url_or_file>")
 	}
 

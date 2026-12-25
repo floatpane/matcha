@@ -3,17 +3,17 @@ package fetcher
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"mime"
-	"mime/quotedprintable"
+	"net"
 	"net/textproto"
 	"os"
 	"regexp"
@@ -27,16 +27,13 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-pgpmail"
+	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/internal/charset"
 	"github.com/floatpane/matcha/internal/loglevel"
 	"github.com/floatpane/matcha/pgp"
-	"golang.org/x/text/encoding"
-	"golang.org/x/text/encoding/ianaindex"
-	"golang.org/x/text/encoding/unicode"
-	"golang.org/x/text/transform"
 )
 
 // debugIMAPFile holds a single shared file handle for IMAP debug logging,
@@ -49,7 +46,6 @@ var (
 const (
 	mimeTextPlain = "text/plain"
 	mimeTextHTML  = "text/html"
-	partExtracted = "extracted"
 	// defaultArchiveMailbox is the IMAP folder name used as the archive
 	// destination for any provider that does not have a custom mapping
 	// (e.g. Gmail's "[Gmail]/All Mail").
@@ -144,9 +140,15 @@ type Folder struct {
 func formatAddress(addr imap.Address) string {
 	email := addr.Addr()
 	if addr.Name != "" {
-		return decodeHeader(addr.Name) + " <" + email + ">"
+		return envelopeText(addr.Name) + " <" + email + ">"
 	}
 	return email
+}
+
+// envelopeText returns a subject or name of an envelope as UTF-8. Its encoded
+// words are decoded already, but raw 8-bit text is still as sent.
+func envelopeText(s string) string {
+	return charset.Decode([]byte(s), "")
 }
 
 func hasSeenFlag(flags []imap.Flag) bool {
@@ -185,6 +187,54 @@ func addressMatches(candidate, fetchEmail string, account *config.Account) bool 
 		return normalizeGmailAddress(candidate) == normalizeGmailAddress(fetchEmail)
 	}
 	return false
+}
+
+// bareAddress returns the address in "Name <address>". Unlike net/mail it
+// accepts the names formatAddress leaves unquoted, such as "Doe, Jane".
+func bareAddress(s string) string {
+	if i := strings.LastIndex(s, "<"); i >= 0 {
+		s = strings.TrimSuffix(strings.TrimSpace(s[i+1:]), ">")
+	}
+	return strings.TrimSpace(s)
+}
+
+// ownAddresses lists the addresses the account is set up with, in lower case.
+func ownAddresses(account *config.Account) []string {
+	addrs := []string{account.Email, account.FetchEmail, account.SendAsEmail}
+	for i, addr := range addrs {
+		addrs[i] = strings.ToLower(bareAddress(addr))
+	}
+	return addrs
+}
+
+// IsOwnAddress reports whether addr is an address the account is set up with
+// (see addressMatches).
+func IsOwnAddress(addr string, account *config.Account) bool {
+	return slices.ContainsFunc(ownAddresses(account), func(own string) bool {
+		return addressMatches(bareAddress(addr), own, account)
+	})
+}
+
+// CatchAllAddress returns the address among addrs that mail for a catch-all
+// account was sent to, or "". Every address on its domain is taken to be the
+// user's, but the ones the account is set up with come first: on a domain
+// shared with others, another one may be a colleague's.
+func CatchAllAddress(addrs []string, account *config.Account) string {
+	if !account.CatchAll {
+		return ""
+	}
+	if i := slices.IndexFunc(addrs, func(addr string) bool { return IsOwnAddress(addr, account) }); i >= 0 {
+		return bareAddress(addrs[i])
+	}
+	owned := ownAddresses(account)
+	for _, addr := range addrs {
+		addr = bareAddress(addr)
+		_, domain, ok := strings.Cut(strings.ToLower(addr), "@")
+		if ok && slices.ContainsFunc(owned, func(own string) bool { return strings.HasSuffix(own, "@"+domain) }) {
+			return addr
+		}
+	}
+	return ""
 }
 
 // deliveryHeadersMatch checks if any of the Delivered-To, X-Forwarded-To, or
@@ -242,136 +292,16 @@ func firstEnvelopeInReplyTo(values []string) string {
 	return values[0]
 }
 
-func decodePart(reader io.Reader, header mail.PartHeader) (string, error) {
-	contentType := header.Get("Content-Type")
-	mediaType, params, parseErr := mime.ParseMediaType(contentType)
-
-	charset := "utf-8"
-	if parseErr != nil {
-		charset = bestEffortCharset(contentType)
-	} else if params["charset"] != "" {
-		charset = strings.ToLower(params["charset"])
+// readRawMessage returns the text of a raw message, its MIME type and its
+// attachments. These hold their data but no part ID, since the message may
+// have been inside an encrypted one, and the server does not know its parts.
+func readRawMessage(raw []byte) (body, mimeType string, atts []Attachment) {
+	body, mimeType, parts := backend.ReadMessage(raw)
+	atts = backendAttachmentsToFetcher(parts)
+	for i := range atts {
+		atts[i].PartID = ""
 	}
-
-	decodedBody, err := decodeReaderWithCharset(reader, charset)
-	if err != nil {
-		return "", err
-	}
-
-	if parseErr == nil && strings.HasPrefix(mediaType, "multipart/") {
-		return "[This is a multipart message]", nil
-	}
-
-	return string(decodedBody), nil
-}
-
-func decodeReaderWithCharset(reader io.Reader, charset string) ([]byte, error) {
-	enc := lookupCharsetEncoding(charset)
-	transformReader := transform.NewReader(reader, enc.NewDecoder())
-	return io.ReadAll(transformReader)
-}
-
-// DecodeCharset converts text in the named charset to UTF-8 the same way
-// message bodies are decoded. An unknown charset is read as UTF-8.
-func DecodeCharset(data []byte, charset string) ([]byte, error) {
-	return decodeReaderWithCharset(bytes.NewReader(data), strings.ToLower(charset))
-}
-
-// lookupCharsetEncoding resolves a charset name, falling back to UTF-8.
-func lookupCharsetEncoding(charset string) encoding.Encoding {
-	if enc, err := ianaindex.IANA.Encoding(charset); err == nil && enc != nil {
-		return enc
-	}
-	if enc, err := ianaindex.IANA.Encoding("utf-8"); err == nil && enc != nil {
-		return enc
-	}
-	return unicode.UTF8
-}
-
-func bestEffortCharset(contentType string) string {
-	for param := range strings.SplitSeq(contentType, ";") {
-		key, value, found := strings.Cut(param, "=")
-		if !found || !strings.EqualFold(strings.TrimSpace(key), "charset") {
-			continue
-		}
-
-		value = strings.Trim(strings.TrimSpace(value), `"`)
-		if value != "" {
-			return strings.ToLower(value)
-		}
-	}
-
-	return "utf-8"
-}
-
-func decodeHeader(header string) string {
-	dec := new(mime.WordDecoder)
-	dec.CharsetReader = func(charset string, input io.Reader) (io.Reader, error) {
-		enc, err := ianaindex.IANA.Encoding(charset)
-		if err != nil {
-			return nil, err
-		}
-		if enc == nil {
-			return nil, fmt.Errorf("fetcher: no encoding implementation for charset %q", charset)
-		}
-		return transform.NewReader(input, enc.NewDecoder()), nil
-	}
-	decoded, err := dec.DecodeHeader(header)
-	if err != nil {
-		return header
-	}
-	return decoded
-}
-
-func decodeAttachmentData(rawBytes []byte, encoding string) ([]byte, error) {
-	switch strings.ToLower(encoding) {
-	case "base64":
-		decoder := base64.NewDecoder(base64.StdEncoding, bytes.NewReader(rawBytes))
-		data, err := io.ReadAll(decoder)
-		if err != nil {
-			return nil, err
-		}
-		return data, nil
-	case "quoted-printable":
-		data, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(rawBytes)))
-		if err != nil {
-			return nil, err
-		}
-		return data, nil
-	default:
-		return rawBytes, nil
-	}
-}
-
-// parseRawMessage extracts body text and MIME type from raw RFC822 message bytes.
-// Used as fallback when BODYSTRUCTURE parsing fails (e.g., non-standard bounce messages).
-func parseRawMessage(rawBytes []byte) (body, mimeType string) {
-	mr, err := mail.CreateReader(bytes.NewReader(rawBytes))
-	if err != nil {
-		return string(rawBytes), mimeTextPlain
-	}
-	for {
-		p, err := mr.NextPart()
-		if err != nil {
-			break
-		}
-		cType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-		b, readErr := io.ReadAll(p.Body)
-		if readErr != nil {
-			continue
-		}
-		if cType == mimeTextHTML {
-			return string(b), mimeTextHTML
-		}
-		if cType == mimeTextPlain && body == "" {
-			body = string(b)
-			mimeType = mimeTextPlain
-		}
-	}
-	if body == "" {
-		return string(rawBytes), mimeTextPlain
-	}
-	return body, mimeType
+	return body, mimeType, atts
 }
 
 // parsePartID converts a string part ID like "1.2.3" to []int{1, 2, 3}.
@@ -393,18 +323,6 @@ func parsePartID(partID string) []int {
 	return parts
 }
 
-// formatPartPath converts a Walk path like []int{1, 2, 3} to "1.2.3".
-func formatPartPath(path []int) string {
-	if len(path) == 0 {
-		return ""
-	}
-	parts := make([]string, len(path))
-	for i, p := range path {
-		parts[i] = fmt.Sprintf("%d", p)
-	}
-	return strings.Join(parts, ".")
-}
-
 // getBodyStructureBoundary extracts the boundary parameter from a multipart body structure.
 func getBodyStructureBoundary(bs imap.BodyStructure) string {
 	if mp, ok := bs.(*imap.BodyStructureMultiPart); ok {
@@ -424,30 +342,16 @@ func uidsToUIDSet(uids []uint32) imap.UIDSet {
 	return uidSet
 }
 
-func connectWithHandler(account *config.Account, handler *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
-	return connectWithOptions(account, &imapclient.Options{
-		UnilateralDataHandler: handler,
-	})
-}
-
-func connect(account *config.Account) (*imapclient.Client, error) {
-	return connectWithOptions(account, nil)
-}
-
-// connectContext connects like connect but gives up when ctx is done: go-imap
-// waits for the replies to STARTTLS and LOGIN without a deadline. A connection
-// that completes after that is closed; one whose server never answers stays
-// until the server or the network drops it.
-// ponytail: the caller returns on time but a stuck setup lingers; dial the
-// socket here and close it on ctx if that ever matters.
-func connectContext(ctx context.Context, account *config.Account) (*imapclient.Client, error) {
+// connectContext connects like connect but gives up when ctx is done. A
+// connection that completes after that is closed.
+func connectContext(ctx context.Context, account *config.Account, handler *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
 	type result struct {
 		c   *imapclient.Client
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		c, err := connect(account)
+		c, err := connectWithOptions(account, &imapclient.Options{UnilateralDataHandler: handler})
 		done <- result{c, err}
 	}()
 	select {
@@ -463,6 +367,74 @@ func connectContext(ctx context.Context, account *config.Account) (*imapclient.C
 	}
 }
 
+// Limits on waiting for a server; tests shorten them.
+var (
+	dialTimeout  = 30 * time.Second
+	replyTimeout = 2 * time.Minute
+	// idleReplyTimeout is longer than the 28 minutes after which go-imap
+	// sends IDLE again, which the server answers.
+	idleReplyTimeout = 30 * time.Minute
+)
+
+// deadlineConn fails a read that waits longer than maxWait. go-imap clears the
+// read deadline between responses, so a server that stops answering would
+// block a command forever.
+type deadlineConn struct {
+	net.Conn
+	maxWait time.Duration
+}
+
+func (c deadlineConn) SetReadDeadline(t time.Time) error {
+	if t.IsZero() {
+		t = time.Now().Add(c.maxWait)
+	}
+	return c.Conn.SetReadDeadline(t)
+}
+
+// Write gives the server replyTimeout to answer, however long the connection
+// was silent before.
+func (c deadlineConn) Write(b []byte) (int, error) {
+	if err := c.Conn.SetReadDeadline(time.Now().Add(replyTimeout)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(b)
+}
+
+func dial(addr string, maxWait time.Duration) (net.Conn, error) {
+	conn, err := net.DialTimeout("tcp", addr, dialTimeout) //nolint:noctx
+	if err != nil {
+		return nil, err
+	}
+	return deadlineConn{conn, maxWait}, nil
+}
+
+// dialTLS is imapclient.DialTLS over a deadlineConn.
+func dialTLS(addr string, maxWait time.Duration, options *imapclient.Options) (*imapclient.Client, error) {
+	conn, err := dial(addr, maxWait)
+	if err != nil {
+		return nil, err
+	}
+	tlsConfig := options.TLSConfig.Clone()
+	tlsConfig.NextProtos = []string{"imap"}
+	tlsConn := tls.Client(conn, tlsConfig)
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return nil, err
+	}
+	return imapclient.New(tlsConn, options), nil
+}
+
+// dialStartTLS is imapclient.DialStartTLS over a deadlineConn.
+func dialStartTLS(addr string, maxWait time.Duration, options *imapclient.Options) (*imapclient.Client, error) {
+	conn, err := dial(addr, maxWait)
+	if err != nil {
+		return nil, err
+	}
+	return imapclient.NewStartTLS(conn, options)
+}
+
 func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) (*imapclient.Client, error) {
 	imapServer := account.GetIMAPServer()
 	imapPort := account.GetIMAPPort()
@@ -474,6 +446,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	addr := fmt.Sprintf("%s:%d", imapServer, imapPort)
 
 	options := &imapclient.Options{
+		WordDecoder: charset.WordDecoder,
 		TLSConfig: &tls.Config{
 			ServerName:         imapServer,
 			InsecureSkipVerify: account.Insecure, //nolint:gosec
@@ -492,6 +465,10 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	if w := getDebugIMAPWriter(); w != nil {
 		options.DebugWriter = w
 	}
+	maxWait := replyTimeout
+	if options.UnilateralDataHandler != nil {
+		maxWait = idleReplyTimeout
+	}
 
 	var c *imapclient.Client
 	var err error
@@ -502,15 +479,15 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 	// TLS for servers that use non-standard ports for implicit TLS
 	// (e.g. GreenMail on port 3993).
 	if imapPort == 993 {
-		c, err = imapclient.DialTLS(addr, options)
+		c, err = dialTLS(addr, maxWait, options)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		c, err = imapclient.DialStartTLS(addr, options)
+		c, err = dialStartTLS(addr, maxWait, options)
 		if err != nil {
 			// STARTTLS failed; try implicit TLS.
-			c, err = imapclient.DialTLS(addr, options)
+			c, err = dialTLS(addr, maxWait, options)
 			if err != nil {
 				return nil, err
 			}
@@ -531,7 +508,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 		}
 		if err := c.Authenticate(newXOAuth2Client(account.Email, token)); err != nil {
 			c.Close() //nolint:errcheck,gosec
-			return nil, fmt.Errorf("XOAUTH2 authentication failed: %w", err)
+			return nil, fmt.Errorf("XOAUTH2 %w: %w", errLogin, err)
 		}
 	} else {
 		password := account.ResolvePassword()
@@ -541,7 +518,7 @@ func connectWithOptions(account *config.Account, extraOpts *imapclient.Options) 
 		}
 		if err := c.Login(account.Email, password).Wait(); err != nil {
 			c.Close() //nolint:errcheck,gosec
-			return nil, fmt.Errorf("authentication error: %w", err)
+			return nil, fmt.Errorf("%w: %w", errLogin, err)
 		}
 	}
 
@@ -561,33 +538,102 @@ func getSentMailbox(account *config.Account) string {
 	}
 }
 
-// getMailboxByAttr finds a mailbox with the given IMAP attribute (e.g., \All, \Sent, \Trash).
 var errNoMailboxWithAttr = errors.New("no mailbox found with attribute")
 
-func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr) (string, error) {
-	listCmd := c.List("", "*", nil)
+// usualFolderNames are what servers and mail programs call a special folder,
+// in lower case.
+var usualFolderNames = map[imap.MailboxAttr][]string{
+	imap.MailboxAttrSent:    {"sent", "sent items", "sent messages", "sent mail"},
+	imap.MailboxAttrTrash:   {"trash", "deleted items", "deleted messages", "bin"},
+	imap.MailboxAttrArchive: {"archive", "archives"},
+}
+
+// getMailboxByAttr finds the mailbox the server marks with the given IMAP
+// attribute (e.g., \All, \Sent, \Trash) or, when it marks none, the one called
+// fallback or by another usual name. An error comes with a guess, which for
+// errNoMailboxWithAttr is the name to create the mailbox with.
+func getMailboxByAttr(c *imapclient.Client, attr imap.MailboxAttr, fallback string) (string, error) {
+	var opts *imap.ListOptions
+	if caps := c.Caps(); caps.Has(imap.CapSpecialUse) && caps.Has(imap.CapListExtended) {
+		// A server may leave the marks out when they are not asked for.
+		opts = &imap.ListOptions{ReturnSpecialUse: true}
+	}
+	listCmd := c.List("", "*", opts)
 	defer listCmd.Close() //nolint:errcheck
 
 	var foundMailbox string
+	named := make(map[string]string) // by lower case name
 	for {
 		data := listCmd.Next()
 		if data == nil {
 			break
 		}
-		if slices.Contains(data.Attrs, attr) {
+		if !canOpen(data) {
+			continue
+		}
+		if slices.Contains(data.Attrs, attr) || (foundMailbox == "" && data.Mailbox == fallback) {
 			foundMailbox = data.Mailbox
+		}
+		// A folder deeper down may be another user's, or the "Archive" of one
+		// project. INBOX and "[Google Mail]" hold the user's own.
+		parent, name, nested := strings.CutLast(data.Mailbox, string(data.Delim))
+		if !nested {
+			named[strings.ToLower(data.Mailbox)] = data.Mailbox
+		} else if name = strings.ToLower(name); named[name] == "" && (strings.EqualFold(parent, "INBOX") || strings.HasPrefix(parent, "[")) {
+			named[name] = data.Mailbox
 		}
 	}
 
 	if err := listCmd.Close(); err != nil {
+		return fallback, err
+	}
+
+	if foundMailbox != "" {
+		return foundMailbox, nil
+	}
+	for _, name := range usualFolderNames[attr] {
+		if mailbox, ok := named[name]; ok {
+			return mailbox, nil
+		}
+	}
+	return personalPrefix(c) + fallback, fmt.Errorf("%w %s", errNoMailboxWithAttr, attr)
+}
+
+// canOpen reports whether a listed folder can be opened. Some, such as
+// "[Gmail]", only hold other folders.
+func canOpen(data *imap.ListData) bool {
+	return !slices.Contains(data.Attrs, imap.MailboxAttrNoSelect) && !slices.Contains(data.Attrs, imap.MailboxAttrNonExistent)
+}
+
+// personalPrefix returns what the names of the user's own folders start with
+// on this server, such as "INBOX."; mostly nothing.
+func personalPrefix(c *imapclient.Client) string {
+	if !c.Caps().Has(imap.CapNamespace) {
+		return ""
+	}
+	ns, err := c.Namespace().Wait()
+	if err != nil || len(ns.Personal) == 0 {
+		return ""
+	}
+	return ns.Personal[0].Prefix
+}
+
+// lookUpMailbox is getMailboxByAttr on a connection of its own. That one is
+// given back at once: the caller opens the mailbox next, and an operation must
+// not wait for a connection while it holds one.
+func lookUpMailbox(account *config.Account, attr imap.MailboxAttr, fallback string) (string, error) {
+	c, _, err := openMailbox(account, "", nil)
+	if err != nil {
 		return "", err
 	}
+	defer c.Close() //nolint:errcheck
 
-	if foundMailbox == "" {
-		return "", fmt.Errorf("%w %s", errNoMailboxWithAttr, attr)
+	name, err := getMailboxByAttr(c.Client, attr, fallback)
+	if err != nil {
+		name = fallback
 	}
-
-	return foundMailbox, nil
+	c.keep()
+	return name, nil
 }
 
 func buildDeliveryHeaderSection() *imap.FetchItemBodySection {
@@ -622,18 +668,18 @@ func trimEmailsToLimit(emails []Email, limit uint32) []Email {
 }
 
 func fetchIMAPEmails(account *config.Account, mailbox string, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	c, selectData, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
+	defer c.Close() //nolint:errcheck
 
-	selectData, err := c.Select(mailbox, nil).Wait()
+	emails, _, err := fetchSelectedEmails(c, account, mailbox, selectData.NumMessages, limit, offset)
 	if err != nil {
 		return nil, err
 	}
-	emails, _, err := fetchSelectedEmails(&c, account, mailbox, selectData.NumMessages, limit, offset)
-	return emails, err
+	c.keep()
+	return emails, nil
 }
 
 // headerFilter turns fetched header messages into Emails for one account,
@@ -646,7 +692,7 @@ type headerFilter struct {
 }
 
 func newHeaderFilter(c *imapclient.Client, account *config.Account, mailbox string) *headerFilter {
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
+	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		sentMailbox = getSentMailbox(account)
 	}
@@ -667,8 +713,13 @@ func (f *headerFilter) fetchOptions() *imap.FetchOptions {
 	}
 }
 
-// build returns the emails kept for the account and the UIDs left out.
+// build returns the emails kept for the account and the UIDs left out. Mail
+// another program flagged \Deleted is in neither: once the flag is gone, the
+// next sync must take it for new.
 func (f *headerFilter) build(msgs []*imapclient.FetchMessageBuffer) (kept []Email, skipped []uint32) {
+	msgs = slices.DeleteFunc(msgs, func(msg *imapclient.FetchMessageBuffer) bool {
+		return slices.Contains(msg.Flags, imap.FlagDeleted)
+	})
 	kept = filterAndBuildBatchEmails(msgs, f.fetchEmail, f.account, f.isSentMailbox, f.section)
 	keptUIDs := make(map[uint32]struct{}, len(kept))
 	for _, e := range kept {
@@ -684,13 +735,13 @@ func (f *headerFilter) build(msgs []*imapclient.FetchMessageBuffer) (kept []Emai
 
 // fetchSelectedEmails fetches headers of the selected mailbox newest first,
 // in chunks. It also returns the UIDs fetched but left out by the filter.
-func fetchSelectedEmails(c **imapclient.Client, account *config.Account, mailbox string, numMessages, limit, offset uint32) ([]Email, []uint32, error) {
+func fetchSelectedEmails(c *imapConn, account *config.Account, mailbox string, numMessages, limit, offset uint32) ([]Email, []uint32, error) {
 	if numMessages == 0 || numMessages <= offset {
 		return []Email{}, nil, nil
 	}
 
 	cursor := numMessages - offset
-	filter := newHeaderFilter(*c, account, mailbox)
+	filter := newHeaderFilter(c.Client, account, mailbox)
 	chunkSize := determineChunkSize(limit)
 	fetchAll := limit == 0
 
@@ -705,7 +756,7 @@ func fetchSelectedEmails(c **imapclient.Client, account *config.Account, mailbox
 		var seqset imap.SeqSet
 		seqset.AddRange(from, cursor)
 
-		batchMsgs, err := fetchEnvelopes(c, account, mailbox, seqset, filter.fetchOptions())
+		batchMsgs, err := fetchEnvelopes(c, mailbox, seqset, filter.fetchOptions())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -760,7 +811,7 @@ func filterAndBuildBatchEmails(batchMsgs []*imapclient.FetchMessageBuffer, fetch
 			From:       fromAddr,
 			To:         toAddrList,
 			ReplyTo:    replyToAddrList,
-			Subject:    decodeHeader(msg.Envelope.Subject),
+			Subject:    envelopeText(msg.Envelope.Subject),
 			Date:       msg.Envelope.Date,
 			IsRead:     hasSeenFlag(msg.Flags),
 			MessageID:  msg.Envelope.MessageID,
@@ -772,25 +823,37 @@ func filterAndBuildBatchEmails(batchMsgs []*imapclient.FetchMessageBuffer, fetch
 	return batchEmails
 }
 
+// messageMatchesAccount reports whether the account lists the message. It
+// lists its whole mailbox, as the headers of mail to a list, to an alias or in
+// Bcc need not name its address. Accounts that share a mailbox each list the
+// mail for their own address, and the first one also what is for none of them.
 func messageMatchesAccount(msg *imapclient.FetchMessageBuffer, toAddrList []string, fetchEmail string, account *config.Account, isSentMailbox bool, deliveryHeaderSection *imap.FetchItemBodySection) bool {
-	switch {
-	case account.CatchAll:
+	if account.CatchAll || account.SharesMailbox == "" {
 		return true
-	case isSentMailbox:
-		var senderEmail string
-		if len(msg.Envelope.From) > 0 {
-			senderEmail = msg.Envelope.From[0].Addr()
+	}
+	isFor := func(address string) bool {
+		if isSentMailbox {
+			return len(msg.Envelope.From) > 0 && addressMatches(msg.Envelope.From[0].Addr(), address, account)
 		}
-		return addressMatches(senderEmail, fetchEmail, account)
-	default:
 		for _, r := range toAddrList {
-			if addressMatches(r, fetchEmail, account) {
+			if addressMatches(r, address, account) {
 				return true
 			}
 		}
-		headerData := msg.FindBodySection(deliveryHeaderSection)
-		return deliveryHeadersMatch(headerData, fetchEmail, account)
+		return deliveryHeadersMatch(msg.FindBodySection(deliveryHeaderSection), address, account)
 	}
+	if isFor(fetchEmail) || isSentMailbox && isFor(strings.ToLower(account.GetSendAsEmail())) {
+		return true
+	}
+	if !account.ListsRest {
+		return false
+	}
+	for other := range strings.SplitSeq(strings.ToLower(account.SharesMailbox), ",") {
+		if isFor(strings.TrimSpace(other)) {
+			return false
+		}
+	}
+	return true
 }
 
 func FetchMailboxEmails(account *config.Account, mailbox string, limit, offset uint32) ([]Email, error) {
@@ -810,10 +873,15 @@ func FetchMailboxEmails(account *config.Account, mailbox string, limit, offset u
 	return fetchIMAPEmails(account, mailbox, limit, offset)
 }
 
+// errTextNotSent is returned when the server lists a text for an email but
+// does not send it.
+var errTextNotSent = errors.New("the server did not send the text of this email")
+
 // FetchEmailBodyFromMailbox returns the chosen body, its MIME type
 // (mimeTextHTML or mimeTextPlain; empty if it could not be resolved), the
 // parsed attachments, and any error. The MIME type lets the renderer
-// skip the markdown→HTML pre-pass for already-HTML bodies.
+// skip the markdown→HTML pre-pass for already-HTML bodies. A body that is
+// empty without an error means that the email has no text.
 //
 // Message parsing runs on untrusted input, so a panic anywhere below
 // (MIME, S/MIME, PGP decoders) is converted into an error instead of
@@ -825,10 +893,20 @@ func FetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			err = fmt.Errorf("could not parse message %d: %v", uid, r)
 		}
 	}()
-	return fetchEmailBodyFromMailbox(account, mailbox, uid)
+	// An email without a text is not suspicious, but one whose text is listed
+	// and does not come is: the server may send it when asked again.
+	for range 3 {
+		body, mimeType, atts, err = fetchEmailBodyFromMailbox(account, mailbox, uid, false)
+		if !errors.Is(err, errTextNotSent) {
+			break
+		}
+	}
+	return body, mimeType, atts, err
 }
 
-func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32) (string, string, []Attachment, error) { //nolint:gocyclo
+// fetchEmailBodyFromMailbox returns ErrNotPrefetched if prefetch is set and
+// canPrefetch leaves the email out.
+func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint32, prefetch bool) (string, string, []Attachment, error) { //nolint:gocyclo
 	if hasBackendProvider(account) {
 		p, err := newBackendProvider(account)
 		if err != nil {
@@ -842,60 +920,71 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		return body, mimeType, backendAttachmentsToFetcher(atts), nil
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return "", "", nil, err
 	}
 	defer c.Close() //nolint:errcheck
 
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return "", "", nil, err
-	}
-
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 
-	fetchWholeMessage := func() ([]byte, error) {
-		wholeSection := &imap.FetchItemBodySection{Peek: true}
-		fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
-			BodySection: []*imap.FetchItemBodySection{wholeSection},
-		})
-		msgs, err := fetchCmd.Collect()
-		if err != nil {
-			return nil, err
+	// fetched holds parts as they were sent, by their ID. The empty ID stands
+	// for the whole message.
+	fetched := make(map[string][]byte)
+	fetchParts := func(partIDs ...string) error {
+		sections := make([]*imap.FetchItemBodySection, len(partIDs))
+		for i, partID := range partIDs {
+			sections[i] = &imap.FetchItemBodySection{Part: parsePartID(partID), Peek: true}
 		}
-		if len(msgs) > 0 {
-			if data := msgs[0].FindBodySection(wholeSection); data != nil {
-				return data, nil
+		msgs, err := c.Fetch(uidSet, &imap.FetchOptions{BodySection: sections}).Collect()
+		if err != nil || len(msgs) == 0 {
+			return err
+		}
+		for i, partID := range partIDs {
+			if data := msgs[0].FindBodySection(sections[i]); data != nil {
+				fetched[partID] = data
 			}
 		}
-		return nil, fmt.Errorf("could not fetch whole message")
+		return nil
+	}
+
+	// fetchPart returns a part as it was sent, or nil if the server left it out.
+	fetchPart := func(partID string) ([]byte, error) {
+		if _, ok := fetched[partID]; !ok {
+			if err := fetchParts(partID); err != nil {
+				return nil, err
+			}
+		}
+		return fetched[partID], nil
+	}
+
+	// fetchAhead fetches parts together. If the server refuses that or leaves
+	// some out, fetchPart gets them one by one.
+	fetchAhead := func(partIDs []string) {
+		for ids := range slices.Chunk(partIDs, maxPartsPerFetch) {
+			if err := fetchParts(ids...); err != nil {
+				loglevel.Debugf("fetcher: fetching %d parts together: %v", len(ids), err)
+			}
+		}
+	}
+
+	fetchWholeMessage := func() ([]byte, error) {
+		raw, err := fetchPart("")
+		if err == nil && raw == nil {
+			err = errors.New("could not fetch whole message")
+		}
+		return raw, err
 	}
 
 	fetchInlinePart := func(partID, encoding string) ([]byte, error) {
-		part := parsePartID(partID)
-		section := &imap.FetchItemBodySection{
-			Part: part,
-			Peek: true,
-		}
-
-		fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
-			BodySection: []*imap.FetchItemBodySection{section},
-		})
-		msgs, err := fetchCmd.Collect()
+		rawBytes, err := fetchPart(partID)
 		if err != nil {
 			return nil, err
 		}
-
-		if len(msgs) == 0 {
-			return nil, fmt.Errorf("could not fetch inline part %s", partID)
-		}
-
-		rawBytes := msgs[0].FindBodySection(section)
 		if rawBytes == nil {
 			return nil, fmt.Errorf("could not get inline part body %s", partID)
 		}
-
-		return decodeAttachmentData(rawBytes, encoding)
+		return backend.DecodePart(rawBytes, encoding), nil
 	}
 
 	// The sender comes from the From header, not ENVELOPE: iCloud can send
@@ -911,12 +1000,16 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	})
 	bsMsgs, err := fetchCmd.Collect()
 	if err != nil {
+		if prefetch {
+			return "", "", nil, err // the raw message can be large, or signed
+		}
+		c.Close() //nolint:errcheck,gosec // the raw fetch waits for a place of its own
 		rawBytes, rawErr := FetchRawMessageFromMailbox(account, mailbox, uid)
 		if rawErr != nil {
 			return "", "", nil, fmt.Errorf("body structure fetch failed: %w; raw fetch also failed: %w", err, rawErr)
 		}
-		body, mimeType := parseRawMessage(rawBytes)
-		return body, mimeType, nil, nil
+		body, mimeType, atts := readRawMessage(rawBytes)
+		return body, mimeType, atts, nil
 	}
 
 	if len(bsMsgs) == 0 || bsMsgs[0].BodyStructure == nil {
@@ -924,14 +1017,16 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	}
 
 	msg := bsMsgs[0]
+	if prefetch && !canPrefetch(msg.BodyStructure) {
+		c.keep()
+		return "", "", nil, ErrNotPrefetched
+	}
 
 	var senderEmail string
 	if from := envelopeFromHeader(msg.FindBodySection(fromSection)).From; len(from) > 0 {
 		senderEmail = from[0].Addr()
 	}
 
-	var plainPartID, plainPartEncoding string
-	var htmlPartID, htmlPartEncoding string
 	var attachments []Attachment
 	var extractedBody string // Used if we intercept and decrypt a payload
 	// MIME type of extractedBody. Set alongside every assignment to extractedBody
@@ -956,66 +1051,40 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 	if isDigest {
 		if raw, err := fetchWholeMessage(); err == nil {
 			if body, atts, ok := parseDigest(raw); ok {
+				c.keep()
 				return body, mimeTextPlain, atts, nil
 			}
 		}
 		loglevel.Debugf("fetcher: multipart/digest detected but parseDigest found no messages; falling back")
 	}
 
-	var checkPart func(part *imap.BodyStructureSinglePart, partID string) //nolint:staticcheck
-	checkPart = func(part *imap.BodyStructureSinglePart, partID string) {
-		// Check for text content (prefer html over plain)
-		if strings.EqualFold(part.Type, "text") {
-			sub := strings.ToLower(part.Subtype)
-			switch sub {
-			case "html":
-				if htmlPartID == "" {
-					htmlPartID = partID
-					htmlPartEncoding = part.Encoding
-				}
-			case "plain":
-				if plainPartID == "" {
-					plainPartID = partID
-					plainPartEncoding = part.Encoding
-				}
-			}
-		}
+	parts := backend.Parts(msg.BodyStructure)
+	hasText := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.Text })
+	isPGPMessage := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.MIMEType == "application/pgp-encrypted" })
 
-		// Check for attachments using multiple methods
-		filename := part.Filename()
-		// Fallback: check Params (for name parameter)
-		if filename == "" {
-			if fn, ok := part.Params["name"]; ok && fn != "" {
-				filename = fn
-			}
+	fetchAhead(partsToOpen(parts))
+	body, bodyMIMEType, bodyErr := backend.Text(parts, func(p backend.Part) ([]byte, error) {
+		data, err := fetchPart(p.ID)
+		if err == nil && len(data) == 0 && p.Size > 0 {
+			err = errTextNotSent // the email would look as if it had no text
 		}
-		// Fallback: check Params for filename
-		if filename == "" {
-			if fn, ok := part.Params["filename"]; ok && fn != "" {
-				filename = fn
-			}
+		return data, err
+	})
+	shown := backend.ShownParts(parts, body)
+	var images []string
+	for _, p := range parts {
+		if _, ok := fetched[p.ID]; !ok && isImage(p) && shown[p.ID] {
+			images = append(images, p.ID)
 		}
+	}
+	fetchAhead(images)
 
-		// Add as attachment if it has a disposition or a filename (and not just plain text).
-		// Allow inline parts without filenames (common for cid images).
-		contentID := strings.Trim(part.ID, "<>")
-		mimeType := part.MediaType()
-		dispValue := ""
-		dispParams := map[string]string{}
-		if part.Disposition() != nil {
-			dispValue = part.Disposition().Value
-			dispParams = part.Disposition().Params
-		}
-		_ = dispParams // used below in attachment fallback checks
-		isCID := contentID != ""
-		isInline := strings.EqualFold(dispValue, "inline") || isCID
-
-		if filename == "" && isInline && strings.HasPrefix(mimeType, "image/") {
-			filename = "inline"
-		}
+	checkPart := func(part backend.Part) {
+		partID, filename, mimeType, contentID := part.ID, part.Filename, part.MIMEType, part.ContentID
+		isInline := part.Disposition == "inline" || shown[partID]
 
 		// === S/MIME ENCRYPTION AND OPAQUE VERIFICATION ===
-		if filename == "smime.p7m" || mimeType == "application/pkcs7-mime" {
+		if isSMIMEMessage(part) {
 			data, err := fetchInlinePart(partID, part.Encoding)
 			if err != nil && partID == "1" {
 				// Fallback for single-part messages where PEEK[1] fails
@@ -1025,7 +1094,6 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			if err != nil {
 				extractedBody = fmt.Sprintf("**S/MIME Error:** Failed to fetch encrypted part from IMAP server: %v\n", err)
 				extractedBodyMIMEType = mimeTextPlain
-				htmlPartID = partExtracted
 			} else {
 				// parseSMIMEPayload also retries with a manual base64 decode for
 				// servers that drop the transfer-encoding header, and never panics
@@ -1035,7 +1103,6 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				if parseErr != nil {
 					extractedBody = fmt.Sprintf("**S/MIME Error:** Failed to parse PKCS7 payload: %v\n", parseErr)
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				} else {
 					var innerBytes []byte
 					isEncrypted, isOpaqueSigned, smimeTrusted := false, false, false
@@ -1073,6 +1140,12 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 									if err == nil {
 										innerBytes = dec
 										isEncrypted = true
+										// Outlook signs a message before it encrypts it.
+										if inner := backend.ParseMessage(dec); len(inner) == 1 && isSMIMEMessage(inner[0]) {
+											if signed, _, err := parseSMIMEPayload(inner[0].Content()); err == nil {
+												p7 = signed
+											}
+										}
 									} else {
 										decryptionErr = fmt.Sprintf("PKCS7 Decrypt failed: %v", err)
 									}
@@ -1085,8 +1158,8 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 						decryptionErr = "S/MIME Cert or Key path is missing in settings."
 					}
 
-					// 2. If not encrypted, check if it's an opaque signature
-					if !isEncrypted && len(p7.Signers) > 0 {
+					// 2. Check if it's an opaque signature
+					if len(p7.Signers) > 0 {
 						isOpaqueSigned = true
 						innerBytes = p7.Content
 						decryptionErr = "" // Clear encryption error because it wasn't encrypted to begin with
@@ -1101,48 +1174,11 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 
 					// 3. Parse Inner MIME payload
 					if len(innerBytes) > 0 {
-						mr, err := mail.CreateReader(bytes.NewReader(innerBytes))
-						if err == nil {
-							for {
-								p, err := mr.NextPart()
-								if err != nil {
-									break
-								}
-								cType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-								disp, dParams, _ := mime.ParseMediaType(p.Header.Get("Content-Disposition"))
-								b, readErr := io.ReadAll(p.Body) // Auto-decodes quoted-printable/base64
-								if readErr != nil {
-									log.Printf("fetcher: reading inner MIME part body: %v", readErr)
-									continue
-								}
-
-								if disp == "attachment" || disp == "inline" || (!strings.HasPrefix(cType, "multipart/") && cType != mimeTextPlain && cType != mimeTextHTML) {
-									fn := dParams["filename"]
-									if fn == "" {
-										_, cp, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-										fn = cp["name"]
-									}
-									attachments = append(attachments, Attachment{
-										Filename: fn, Data: b, MIMEType: cType, Inline: disp == "inline",
-									})
-								} else {
-									if cType == mimeTextHTML {
-										extractedBody = string(b)
-										extractedBodyMIMEType = mimeTextHTML
-										htmlPartID = partExtracted // Skip IMAP fetch
-									} else if cType == mimeTextPlain && extractedBody == "" {
-										extractedBody = string(b)
-										extractedBodyMIMEType = mimeTextPlain
-										plainPartID = partExtracted
-									}
-								}
-							}
-						} else {
-							extractedBody = fmt.Sprintf("**S/MIME Error:** Failed to read inner decrypted MIME: %v\n\n```\n%s\n```", err, string(innerBytes))
-							extractedBodyMIMEType = mimeTextPlain
-							htmlPartID = partExtracted
+						body, bodyMIMEType, atts := readRawMessage(innerBytes)
+						if extractedBody == "" {
+							extractedBody, extractedBodyMIMEType = body, bodyMIMEType
 						}
-
+						attachments = append(attachments, atts...)
 						attachments = append(attachments, Attachment{
 							Filename:         "smime-status.internal",
 							IsSMIMESignature: isOpaqueSigned,
@@ -1153,13 +1189,12 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 					}
 					extractedBody = fmt.Sprintf("**S/MIME Decryption Failed:** %s\n", decryptionErr)
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				}
 			}
 		}
 
 		// === S/MIME DETACHED SIGNATURE VERIFICATION ===
-		if filename == "smime.p7s" || mimeType == "application/pkcs7-signature" {
+		if isSMIMESignature(part) {
 			att := Attachment{
 				Filename:         filename,
 				PartID:           partID,
@@ -1232,16 +1267,7 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		// PGP encrypted messages have two parts: version info and encrypted data.
 		// We handle decryption when we find the encrypted data part (application/octet-stream).
 		// Skip the version info part (application/pgp-encrypted) and continue processing.
-
-		// Detect encrypted data part of PGP message.
-		// Match: filename ends with .asc, OR anonymous application/octet-stream (RFC 3156
-		// encrypted data part has no filename). The previous "7bit" encoding check was
-		// dropped because IMAP servers return "7BIT" (uppercase) while the default for
-		// nil encoding in go-imap is "7bit" (lowercase) — the mismatch silently blocked
-		// all decryption attempts.
-		isPossiblePGPData := strings.Contains(strings.ToLower(filename), ".asc") ||
-			(mimeType == "application/octet-stream" && filename == "")
-		if isPossiblePGPData {
+		if isPossiblePGPData(part) {
 			// This might be PGP encrypted data
 			loglevel.Debugf("pgp: fetching part %s (encoding=%s, mime=%s)", partID, part.Encoding, mimeType)
 			data, err := fetchInlinePart(partID, part.Encoding)
@@ -1252,68 +1278,36 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				decrypted, decErr := decryptPGPMessage(data, account)
 				loglevel.Debugf("pgp: decryptPGPMessage returned len=%d decErr=%v", len(decrypted), decErr)
 				switch {
+				case hasText && !isPGPMessage && !hasContentType(decrypted):
+					// An encrypted file, so the text stays and the file is listed
 				case decErr == nil:
-					// Parse the decrypted MIME content.
-					// mail.CreateReader can return (reader, non-nil-error) for
-					// unknown charsets — accept the reader in that case too.
-					mr, parseErr := mail.CreateReader(bytes.NewReader(decrypted))
-					if mr != nil && (parseErr == nil || message.IsUnknownCharset(parseErr)) {
-						for {
-							p, err := mr.NextPart()
-							if errors.Is(err, io.EOF) {
-								break
-							}
-							if err != nil && !message.IsUnknownCharset(err) {
-								break
-							}
-							if p == nil {
-								continue
-							}
-
-							if h, ok := p.Header.(*mail.InlineHeader); ok {
-								ct, _, _ := h.ContentType()
-								if strings.HasPrefix(ct, mimeTextHTML) {
-									body, _ := io.ReadAll(p.Body)
-									extractedBody = string(body)
-									extractedBodyMIMEType = mimeTextHTML
-									htmlPartID = "decrypted"
-								} else if strings.HasPrefix(ct, mimeTextPlain) && extractedBody == "" {
-									body, _ := io.ReadAll(p.Body)
-									extractedBody = string(body)
-									extractedBodyMIMEType = mimeTextPlain
-									plainPartID = "decrypted"
-								}
-							}
-						}
+					body, bodyMIMEType, atts := readRawMessage(decrypted)
+					if body == "" && len(atts) == 0 {
+						body, bodyMIMEType = strings.TrimSpace(string(decrypted)), mimeTextPlain
 					}
-
-					// Fallback: if MIME parsing failed or yielded no body, treat
-					// the raw decrypted bytes as plain text.
 					if extractedBody == "" {
-						extractedBody = strings.TrimSpace(string(decrypted))
-						extractedBodyMIMEType = mimeTextPlain
-						plainPartID = "decrypted"
+						extractedBody, extractedBodyMIMEType = body, bodyMIMEType
 					}
-
+					attachments = append(attachments, atts...)
 					attachments = append(attachments, Attachment{
 						Filename:       "pgp-status.internal",
 						IsPGPEncrypted: true,
 						PGPVerified:    true,
 					})
+					return // What was inside is listed instead
 				case !errors.Is(decErr, errPGPKeyNotConfigured):
 					extractedBody = fmt.Sprintf("**PGP Decryption Failed:** %s\n", decErr)
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				default:
 					extractedBody = "**PGP Encrypted:** Key not configured\n"
 					extractedBodyMIMEType = mimeTextPlain
-					htmlPartID = partExtracted
 				}
+				part.Filename = cmp.Or(filename, "encrypted.asc")
 			}
 		}
 
 		// === PGP DETACHED SIGNATURE VERIFICATION ===
-		if filename == "signature.asc" || mimeType == "application/pgp-signature" { //nolint:gocritic
+		if isPGPSignature(part) { //nolint:gocritic
 			att := Attachment{
 				Filename:       filename,
 				PartID:         partID,
@@ -1363,10 +1357,10 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				}
 			}
 			attachments = append(attachments, att)
-		} else if mimeType == "text/calendar" || strings.HasSuffix(strings.ToLower(filename), ".ics") {
+		} else if isCalendarInvite(part) {
 			// === CALENDAR INVITE DETECTION ===
 			att := Attachment{
-				Filename:         filename,
+				Filename:         part.Name(),
 				PartID:           partID,
 				Encoding:         part.Encoding,
 				MIMEType:         mimeType,
@@ -1379,16 +1373,17 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 				// Parse will be done lazily in calendar package when needed
 			}
 			attachments = append(attachments, att)
-		} else if (filename != "" || isCID) && (strings.EqualFold(dispValue, "attachment") || isInline || !strings.EqualFold(part.Type, "text")) {
+		} else if part.Attachment {
 			att := Attachment{
-				Filename:  filename,
+				Filename:  part.Name(),
 				PartID:    partID,
 				Encoding:  part.Encoding, // Store encoding for proper decoding
 				MIMEType:  mimeType,
 				ContentID: contentID,
 				Inline:    isInline,
 			}
-			if att.Inline && strings.HasPrefix(att.MIMEType, "image/") {
+			// Other images are only fetched on demand, like any file.
+			if isImage(part) && (fetched[partID] != nil || shown[partID]) {
 				if data, err := fetchInlinePart(partID, part.Encoding); err == nil {
 					att.Data = data
 				}
@@ -1397,35 +1392,18 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 		}
 	}
 
-	// Walk the body structure tree
-	msg.BodyStructure.Walk(func(path []int, part imap.BodyStructure) bool {
-		if sp, ok := part.(*imap.BodyStructureSinglePart); ok {
-			partID := formatPartPath(path)
-			checkPart(sp, partID)
-		}
-		return true
-	})
+	for _, part := range parts {
+		checkPart(part)
+	}
 
 	// If we hijacked and decrypted the body, return it immediately
-	if extractedBody != "" {
+	if extractedBodyMIMEType != "" {
+		c.keep()
 		return extractedBody, extractedBodyMIMEType, attachments, nil
 	}
 
-	var body string
-	var bodyMIMEType string
-	textPartID := ""
-	textPartEncoding := ""
-	if htmlPartID != "" {
-		textPartID = htmlPartID
-		textPartEncoding = htmlPartEncoding
-		bodyMIMEType = mimeTextHTML
-	} else if plainPartID != "" {
-		textPartID = plainPartID
-		textPartEncoding = plainPartEncoding
-		bodyMIMEType = mimeTextPlain
-	}
 	if os.Getenv("DEBUG_KITTY_IMAGES") != "" {
-		msg := fmt.Sprintf("[kitty-img] body selection html=%s plain=%s chosen=%s\n", htmlPartID, plainPartID, textPartID)
+		msg := fmt.Sprintf("[kitty-img] body selection %+v\n", parts)
 		log.Print(msg)
 		if path := os.Getenv("DEBUG_KITTY_LOG"); path != "" {
 			// Use a closure with defer so a panic between open and
@@ -1440,34 +1418,69 @@ func fetchEmailBodyFromMailbox(account *config.Account, mailbox string, uid uint
 			}()
 		}
 	}
-	if textPartID != "" {
-		part := parsePartID(textPartID)
-		section := &imap.FetchItemBodySection{
-			Part: part,
-			Peek: true,
-		}
-
-		fetchCmd := c.Fetch(uidSet, &imap.FetchOptions{
-			BodySection: []*imap.FetchItemBodySection{section},
-		})
-		msgs, err := fetchCmd.Collect()
-		if err != nil {
-			return "", "", nil, err
-		}
-
-		if len(msgs) > 0 {
-			if buf := msgs[0].FindBodySection(section); buf != nil {
-				// Use the encoding from BodyStructure to decode
-				if decoded, err := decodeAttachmentData(buf, textPartEncoding); err == nil {
-					body = string(decoded)
-				} else {
-					body = string(buf)
-				}
-			}
-		}
+	if bodyErr != nil {
+		return "", "", nil, bodyErr
 	}
 
+	c.keep()
 	return body, bodyMIMEType, attachments, nil
+}
+
+const (
+	// maxPartsPerFetch keeps a FETCH below the 1000 bytes that RFC 2683
+	// recommends for a command.
+	maxPartsPerFetch = 50
+	// maxImagesAhead limits, in encoded bytes, the images that are fetched
+	// before it is known whether the text shows them.
+	maxImagesAhead = 1 << 20
+)
+
+// partsToOpen returns the IDs of the parts to fetch for opening a message.
+// Files that are only offered for download are not among them.
+func partsToOpen(parts []backend.Part) []string {
+	var ids []string
+	isHTML := slices.ContainsFunc(parts, func(p backend.Part) bool { return p.Text && p.MIMEType == mimeTextHTML })
+	isSigned := false
+	imagesLeft := uint32(maxImagesAhead)
+	for _, p := range parts {
+		switch {
+		case isSMIMESignature(p), isPGPSignature(p):
+			isSigned = true
+		case p.Text, isSMIMEMessage(p), isPossiblePGPData(p), isCalendarInvite(p):
+		case isHTML && isImage(p) && p.ContentID != "" && p.Disposition != "attachment" && p.Size <= imagesLeft:
+			imagesLeft -= p.Size
+		default:
+			continue
+		}
+		ids = append(ids, p.ID)
+	}
+	if isSigned {
+		ids = append(ids, "") // the whole message, to check the signature
+	}
+	return ids
+}
+
+// isPossiblePGPData detects the encrypted data part of a PGP message.
+// Match: filename ends with .asc, OR anonymous application/octet-stream (RFC 3156
+// encrypted data part has no filename). The previous "7bit" encoding check was
+// dropped because IMAP servers return "7BIT" (uppercase) while the default for
+// nil encoding in go-imap is "7bit" (lowercase) — the mismatch silently blocked
+// all decryption attempts.
+func isPossiblePGPData(p backend.Part) bool {
+	return p.MIMEType != "application/pgp-keys" && // an attached public key
+		(strings.Contains(strings.ToLower(p.Filename), ".asc") || p.MIMEType == "application/octet-stream" && p.Filename == "")
+}
+
+func isPGPSignature(p backend.Part) bool {
+	return p.Filename == "signature.asc" || p.MIMEType == "application/pgp-signature"
+}
+
+func isCalendarInvite(p backend.Part) bool {
+	return p.MIMEType == "text/calendar" || strings.HasSuffix(strings.ToLower(p.Filename), ".ics")
+}
+
+func isImage(p backend.Part) bool {
+	return strings.HasPrefix(p.MIMEType, "image/")
 }
 
 func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uint32, partID string, encoding string) ([]byte, error) {
@@ -1479,16 +1492,15 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 		defer p.Close() //nolint:errcheck
 		return p.FetchAttachment(context.Background(), mailbox, uid, partID, encoding)
 	}
+	if partID == "" {
+		return nil, errors.New("attachment has no part ID") // that would fetch the whole message
+	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return nil, err
-	}
 
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 	part := parsePartID(partID)
@@ -1504,6 +1516,7 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 	if err != nil {
 		return nil, err
 	}
+	c.keep()
 
 	if len(msgs) == 0 {
 		return nil, fmt.Errorf("could not fetch attachment")
@@ -1514,69 +1527,56 @@ func FetchAttachmentFromMailbox(account *config.Account, mailbox string, uid uin
 		return nil, fmt.Errorf("could not get attachment body")
 	}
 
-	decoded, err := decodeAttachmentData(rawBytes, encoding)
-	if err != nil {
-		return rawBytes, nil
-	}
-	return decoded, nil
-}
-
-// accountSlots holds one single-slot channel per account, the lock withIMAP
-// takes. A channel rather than a mutex so waiting can be cut short by ctx.
-var accountSlots = struct {
-	sync.Mutex
-	slots map[string]chan struct{}
-}{slots: map[string]chan struct{}{}}
-
-func accountSlot(account *config.Account) chan struct{} {
-	key := accountKey(account)
-	accountSlots.Lock()
-	defer accountSlots.Unlock()
-	slot, ok := accountSlots.slots[key]
-	if !ok {
-		slot = make(chan struct{}, 1)
-		accountSlots.slots[key] = slot
-	}
-	return slot
+	return backend.DecodePart(rawBytes, encoding), nil
 }
 
 // accountKey identifies an account's server and login, so it changes when
-// either does.
+// either does. Accounts with several addresses of one mailbox have the same.
 func accountKey(account *config.Account) string {
-	return strings.Join([]string{account.ID, account.GetIMAPServer(), strconv.Itoa(account.GetIMAPPort()), account.Email}, "\x00")
+	return strings.Join([]string{account.GetIMAPServer(), strconv.Itoa(account.GetIMAPPort()), account.Email}, "\x00")
 }
 
-// withIMAP connects and runs fn on the connection. The connection is closed
-// when ctx is done, so a server that stops answering cannot block fn past the
-// deadline; the error then wraps ctx.Err().
+// actionTimeout limits one action on the server; tests shorten it.
+var actionTimeout = time.Minute
+
+// withIMAP runs fn on a connection with mailbox selected. The connection is
+// closed when ctx is done or after actionTimeout, so a server that stops
+// answering cannot block fn; the error then wraps that of the context.
 //
 // Actions of one account run one at a time, so they cannot use up the
-// server's per-account connection limit. An action waiting its turn gives up
-// when ctx is done. fn must not call withIMAP for the same account.
-func withIMAP(ctx context.Context, account *config.Account, fn func(c *imapclient.Client) error) error {
+// server's per-account connection limit. The time an action waits for its
+// turn is not part of its actionTimeout, or the last of many quick deletes
+// would fail before it started; it only gives up when ctx is done. fn must
+// not start another operation of the same account.
+func withIMAP(ctx context.Context, account *config.Account, mailbox string, fn func(c *imapclient.Client) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	slot := accountSlot(account)
+	c := newIMAPConn(account)
 	select {
-	case slot <- struct{}{}:
-		defer func() { <-slot }()
+	case c.pool.actions <- struct{}{}:
+		c.place = c.pool.actions
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	c, err := connectContext(ctx, account)
-	if err != nil {
+	defer c.Close() //nolint:errcheck
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	if _, err := c.open(ctx, mailbox, nil); err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { c.Close() }) //nolint:errcheck,gosec
-	defer c.Close()                                      //nolint:errcheck
+	client := c.Client
+	stop := context.AfterFunc(ctx, func() { client.Close() }) //nolint:errcheck,gosec
 	defer stop()
 
-	if err := fn(c); err != nil {
+	if err := fn(client); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
 			return fmt.Errorf("%w: %w", ctxErr, err)
 		}
 		return err
+	}
+	if stop() {
+		c.keep()
 	}
 	return nil
 }
@@ -1591,10 +1591,7 @@ func moveEmail(ctx context.Context, account *config.Account, uid uint32, sourceM
 		return p.MoveEmail(ctx, uid, sourceMailbox, destMailbox)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(sourceMailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, sourceMailbox, func(c *imapclient.Client) error {
 		return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), destMailbox)
 	})
 }
@@ -1630,10 +1627,7 @@ func setSeen(ctx context.Context, account *config.Account, mailbox string, uids 
 	if seen {
 		op = imap.StoreFlagsAdd
 	}
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return c.Store(uidsToUIDSet(uids), &imap.StoreFlags{
 			Op:     op,
 			Silent: true,
@@ -1642,54 +1636,46 @@ func setSeen(ctx context.Context, account *config.Account, mailbox string, uids 
 	})
 }
 
-// trashMailboxName returns the account's trash folder: the \Trash special-use
-// mailbox when the server advertises one, otherwise the provider's default name.
-func trashMailboxName(c *imapclient.Client, account *config.Account) string {
-	return specialMailboxName(c, account, imap.MailboxAttrTrash, getTrashMailbox(account))
-}
-
-// archiveMailboxName returns the account's archive folder: \All for Gmail,
-// otherwise the \Archive special-use mailbox, falling back to the default name
-// when the server advertises none.
-func archiveMailboxName(c *imapclient.Client, account *config.Account) string {
+// archiveAttr returns the attribute of the account's archive folder: \All for
+// Gmail, otherwise \Archive.
+func archiveAttr(account *config.Account) imap.MailboxAttr {
 	if account.ServiceProvider == config.ProviderGmail {
-		return specialMailboxName(c, account, imap.MailboxAttrAll, getArchiveMailbox(account))
+		return imap.MailboxAttrAll
 	}
-	return specialMailboxName(c, account, imap.MailboxAttrArchive, defaultArchiveMailbox)
+	return imap.MailboxAttrArchive
 }
 
-// ponytail: resolved folder names are kept until the process exits, so a
-// folder renamed while Matcha runs is picked up only after a restart.
+// ponytail: folder names are kept until the server says that the folder is
+// gone, so if another folder becomes the trash while the old one still exists,
+// it is used only after a restart.
 var specialMailboxes = struct {
 	sync.Mutex
 	names map[string]string
 }{names: map[string]string{}}
 
-// specialMailboxName resolves the folder carrying attr, asking the server
-// once per account and remembering the answer, fallback included, so each
-// delete or archive does not repeat a full LIST. A failed LIST is not
-// remembered.
-func specialMailboxName(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) string {
+// specialMailboxName is getMailboxByAttr that remembers the folder it found, so
+// each delete or archive does not repeat a full LIST. A guess is not
+// remembered, as the folder may appear later under another name.
+func specialMailboxName(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) (string, error) {
 	key := accountKey(account) + "\x00" + string(attr)
 	specialMailboxes.Lock()
 	name, ok := specialMailboxes.names[key]
 	specialMailboxes.Unlock()
 	if ok {
-		return name
+		return name, nil
 	}
 
-	name, err := getMailboxByAttr(c, attr)
-	switch {
-	case err == nil:
-	case errors.Is(err, errNoMailboxWithAttr):
-		name = fallback
-	default:
-		return fallback
+	name, err := getMailboxByAttr(c, attr, fallback)
+	if err == nil {
+		rememberSpecialMailbox(account, attr, name)
 	}
+	return name, err
+}
+
+func rememberSpecialMailbox(account *config.Account, attr imap.MailboxAttr, name string) {
 	specialMailboxes.Lock()
-	specialMailboxes.names[key] = name
+	specialMailboxes.names[accountKey(account)+"\x00"+string(attr)] = name
 	specialMailboxes.Unlock()
-	return name
 }
 
 // moveUIDSet moves messages to dest. go-imap's own fallback for servers
@@ -1706,6 +1692,46 @@ func moveUIDSet(c *imapclient.Client, uidSet imap.UIDSet, dest string) error {
 		return err
 	}
 	return flagAndExpunge(c, uidSet)
+}
+
+// moveToSpecialMailbox runs move with the account's folder for attr. When the
+// server answers that this folder does not exist, it is created and move runs
+// again.
+func moveToSpecialMailbox(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string, move func(dest string) error) error {
+	dest, lookupErr := specialMailboxName(c, account, attr, fallback)
+	err := move(dest)
+	if isTryCreate(err) {
+		if dest, err = createSpecialMailbox(c, account, attr, fallback); err != nil {
+			return err
+		}
+		return move(dest)
+	}
+	if err == nil && errors.Is(lookupErr, errNoMailboxWithAttr) {
+		rememberSpecialMailbox(account, attr, dest) // it exists, though not listed
+	}
+	return err
+}
+
+func isTryCreate(err error) bool {
+	imapErr, ok := errors.AsType[*imap.Error](err)
+	return ok && imapErr.Code == imap.ResponseCodeTryCreate
+}
+
+// createSpecialMailbox creates the account's folder for attr after the server
+// said that it does not exist, and returns its name. The folder may just have
+// another name than the remembered one by now, so it is looked up again first.
+func createSpecialMailbox(c *imapclient.Client, account *config.Account, attr imap.MailboxAttr, fallback string) (string, error) {
+	name, err := getMailboxByAttr(c, attr, fallback)
+	if errors.Is(err, errNoMailboxWithAttr) {
+		if err := c.Create(name, nil).Wait(); err != nil {
+			return "", fmt.Errorf("could not create the folder %q: %w", name, err)
+		}
+		_ = c.Subscribe(name).Wait() // some programs only show these folders
+	} else if err != nil {
+		return "", err
+	}
+	rememberSpecialMailbox(account, attr, name)
+	return name, nil
 }
 
 // flagAndExpunge permanently removes the messages from the selected mailbox.
@@ -1728,11 +1754,20 @@ func flagAndExpunge(c *imapclient.Client, uidSet imap.UIDSet) error {
 // is not a valid delete and this is how permanent deletion happens there.
 // The caller must have selected the source mailbox.
 func deleteUIDSet(c *imapclient.Client, account *config.Account, mailbox string, uidSet imap.UIDSet) error {
-	trash := trashMailboxName(c, account)
-	if !strings.EqualFold(mailbox, trash) {
-		return moveUIDSet(c, uidSet, trash)
-	}
-	return flagAndExpunge(c, uidSet)
+	return moveToSpecialMailbox(c, account, imap.MailboxAttrTrash, getTrashMailbox(account), func(trash string) error {
+		if !strings.EqualFold(mailbox, trash) {
+			return moveUIDSet(c, uidSet, trash)
+		}
+		return flagAndExpunge(c, uidSet)
+	})
+}
+
+// archiveUIDSet moves messages to the archive folder.
+// The caller must have selected the source mailbox.
+func archiveUIDSet(c *imapclient.Client, account *config.Account, uidSet imap.UIDSet) error {
+	return moveToSpecialMailbox(c, account, archiveAttr(account), getArchiveMailbox(account), func(archive string) error {
+		return moveUIDSet(c, uidSet, archive)
+	})
 }
 
 func DeleteEmailFromMailbox(ctx context.Context, account *config.Account, mailbox string, uid uint32) error {
@@ -1745,10 +1780,7 @@ func DeleteEmailFromMailbox(ctx context.Context, account *config.Account, mailbo
 		return p.DeleteEmail(ctx, mailbox, uid)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return deleteUIDSet(c, account, mailbox, imap.UIDSetNum(imap.UID(uid)))
 	})
 }
@@ -1763,12 +1795,8 @@ func ArchiveEmailFromMailbox(ctx context.Context, account *config.Account, mailb
 		return p.ArchiveEmail(ctx, mailbox, uid)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		archiveMailbox := archiveMailboxName(c, account)
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
-		return moveUIDSet(c, imap.UIDSetNum(imap.UID(uid)), archiveMailbox)
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
+		return archiveUIDSet(c, account, imap.UIDSetNum(imap.UID(uid)))
 	})
 }
 
@@ -1789,10 +1817,7 @@ func DeleteEmailsFromMailbox(ctx context.Context, account *config.Account, mailb
 		return p.DeleteEmails(ctx, mailbox, uids)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
 		return deleteUIDSet(c, account, mailbox, uidsToUIDSet(uids))
 	})
 }
@@ -1812,12 +1837,8 @@ func ArchiveEmailsFromMailbox(ctx context.Context, account *config.Account, mail
 		return p.ArchiveEmails(ctx, mailbox, uids)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		archiveMailbox := archiveMailboxName(c, account)
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-			return err
-		}
-		return moveUIDSet(c, uidsToUIDSet(uids), archiveMailbox)
+	return withIMAP(ctx, account, mailbox, func(c *imapclient.Client) error {
+		return archiveUIDSet(c, account, uidsToUIDSet(uids))
 	})
 }
 
@@ -1836,10 +1857,7 @@ func MoveEmailsToFolder(ctx context.Context, account *config.Account, uids []uin
 		return p.MoveEmails(ctx, uids, sourceFolder, destFolder)
 	}
 
-	return withIMAP(ctx, account, func(c *imapclient.Client) error {
-		if _, err := c.Select(sourceFolder, nil).Wait(); err != nil {
-			return err
-		}
+	return withIMAP(ctx, account, sourceFolder, func(c *imapclient.Client) error {
 		return moveUIDSet(c, uidsToUIDSet(uids), destFolder)
 	})
 }
@@ -1851,15 +1869,9 @@ func FetchEmails(account *config.Account, limit, offset uint32) ([]Email, error)
 }
 
 func FetchSentEmails(account *config.Account, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	sentMailbox, err := lookUpMailbox(account, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
 	}
 
 	return FetchMailboxEmails(account, sentMailbox, limit, offset)
@@ -1870,15 +1882,9 @@ func FetchEmailBody(account *config.Account, uid uint32) (string, string, []Atta
 }
 
 func FetchSentEmailBody(account *config.Account, uid uint32) (string, string, []Attachment, error) {
-	c, err := connect(account)
+	sentMailbox, err := lookUpMailbox(account, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		return "", "", nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
 	}
 
 	return FetchEmailBodyFromMailbox(account, sentMailbox, uid)
@@ -1889,15 +1895,9 @@ func FetchAttachment(account *config.Account, uid uint32, partID string, encodin
 }
 
 func FetchSentAttachment(account *config.Account, uid uint32, partID string, encoding string) ([]byte, error) {
-	c, err := connect(account)
+	sentMailbox, err := lookUpMailbox(account, imap.MailboxAttrSent, getSentMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
 	}
 
 	return FetchAttachmentFromMailbox(account, sentMailbox, uid, partID, encoding)
@@ -1910,15 +1910,25 @@ func AppendToSentMailbox(account *config.Account, rawMsg []byte) error {
 	if hasBackendProvider(account) {
 		return nil
 	}
-	c, err := connect(account)
+	err := appendToSentMailbox(account, rawMsg, specialMailboxName)
+	if isTryCreate(err) {
+		// Over a new connection: go-imap cannot go on with one on which the
+		// server refused a message.
+		err = appendToSentMailbox(account, rawMsg, createSpecialMailbox)
+	}
+	return err
+}
+
+func appendToSentMailbox(account *config.Account, rawMsg []byte, find func(*imapclient.Client, *config.Account, imap.MailboxAttr, string) (string, error)) error {
+	c, _, err := openMailbox(account, "", nil)
 	if err != nil {
 		return err
 	}
 	defer c.Close() //nolint:errcheck
 
-	sentMailbox, err := getMailboxByAttr(c, imap.MailboxAttrSent)
-	if err != nil {
-		sentMailbox = getSentMailbox(account)
+	sentMailbox, err := find(c.Client, account, imap.MailboxAttrSent, getSentMailbox(account))
+	if sentMailbox == "" {
+		return err
 	}
 	appendCmd := c.Append(sentMailbox, int64(len(rawMsg)), &imap.AppendOptions{
 		Flags: []imap.Flag{imap.FlagSeen},
@@ -1930,8 +1940,11 @@ func AppendToSentMailbox(account *config.Account, rawMsg []byte) error {
 	if err := appendCmd.Close(); err != nil {
 		return err
 	}
-	_, err = appendCmd.Wait()
-	return err
+	if _, err := appendCmd.Wait(); err != nil {
+		return err
+	}
+	c.keep()
+	return nil
 }
 
 // getTrashMailbox returns the trash mailbox name for the account
@@ -1962,17 +1975,9 @@ func getArchiveMailbox(account *config.Account) string {
 
 // FetchTrashEmails fetches emails from the trash folder
 func FetchTrashEmails(account *config.Account, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	trashMailbox, err := lookUpMailbox(account, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	// Try to find trash by attribute first
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
-	if err != nil {
-		// Fallback to hardcoded path
-		trashMailbox = getTrashMailbox(account)
 	}
 
 	return FetchMailboxEmails(account, trashMailbox, limit, offset)
@@ -1981,23 +1986,16 @@ func FetchTrashEmails(account *config.Account, limit, offset uint32) ([]Email, e
 // FetchArchiveEmails fetches emails from the archive/all mail folder
 // Archive contains all emails, so we match where user is sender OR recipient
 func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email, error) {
-	c, err := connect(account)
+	archiveMailbox, err := lookUpMailbox(account, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
 
-	// Try to find archive by attribute first (Gmail uses \All)
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
-	if err != nil {
-		// Fallback to hardcoded path
-		archiveMailbox = getArchiveMailbox(account)
-	}
-
-	selectData, err := c.Select(archiveMailbox, nil).Wait()
+	c, selectData, err := openMailbox(account, archiveMailbox, nil)
 	if err != nil {
 		return nil, err
 	}
+	defer c.Close() //nolint:errcheck
 
 	if selectData.NumMessages == 0 {
 		return []Email{}, nil
@@ -2023,7 +2021,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 		Peek:         true,
 	}
 
-	msgs, err := fetchEnvelopes(&c, account, archiveMailbox, seqset, &imap.FetchOptions{
+	msgs, err := fetchEnvelopes(c, archiveMailbox, seqset, &imap.FetchOptions{
 		Envelope:    true,
 		UID:         true,
 		Flags:       true,
@@ -2032,6 +2030,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 	if err != nil {
 		return nil, err
 	}
+	c.keep()
 
 	// Determine which email to filter on: prefer Account.FetchEmail, fallback to Account.Email
 	fetchEmail := strings.ToLower(strings.TrimSpace(account.FetchEmail))
@@ -2041,7 +2040,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 
 	var emails []Email
 	for _, msg := range msgs {
-		if msg.Envelope == nil {
+		if msg.Envelope == nil || slices.Contains(msg.Flags, imap.FlagDeleted) {
 			continue
 		}
 
@@ -2092,7 +2091,7 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 			UID:        uint32(msg.UID),
 			From:       fromAddr,
 			To:         toAddrList,
-			Subject:    decodeHeader(msg.Envelope.Subject),
+			Subject:    envelopeText(msg.Envelope.Subject),
 			Date:       msg.Envelope.Date,
 			IsRead:     hasSeenFlag(msg.Flags),
 			MessageID:  msg.Envelope.MessageID,
@@ -2112,15 +2111,9 @@ func FetchArchiveEmails(account *config.Account, limit, offset uint32) ([]Email,
 
 // FetchTrashEmailBody fetches the body of an email from trash
 func FetchTrashEmailBody(account *config.Account, uid uint32) (string, string, []Attachment, error) {
-	c, err := connect(account)
+	trashMailbox, err := lookUpMailbox(account, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		return "", "", nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
-	if err != nil {
-		trashMailbox = getTrashMailbox(account)
 	}
 
 	return FetchEmailBodyFromMailbox(account, trashMailbox, uid)
@@ -2128,15 +2121,9 @@ func FetchTrashEmailBody(account *config.Account, uid uint32) (string, string, [
 
 // FetchArchiveEmailBody fetches the body of an email from archive
 func FetchArchiveEmailBody(account *config.Account, uid uint32) (string, string, []Attachment, error) {
-	c, err := connect(account)
+	archiveMailbox, err := lookUpMailbox(account, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		return "", "", nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
-	if err != nil {
-		archiveMailbox = getArchiveMailbox(account)
 	}
 
 	return FetchEmailBodyFromMailbox(account, archiveMailbox, uid)
@@ -2144,15 +2131,9 @@ func FetchArchiveEmailBody(account *config.Account, uid uint32) (string, string,
 
 // FetchTrashAttachment fetches an attachment from trash
 func FetchTrashAttachment(account *config.Account, uid uint32, partID string, encoding string) ([]byte, error) {
-	c, err := connect(account)
+	trashMailbox, err := lookUpMailbox(account, imap.MailboxAttrTrash, getTrashMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	trashMailbox, err := getMailboxByAttr(c, imap.MailboxAttrTrash)
-	if err != nil {
-		trashMailbox = getTrashMailbox(account)
 	}
 
 	return FetchAttachmentFromMailbox(account, trashMailbox, uid, partID, encoding)
@@ -2160,15 +2141,9 @@ func FetchTrashAttachment(account *config.Account, uid uint32, partID string, en
 
 // FetchArchiveAttachment fetches an attachment from archive
 func FetchArchiveAttachment(account *config.Account, uid uint32, partID string, encoding string) ([]byte, error) {
-	c, err := connect(account)
+	archiveMailbox, err := lookUpMailbox(account, archiveAttr(account), getArchiveMailbox(account))
 	if err != nil {
 		return nil, err
-	}
-	defer c.Close() //nolint:errcheck
-
-	archiveMailbox, err := getMailboxByAttr(c, imap.MailboxAttrAll)
-	if err != nil {
-		archiveMailbox = getArchiveMailbox(account)
 	}
 
 	return FetchAttachmentFromMailbox(account, archiveMailbox, uid, partID, encoding)
@@ -2189,7 +2164,7 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		return backendFoldersToFetcher(folders), nil
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2214,6 +2189,9 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		data := listCmd.Next()
 		if data == nil {
 			break
+		}
+		if !canOpen(data) {
+			continue
 		}
 		delim := ""
 		if data.Delim != 0 {
@@ -2242,13 +2220,9 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 	}
 
 	// Without LIST-STATUS the LIST reply carries no unseen counts, so issue a
-	// STATUS per mailbox to populate them. Skip \Noselect folders, which can't
-	// be queried with STATUS.
+	// STATUS per mailbox to populate them.
 	if !hasListStatus {
 		for i := range folders {
-			if slices.Contains(folders[i].Attributes, string(imap.MailboxAttrNoSelect)) {
-				continue
-			}
 			status, err := c.Status(folders[i].Name, &imap.StatusOptions{NumUnseen: true}).Wait()
 			if err != nil {
 				// A single failing mailbox shouldn't abort the whole listing;
@@ -2262,10 +2236,35 @@ func FetchFolders(account *config.Account) ([]Folder, error) {
 		}
 	}
 
-	for i := range folders {
-		folders[i].Unread = listedUnread(c, account, folders[i].Name, folders[i].Unread)
+	// These counts include unread mail flagged \Deleted, which is not listed.
+	// ponytail: only INBOX is counted without it, as that takes opening the
+	// folder. Do it for every folder with unread mail if it matters there.
+	inbox := slices.IndexFunc(folders, func(f Folder) bool { return f.Name == "INBOX" })
+	if inbox >= 0 && folders[inbox].Unread > 0 {
+		if unread, err := countUnread(c.Client, "INBOX"); err != nil {
+			loglevel.Debugf("counting unread mail in INBOX failed: %v", err)
+		} else {
+			folders[inbox].Unread = unread
+		}
 	}
+
+	for i := range folders {
+		folders[i].Unread = listedUnread(c.Client, account, folders[i].Name, folders[i].Unread)
+	}
+	c.keep()
 	return folders, nil
+}
+
+// countUnread counts the unread mail of a folder that is not flagged \Deleted.
+func countUnread(c *imapclient.Client, mailbox string) (uint32, error) {
+	if _, err := c.Select(mailbox, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+		return 0, err
+	}
+	unread, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen, imap.FlagDeleted}}, nil).Wait()
+	if err != nil {
+		return 0, err
+	}
+	return uint32(len(unread.AllUIDs())), nil
 }
 
 // MoveEmailToFolder moves an email from one folder to another via IMAP.
@@ -2302,15 +2301,11 @@ func FetchRawMessageFromMailbox(account *config.Account, mailbox string, uid uin
 		return p.FetchRawMessage(context.Background(), mailbox, uid)
 	}
 
-	c, err := connect(account)
+	c, _, err := openMailbox(account, mailbox, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close() //nolint:errcheck
-
-	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
-		return nil, err
-	}
 
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 	wholeSection := &imap.FetchItemBodySection{Peek: true}
@@ -2321,6 +2316,7 @@ func FetchRawMessageFromMailbox(account *config.Account, mailbox string, uid uin
 	if err != nil {
 		return nil, err
 	}
+	c.keep()
 	if len(msgs) > 0 {
 		if data := msgs[0].FindBodySection(wholeSection); data != nil {
 			return data, nil
@@ -2368,7 +2364,7 @@ func parseDigest(raw []byte) (body string, atts []Attachment, ok bool) {
 		if err != nil {
 			break
 		}
-		cType, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		cType, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 
 		// RFC 2046 §5.1.5: parts inside multipart/digest default to message/rfc822
 		// when no Content-Type header is present.
@@ -2384,7 +2380,7 @@ func parseDigest(raw []byte) (body string, atts []Attachment, ok bool) {
 
 		if strings.EqualFold(cType, "text/plain") {
 			if decoded, err := io.ReadAll(p.Body); err == nil {
-				prelude = append(prelude, string(decoded))
+				prelude = append(prelude, charset.Decode(decoded, params["charset"]))
 			}
 		}
 	}
@@ -2411,13 +2407,11 @@ func parseRFC822Part(r io.Reader) (string, []Attachment) {
 	}
 
 	var from, subject, date string
-	if v, err := mr.Header.Subject(); err == nil {
-		subject = v
-	}
+	subject = charset.DecodeHeader(mr.Header.Get("Subject"))
 	if v, err := mr.Header.Date(); err == nil {
 		date = v.Format(time.RFC1123Z)
 	}
-	from = decodeHeader(mr.Header.Get("From"))
+	from = charset.DecodeHeader(mr.Header.Get("From"))
 
 	var body string
 	var htmlBody string
@@ -2433,7 +2427,7 @@ func parseRFC822Part(r io.Reader) (string, []Attachment) {
 		switch {
 		case strings.EqualFold(cType, "text/plain") && body == "":
 			b, _ := io.ReadAll(p.Body)
-			body = string(b)
+			body = charset.Decode(b, cParams["charset"])
 		case strings.EqualFold(cType, "text/html") && htmlBody == "":
 			b, _ := io.ReadAll(p.Body)
 			htmlBody = string(b)
@@ -2447,7 +2441,7 @@ func parseRFC822Part(r io.Reader) (string, []Attachment) {
 			if fn != "" {
 				data, _ := io.ReadAll(p.Body)
 				atts = append(atts, Attachment{
-					Filename: fn,
+					Filename: charset.DecodeHeader(fn),
 					MIMEType: cType,
 					Data:     data,
 				})
@@ -2531,6 +2525,13 @@ func loadPGPKeyring(account *config.Account) openpgp.EntityList {
 	}
 
 	return keyring
+}
+
+// hasContentType reports whether decrypted content is a message with a header,
+// and not only a text or a file.
+func hasContentType(decrypted []byte) bool {
+	header, err := textproto.NewReader(bufio.NewReader(bytes.NewReader(decrypted))).ReadMIMEHeader()
+	return err == nil && header.Get("Content-Type") != ""
 }
 
 // errPGPKeyNotConfigured indicates a PGP provider could not be constructed for

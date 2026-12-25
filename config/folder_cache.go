@@ -1,8 +1,10 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -183,21 +185,20 @@ func folderEmailCacheDir() (string, error) {
 }
 
 // folderEmailCacheFile returns the file path for a folder's email cache.
-// Uses a sanitized folder name to avoid filesystem issues.
 func folderEmailCacheFile(folderName string) (string, error) {
 	dir, err := folderEmailCacheDir()
 	if err != nil {
 		return "", err
 	}
-	// Sanitize folder name for use as filename
-	safe := sanitizeFolderName(folderName)
-	return filepath.Join(dir, safe+".json"), nil
+	return filepath.Join(dir, cacheFileName(folderName)+".json"), nil
 }
 
-func sanitizeFolderName(name string) string {
-	// Replace path separators and other problematic chars
-	replacer := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_")
-	return replacer.Replace(name)
+// cacheFileName returns the name under which data of a folder or an account is
+// cached. It is a hash because two folders must never share a file, but their
+// names may differ only in characters a file name cannot have or, on macOS and
+// Windows, in upper and lower case.
+func cacheFileName(name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
 }
 
 // SaveFolderEmailCache saves emails for a folder to disk.
@@ -243,6 +244,27 @@ func LoadFolderEmailCache(folderName string) ([]CachedEmail, error) {
 		return nil, err
 	}
 	return cache.Emails, nil
+}
+
+// SetFolderEmailsRead marks an account's emails read or unread in a folder's
+// cache.
+func SetFolderEmailsRead(folderName, accountID string, uids []uint32, read bool) error {
+	path, err := folderEmailCacheFile(folderName)
+	if err != nil {
+		return err
+	}
+	defer lockFile(path)()
+	var cache FolderEmailCache
+	found, err := loadJSONForUpdate(path, &cache, true)
+	if err != nil || !found {
+		return err
+	}
+	for i, e := range cache.Emails {
+		if e.AccountID == accountID && slices.Contains(uids, e.UID) {
+			cache.Emails[i].IsRead = read
+		}
+	}
+	return saveFolderEmailCacheLocked(path, folderName, cache.Emails)
 }
 
 func removeAccountFromFolderEmailCaches(accountID string) error {

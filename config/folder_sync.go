@@ -32,7 +32,7 @@ func folderSyncFile(folderName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "folder_sync", sanitizeFolderName(folderName)+".json"), nil
+	return filepath.Join(dir, "folder_sync", cacheFileName(folderName)+".json"), nil
 }
 
 // loadFolderSyncStates reads a folder's sync states. A state that cannot be

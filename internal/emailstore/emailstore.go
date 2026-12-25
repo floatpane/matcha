@@ -149,7 +149,9 @@ func (s *Store) SetFolder(folderName string, emails []fetcher.Email) {
 	for _, e := range emails {
 		s.EmailsByAcct[e.AccountID] = append(s.EmailsByAcct[e.AccountID], e)
 	}
-	s.Emails = FlattenAndSort(s.EmailsByAcct)
+	// Not from EmailsByAcct: emails are mostly sorted already, which is quick.
+	s.Emails = slices.Clone(emails)
+	SortNewestFirst(s.Emails)
 }
 
 func (s *Store) AppendToFolder(folderName string, emails []fetcher.Email) {
@@ -360,19 +362,31 @@ func emailKey(e fetcher.Email) string {
 	return e.AccountID + ":" + strconv.FormatUint(uint64(e.UID), 10)
 }
 
-// NewEmails returns the emails of fetched that are not in previous (matched
-// by account and UID). Use it to fire "email received" plugin hooks only for
-// mail that actually arrived instead of for every email on every refresh.
-func NewEmails(previous, fetched []fetcher.Email) []fetcher.Email {
+// NewEmails returns the emails of fetched that arrived after previous was
+// fetched. Use it to fire "email received" plugin hooks only for those instead
+// of for every email on every refresh.
+//
+// Not every unknown email is a new one. The UIDs of an IMAP account only grow,
+// so one below the highest known was left out before, as the account's
+// settings said. An account with no emails in previous may be listed for the
+// first time: then only those of the last day count.
+func NewEmails(previous, fetched []fetcher.Email, isIMAP func(accountID string) bool) []fetcher.Email {
 	known := make(map[string]struct{}, len(previous))
+	highest := make(map[string]uint32)
 	for _, e := range previous {
 		known[emailKey(e)] = struct{}{}
+		highest[e.AccountID] = max(highest[e.AccountID], e.UID)
 	}
 	var fresh []fetcher.Email
 	for _, e := range fetched {
-		if _, ok := known[emailKey(e)]; !ok {
-			fresh = append(fresh, e)
+		if _, ok := known[emailKey(e)]; ok {
+			continue
 		}
+		last, listed := highest[e.AccountID]
+		if !listed && time.Since(e.Date) > 24*time.Hour || listed && e.UID < last && isIMAP(e.AccountID) {
+			continue
+		}
+		fresh = append(fresh, e)
 	}
 	return fresh
 }
@@ -400,7 +414,7 @@ func MergeFolderFetch(previous, fetched []fetcher.Email, failed map[string]error
 // accounts in failed are left untouched (their fetch did not tell us which
 // emails still exist). The slice is copied before this returns, so the caller
 // may keep mutating it.
-func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string, bodyCacheThreshold int) {
+func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[string]error, accountIDs []string) {
 	SaveFolderEmailsAsync(folderName, emails)
 
 	valid := make(map[string]map[uint32]bool, len(accountIDs))
@@ -415,7 +429,7 @@ func CacheFolderSnapshot(folderName string, emails []fetcher.Email, failed map[s
 		}
 	}
 	backgroundWrites.Go(func() {
-		if err := config.PruneEmailBodyCacheByAccount(folderName, valid, bodyCacheThreshold); err != nil {
+		if err := config.PruneEmailBodyCacheByAccount(folderName, valid); err != nil {
 			log.Printf("Error pruning body cache for %s: %v", folderName, err)
 		}
 	})
