@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -134,6 +135,42 @@ func TestPaletteSwallowsClicks(t *testing.T) {
 	m.Update(tea.MouseClickMsg{X: 50, Y: 15, Button: tea.MouseLeft})
 	if rec.received(func(msg tea.Msg) bool { _, ok := msg.(tea.MouseClickMsg); return ok }) {
 		t.Fatal("a click on the open palette reached the view underneath")
+	}
+}
+
+// TestSavingWithoutAKeyring: everything but the passwords is saved, so the
+// user goes on, and hears that the passwords are not.
+func TestSavingWithoutAKeyring(t *testing.T) {
+	useFreshHome(t)
+	keyring.MockInitWithError(errors.New("no Secret Service"))
+	t.Cleanup(keyring.MockInit)
+	m := newTestModel(t)
+	warned := func(when string) {
+		t.Helper()
+		if want := "Saved, but the OS keyring did not take the passwords of me@example.com: no Secret Service"; !m.showErrorNotif || m.errorToast.Message != want {
+			t.Errorf("%s the user reads %q, want %q", when, m.errorToast.Message, want)
+		}
+		m.showErrorNotif = false
+	}
+
+	m.Update(tui.Credentials{Provider: "gmail", Name: "Me", Host: "me@example.com", Password: "secret"})
+	if _, ok := m.current.(tui.Choice); !ok {
+		t.Errorf("the sign-in ended on %T, want the home screen", m.current)
+	}
+	warned("after the sign-in")
+
+	m.Update(tui.SaveMailingListMsg{Name: "Team", Addresses: "team@example.com", EditIndex: -1})
+	if _, ok := m.current.(*tui.Settings); !ok {
+		t.Errorf("saving a mailing list ended on %T, want the settings", m.current)
+	}
+	warned("after saving a mailing list")
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Accounts) != 1 || len(cfg.MailingLists) != 1 {
+		t.Errorf("saved %d accounts and %d mailing lists, want one each", len(cfg.Accounts), len(cfg.MailingLists))
 	}
 }
 

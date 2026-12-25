@@ -150,6 +150,12 @@ func EnableSecureMode(password string, cfg *Config) error {
 // DisableSecureMode decrypts all files back to plain JSON and removes secure.meta.
 // The config must be passed so passwords can be restored to the OS keyring.
 func DisableSecureMode(cfg *Config) error {
+	if cfg != nil {
+		// The encrypted config is the only place that has the passwords.
+		if err := storeSecrets(cfg.Accounts); err != nil {
+			return err
+		}
+	}
 	v := getVault()
 
 	files, err := collectDataFiles()
