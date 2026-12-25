@@ -5,6 +5,8 @@ package jmap
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -18,10 +20,12 @@ import (
 	"git.sr.ht/~rockorager/go-jmap/mail"
 	"git.sr.ht/~rockorager/go-jmap/mail/email"
 	"git.sr.ht/~rockorager/go-jmap/mail/emailsubmission"
+	"git.sr.ht/~rockorager/go-jmap/mail/identity"
 	"git.sr.ht/~rockorager/go-jmap/mail/mailbox"
 
 	"github.com/floatpane/matcha/backend"
 	"github.com/floatpane/matcha/config"
+	"github.com/floatpane/matcha/sender"
 )
 
 const jmapMailboxIds = "mailboxIds"
@@ -39,6 +43,16 @@ func init() {
 	backend.RegisterBackend("jmap", func(account *config.Account) (backend.Provider, error) {
 		return New(account)
 	})
+	sender.SubmitJMAP = func(account *config.Account, from string, recipients []string, rawMsg []byte) error {
+		p, err := New(account)
+		if err != nil {
+			return err
+		}
+		if err := p.submit(from, recipients, rawMsg); err != nil {
+			return fmt.Errorf("jmap send: %w", err)
+		}
+		return nil
+	}
 }
 
 // Provider implements backend.Provider using JMAP.
@@ -567,107 +581,152 @@ func (p *Provider) MoveEmails(ctx context.Context, uids []uint32, srcFolder, dst
 }
 
 func (p *Provider) SendEmail(_ context.Context, msg *backend.OutgoingEmail) error {
-	// Build the email as a draft first
-	toAddrs := make([]*mail.Address, len(msg.To))
-	for i, addr := range msg.To {
-		toAddrs[i] = &mail.Address{Email: addr}
-	}
-	ccAddrs := make([]*mail.Address, len(msg.Cc))
-	for i, addr := range msg.Cc {
-		ccAddrs[i] = &mail.Address{Email: addr}
-	}
+	_, err := sender.SendEmail(
+		p.account, msg.To, msg.Cc, msg.Bcc,
+		msg.Subject, msg.PlainBody, msg.HTMLBody,
+		msg.Images, msg.Attachments,
+		msg.InReplyTo, msg.References,
+		msg.SignSMIME, msg.EncryptSMIME,
+		msg.SignPGP, msg.EncryptPGP,
+	)
+	return err
+}
 
-	// Build raw RFC5322 message and upload as blob
-	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "From: %s\r\n", p.account.FormatFromHeader())
-	fmt.Fprintf(&buf, "To: %s\r\n", strings.Join(msg.To, ", "))
-	if len(msg.Cc) > 0 {
-		fmt.Fprintf(&buf, "Cc: %s\r\n", strings.Join(msg.Cc, ", "))
-	}
-	fmt.Fprintf(&buf, "Subject: %s\r\n", msg.Subject)
-	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
-	if msg.InReplyTo != "" {
-		fmt.Fprintf(&buf, "In-Reply-To: %s\r\n", msg.InReplyTo)
-	}
-	if len(msg.References) > 0 {
-		fmt.Fprintf(&buf, "References: %s\r\n", strings.Join(msg.References, " "))
-	}
-	fmt.Fprintf(&buf, "MIME-Version: 1.0\r\n")
-
-	body := msg.HTMLBody
-	ct := "text/html"
-	if body == "" {
-		body = msg.PlainBody
-		ct = "text/plain"
-	}
-	fmt.Fprintf(&buf, "Content-Type: %s; charset=utf-8\r\n", ct)
-	fmt.Fprintf(&buf, "\r\n%s", body)
-
-	// Upload the blob
-	uploadResp, err := p.client.Upload(p.accountID, &buf)
+// submit sends a message through the server, which then files it in Sent
+// (RFC 8621, section 7.5). Only the envelope names the Bcc recipients.
+func (p *Provider) submit(from string, recipients []string, rawMsg []byte) error {
+	identityID, err := p.identityFor(from)
 	if err != nil {
-		return fmt.Errorf("jmap upload: %w", err)
+		return err
 	}
-
-	// Create the email from the blob via Email/import would be ideal,
-	// but we can use Email/set create with the uploaded blob
-	draftsID, _ := p.roleID(mailbox.RoleDrafts)
-	if draftsID == "" {
-		// Use inbox as fallback
+	blobID, err := p.upload(rawMsg)
+	if err != nil {
+		return err
+	}
+	draftsID, ok := p.roleID(mailbox.RoleDrafts)
+	if !ok {
 		draftsID, _ = p.roleID(mailbox.RoleInbox)
+	}
+	sentID, ok := p.roleID(mailbox.RoleSent)
+	if !ok {
+		sentID = draftsID
+	}
+	envelope := &emailsubmission.Envelope{MailFrom: &emailsubmission.Address{Email: from}}
+	for _, r := range recipients {
+		envelope.RcptTo = append(envelope.RcptTo, &emailsubmission.Address{Email: r})
 	}
 
 	req := &jmapclient.Request{}
-
-	// Import the uploaded blob as an email
-	createID := jmapclient.ID("draft")
-	req.Invoke(&email.Set{
+	req.Invoke(&email.Import{
 		Account: p.accountID,
-		Create: map[jmapclient.ID]*email.Email{
-			createID: {
-				BlobID:     uploadResp.ID,
-				MailboxIDs: map[jmapclient.ID]bool{draftsID: true},
-				Keywords:   map[string]bool{"$draft": true, "$seen": true},
-			},
-		},
+		Emails: map[string]*email.EmailImport{"email": {
+			BlobID:     blobID,
+			MailboxIDs: map[jmapclient.ID]bool{draftsID: true},
+			Keywords:   map[string]bool{"$draft": true, "$seen": true},
+		}},
 	})
-
-	// Build envelope recipients
-	var rcptTo []*emailsubmission.Address
-	for _, addr := range msg.To {
-		rcptTo = append(rcptTo, &emailsubmission.Address{Email: addr})
-	}
-	for _, addr := range msg.Cc {
-		rcptTo = append(rcptTo, &emailsubmission.Address{Email: addr})
-	}
-	for _, addr := range msg.Bcc {
-		rcptTo = append(rcptTo, &emailsubmission.Address{Email: addr})
-	}
-
-	sentID, _ := p.roleID(mailbox.RoleSent)
-
-	// Submit for sending
-	subReq := &emailsubmission.Set{
+	req.Invoke(&emailsubmission.Set{
 		Account: p.accountID,
 		Create: map[jmapclient.ID]*emailsubmission.EmailSubmission{
-			"sub": {
-				EmailID: "#draft",
-				Envelope: &emailsubmission.Envelope{
-					MailFrom: &emailsubmission.Address{Email: p.account.Email},
-					RcptTo:   rcptTo,
-				},
-			},
+			"submission": {IdentityID: identityID, EmailID: "#email", Envelope: envelope},
 		},
+		OnSuccessUpdateEmail: map[jmapclient.ID]jmapclient.Patch{"#submission": {
+			jmapMailboxIds:    map[jmapclient.ID]bool{sentID: true},
+			"keywords/$draft": nil,
+		}},
+	})
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return err
 	}
-	if sentID != "" {
-		subReq.OnSuccessUpdateEmail = map[jmapclient.ID]jmapclient.Patch{
-			"#sub": {
-				jmapMailboxIds:    map[jmapclient.ID]bool{sentID: true},
-				"keywords/$draft": nil,
-			},
+
+	var importedID jmapclient.ID
+	for _, inv := range resp.Responses {
+		var refused *jmapclient.SetError
+		switch r := inv.Args.(type) {
+		case *jmapclient.MethodError:
+			refused = &jmapclient.SetError{Type: r.Type, Description: r.Description}
+		case *email.ImportResponse:
+			refused = r.NotCreated["email"]
+			if created := r.Created["email"]; created != nil {
+				importedID = created.ID
+			}
+		case *emailsubmission.SetResponse:
+			refused = r.NotCreated["submission"]
+			if refused == nil {
+				return nil // It is sent, even if filing it in Sent fails next.
+			}
+		}
+		if refused != nil {
+			if importedID != "" {
+				_ = p.discard(importedID)
+			}
+			return fmt.Errorf("server refused to send: %w", &jmapclient.MethodError{Type: refused.Type, Description: refused.Description})
 		}
 	}
-	req.Invoke(subReq)
+	return errors.New("server did not say whether the email was sent")
+}
+
+// identityFor returns the ID of the server's sender identity for an address.
+// The identity "*@example.com" is for all of the domain (RFC 8621, section 6).
+func (p *Provider) identityFor(address string) (jmapclient.ID, error) {
+	req := &jmapclient.Request{}
+	req.Invoke(&identity.Get{Account: p.accountID})
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	_, domain, _ := strings.Cut(address, "@")
+	var forDomain jmapclient.ID
+	for _, inv := range resp.Responses {
+		switch r := inv.Args.(type) {
+		case *jmapclient.MethodError:
+			return "", r
+		case *identity.GetResponse:
+			for _, id := range r.List {
+				if strings.EqualFold(id.Email, address) {
+					return id.ID, nil
+				}
+				if strings.EqualFold(id.Email, "*@"+domain) {
+					forDomain = id.ID
+				}
+			}
+		}
+	}
+	if forDomain == "" {
+		return "", fmt.Errorf("server does not let this account send as %s", address)
+	}
+	return forDomain, nil
+}
+
+// upload stores a message on the server and returns its blob ID. go-jmap's
+// Upload fails on the status 201 that Cyrus and Apache James answer with.
+func (p *Provider) upload(rawMsg []byte) (jmapclient.ID, error) {
+	url := strings.ReplaceAll(p.client.Session.UploadURL, "{accountId}", string(p.accountID))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewReader(rawMsg))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "message/rfc822")
+	resp, err := p.client.HttpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode/100 != 2 {
+		return "", fmt.Errorf("upload: server answered %s", resp.Status)
+	}
+	var blob jmapclient.UploadResponse
+	if err := json.NewDecoder(resp.Body).Decode(&blob); err != nil {
+		return "", fmt.Errorf("upload: %w", err)
+	}
+	return blob.ID, nil
+}
+
+// discard deletes the copy of an email that the server refused to send.
+func (p *Provider) discard(id jmapclient.ID) (err error) {
+	req := &jmapclient.Request{}
+	req.Invoke(&email.Set{Account: p.accountID, Destroy: []jmapclient.ID{id}})
 
 	_, err = p.client.Do(req)
 	return err

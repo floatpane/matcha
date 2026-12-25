@@ -181,6 +181,7 @@ func TestAccountGetSMTPServer(t *testing.T) {
 		{"Gmail", Account{ServiceProvider: "gmail"}, "smtp.gmail.com"},
 		{"iCloud", Account{ServiceProvider: "icloud"}, "smtp.mail.me.com"},
 		{"Custom", Account{ServiceProvider: "custom", SMTPServer: "smtp.custom.com"}, "smtp.custom.com"},
+		{"POP3", Account{Protocol: "pop3", SMTPServer: "smtp.custom.com"}, "smtp.custom.com"},
 		{"Unsupported", Account{ServiceProvider: "yahoo"}, ""},
 		{"Empty", Account{ServiceProvider: ""}, ""},
 	}
@@ -604,6 +605,11 @@ func TestAccountGetPorts(t *testing.T) {
 	}
 	if customAccount.GetSMTPPort() != 1587 {
 		t.Errorf("Expected custom SMTP port 1587, got %d", customAccount.GetSMTPPort())
+	}
+
+	pop3Account := Account{Protocol: "pop3", SMTPPort: 465}
+	if pop3Account.GetSMTPPort() != 465 {
+		t.Errorf("Expected POP3 account SMTP port 465, got %d", pop3Account.GetSMTPPort())
 	}
 
 	// Custom account with default ports (0 means use default)
