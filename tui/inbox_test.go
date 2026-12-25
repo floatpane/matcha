@@ -1659,7 +1659,11 @@ func TestInboxSetEmailsAllocations(t *testing.T) {
 
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	allocs := testing.AllocsPerRun(3, func() { inbox.SetEmails(emails, accounts) })
+	run := 0
+	allocs := testing.AllocsPerRun(3, func() {
+		run++
+		inbox.SetEmails(emails[run%2:], accounts) // other emails than it lists
+	})
 	runtime.ReadMemStats(&after)
 	bytesPerRun := (after.TotalAlloc - before.TotalAlloc) / 4
 

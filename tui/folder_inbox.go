@@ -801,9 +801,9 @@ func (m *FolderInbox) switchFolder() tea.Cmd {
 			m.closeSplitPreview()
 		}
 		m.inbox.loading = true
-		m.inbox.SetFolderName(m.currentFolder)
-		// Clear current emails while loading
+		// Clear current emails while loading, before the new name lists them.
 		m.inbox.SetEmails(nil, m.accounts)
+		m.inbox.SetFolderName(m.currentFolder)
 		folder := m.currentFolder
 		return func() tea.Msg {
 			return SwitchFolderMsg{FolderName: folder, PreviousFolder: prevFolder}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -84,4 +85,22 @@ func compactDateLayout(layout string, withYear bool) string {
 	out := b.String()
 	tail := out[end:]
 	return out[:end] + tail[:len(tail)-len(strings.TrimLeftFunc(tail, unicode.IsLetter))]
+}
+
+// isFixedWidth reports whether layout writes all dates of a year equally wide,
+// as those in the settings do. It compares a date that is short in every
+// element of a layout with two that are long, one with the longest month name
+// and one with a long month number.
+func isFixedWidth(layout string) bool {
+	short := time.Date(2026, time.May, 1, 1, 1, 1, 0, time.UTC) // a Friday
+	zone := time.FixedZone("", 49500)
+	for _, long := range []time.Time{
+		time.Date(2026, time.September, 16, 23, 10, 10, 123456789, zone), // a Wednesday
+		time.Date(2026, time.December, 16, 23, 10, 10, 123456789, zone),
+	} {
+		if len(long.Format(layout)) != len(short.Format(layout)) {
+			return false
+		}
+	}
+	return true
 }
