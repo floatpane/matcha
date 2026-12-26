@@ -1,69 +1,25 @@
 # Calendar Invites
 
-Matcha can parse and display calendar invites (`.ics` attachments) directly in the email view, and lets you RSVP without leaving the terminal.
-
-## Features
-
-- **📅 Invite Detection**: Automatically detects `text/calendar` MIME parts and `.ics` attachments.
-- **📋 Event Details Card**: Displays a styled card with the event title, date/time, location, and organizer.
-- **✅ RSVP Support**: Accept, decline, or tentatively accept meeting invites with a single keypress.
-- **📧 Standards-Compliant Replies**: Sends RFC 6047 (iMIP) compliant RSVP emails with proper `METHOD:REPLY` and `PARTSTAT` updates.
-- **📤 Forwarding**: Forwarding an invite sends its `.ics` file along.
-- **💾 Cache Persistence**: Calendar invite details are preserved when emails are cached for offline viewing.
-
-## How It Works
-
-When you open an email containing a calendar invite, Matcha parses the `.ics` data and renders an event card above the email body:
-
-```
-╭─ 📅 Meeting Invite ─────────────────────────────╮
-│ Title:    Weekly Standup                        │
-│ When:     Mon Apr 20, 2026, 10:00 AM - 10:30 AM │
-│ Where:    Conference Room B                     │
-│ Organizer: alice@example.com                    │
-│                                                 │
-│ Press 1:Accept  2:Decline  3:Tentative          │
-╰─────────────────────────────────────────────────╯
-```
+When someone invites you to a meeting by email, Matcha shows the invite above the text, with the title, the time, the place and the organizer. You can answer it right there.
 
 ## Keybindings
 
-| Key | Action |
-|-----|--------|
-| `1` | Accept the invite |
-| `2` | Decline the invite |
-| `3` | Tentatively accept the invite |
-
-These keybindings are only active when a calendar invite is detected in the current email.
+Press `1` to accept, `2` to decline, or `3` to accept tentatively. These keys only do something while you're looking at an email with an invite. You can [change them](/Features/Keybinds).
 
 ## RSVP Details
 
-When you press an RSVP key, Matcha:
+Your answer goes to the organizer as an email. It says in plain words what you answered, for people who read it themselves, and it contains the reply as calendar data, for programs that update the event on their own. The same data is attached as `invite.ics`, in case a program only looks at attachments. The email shows up in the same conversation as the invite.
 
-1. Generates a reply `.ics` file with your updated attendance status (`ACCEPTED`, `DECLINED`, or `TENTATIVE`).
-2. Sends an email to the organizer containing:
-   - A plain text body with the event summary and your response.
-   - An inline `text/calendar; method=REPLY` part for calendar clients that process iMIP.
-   - An `invite.ics` file attachment as a fallback.
-3. Maintains email threading via `In-Reply-To` and `References` headers.
+If you forward an invite, its `.ics` file is sent along.
 
 ## Compatibility
 
-RSVP replies follow the iMIP standard (RFC 6047) and are processed by most calendar systems:
+The replies follow the iMIP standard (RFC 6047). Outlook and Exchange, Apple Calendar and Mail, and Thunderbird all understand it.
 
-| Calendar Provider | RSVP Processing |
-|-------------------|-----------------|
-| Microsoft Outlook / Exchange | ✅ Fully supported |
-| Apple Calendar / Mail | ✅ Fully supported |
-| Mozilla Thunderbird | ✅ Fully supported |
-| Google Calendar | ⚠️ Limited — Google processes RSVPs through internal APIs rather than parsing incoming iMIP emails. Your reply will arrive as a regular email in the organizer's inbox but may not update your attendance status in Google Calendar. |
+Google Calendar is the exception. It handles answers through its own system and mostly ignores the ones that come by email. The organizer still gets your email, but your status in their calendar may not change. If that matters, answer in Google Calendar.
 
 ## Supported Formats
 
-Matcha handles calendar invites delivered as:
+Matcha understands invites that are part of the email itself (`text/calendar`) and those attached as `.ics` files. It shows new invites as well as cancellations. If it can't read an `.ics` file, you'll find the file in the list of attachments.
 
-- `text/calendar` MIME parts (inline calendar data).
-- `.ics` file attachments (`application/ics`).
-- Both `REQUEST` (new invite) and `CANCEL` (cancelled event) methods.
-
-If an `.ics` file cannot be parsed, it falls back to being shown as a regular attachment.
+Invites are saved together with the email, so you can also look at them offline.

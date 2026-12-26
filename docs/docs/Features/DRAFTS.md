@@ -2,14 +2,12 @@
 
 ![Drafts](../assets/features/drafts.png)
 
-Manage your unfinished emails with ease.
+Matcha saves your email as a draft a few seconds after you start writing, and again when you leave the composer. If Matcha crashes or your battery runs out, you'll find it under Drafts in the main menu. Empty emails aren't saved.
 
-## Features
+An email also stays in your drafts until it has really been sent. If that fails, for example because you're offline, open it there and send it again.
 
-- **📝 Automatic Draft Saving**: What you write is saved as a draft after a few seconds, so a crash or an empty battery does not lose it, and when you exit the composer. An empty email leaves no draft.
-- **📤 Nothing Lost When Sending Fails**: An email stays in your drafts until it has been sent. If sending fails, for example because you are offline, open it there and send it again.
-- **📂 Draft Library**: View all your saved drafts in one place.
-- **▶️ Resume Editing**: Pick up where you left off by reopening any draft.
-- **🗑️ Draft Cleanup**: Delete drafts you no longer need.
-- **⏰ Time Tracking**: See when each draft was last modified.
-- **🔍 Search Drafts**: Filter through your drafts by subject or recipient.
+## Working with drafts
+
+The list shows when you last changed each draft, and you can filter it by subject or recipient. Press `enter` to go on writing, or `d` to delete a draft you don't need anymore.
+
+If you don't see Drafts in the main menu, you don't have any.

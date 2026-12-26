@@ -5,38 +5,26 @@ sidebar_position: 12
 
 # Split View
 
-Matcha includes an optional split pane view that allows you to browse your inbox and read emails side-by-side without having to switch to a separate full-screen email view.
+With split view on, an email opens next to your inbox instead of covering it, so you can read one after another without losing your place in the list.
 
 ## Enabling Split View
 
-You can enable split view in two ways:
+Go to Settings → General and turn on Split Pane View. From the inbox, `esc` takes you to the main menu, where you'll find Settings.
 
-1. **Via the Settings Menu:**
-   - Open the main menu by pressing `Esc` from the inbox.
-   - Select **Settings**, then **General**.
-   - Toggle **Split Pane View** to ON.
+If you prefer the config file, add this to `~/.config/matcha/config.json`:
 
-2. **Via Configuration File:**
-   - Open `~/.config/matcha/config.json` in your editor.
-   - Add `"enable_split_pane": true` to the root configuration.
+```json
+"enable_split_pane": true
+```
+
+The email appears on the right. If your terminal is tall rather than wide, set Split Pane Orientation to Vertical in the same place, and it appears below the list.
 
 ## Using Split View
 
-When split pane is enabled, pressing `Enter` on an email in your inbox will open the email in a preview pane on the right side of the screen, instead of switching to a full-screen view. To put the preview below the inbox instead, set **Settings** → **General** → **Split Pane Orientation** to **Vertical**.
+Press `enter` on an email to open it in the preview. The focus tells you which side your keys go to, and that side has a highlighted border.
 
 ### Keybindings
 
-When the split preview pane is open, the following keybindings are available:
+`]` moves the focus to the preview and `[` moves it back to the list. `j` and `k` scroll the email or move through the list, depending on where the focus is. `esc` closes the preview.
 
-| Key | Action |
-|-----|--------|
-| `]` | Switch focus to the preview pane |
-| `[` | Switch focus back to the inbox list |
-| `j`/`k` | Move through the inbox list, or scroll the email when the preview has focus |
-| `Esc` | Close the split preview pane and return focus to the inbox |
-
-## Visual Indicators
-
-The currently focused pane will have a highlighted border, making it clear which side of the split view will receive your keyboard input for scrolling or other actions. The help bar shows the key that switches to the other pane (`switch pane`).
-
-The preview pane shows the email's subject in its top border and, when the email is longer than the pane, a scrollbar on its right border.
+The subject is in the top border of the preview. If the email is longer than the pane, there's a scrollbar on the right.

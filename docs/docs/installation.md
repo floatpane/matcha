@@ -5,59 +5,40 @@ sidebar_position: 2
 
 # Installation Guide
 
-Welcome to the installation guide for Matcha.
+## MacOS
 
-##  MacOS
+### Homebrew
 
-### 🍺 Homebrew
-
-The recommended way to install Matcha on macOS is via Homebrew.
+Homebrew is the easiest way to install Matcha on a Mac:
 
 ```bash
 brew install --cask floatpane/matcha/matcha
 ```
 
-After installation, run:
+Then start it:
 
 ```bash
 matcha
 ```
 
-::: warning If you have the [_"other"_ Matcha](https://github.com/piqoni/matcha)
-already installed, you will have to rename the executable to avoid conflicts.
-:::
+There is [another program called Matcha](https://github.com/piqoni/matcha). If you have that one installed, rename one of the two executables so they don't clash.
 
 ### Manual Binary Download
 
-You can download pre-compiled binaries from the
-[Releases page](https://github.com/floatpane/matcha/releases).
+Every version is also on the [releases page](https://github.com/floatpane/matcha/releases). Download the archive for your processor: the names end in `darwin_arm64.tar.gz` for Apple silicon and `darwin_amd64.tar.gz` for Intel. Extract it, then move the program somewhere in your path:
 
-1. Download the appropriate archive for your architecture (e.g.,
-   `matcha_0.17.0_darwin_amd64.tar.gz` or `matcha_0.17.0_darwin_arm64.tar.gz`).
-2. Extract the archive.
-3. Move the binary to your path:
+```bash
+mv matcha /usr/local/bin/
+chmod +x /usr/local/bin/matcha
+```
 
-   ```bash
-   mv matcha /usr/local/bin/
-   chmod +x /usr/local/bin/executable_name
-   ```
+After that, `matcha` starts it from any directory.
 
-4. Run it:
-   ```bash
-   matcha
-   ```
+## Linux
 
-## 🐧 Linux
-
-::: warning Homebrew support for Linux was
-[dropped](https://github.com/floatpane/matcha/pull/1360) (since matcha
-[v0.40.0](https://github.com/flaotpane)). You can still use Homebrew on Linux
-for nightly releases, but for stable releases, please use one of the other
-installation methods below. :::
+Homebrew on Linux only has nightly versions. We [stopped publishing stable releases there](https://github.com/floatpane/matcha/pull/1360) with v0.40.0, so use one of the methods below for those.
 
 ### Snap
-
-Matcha is available on the Snap Store.
 
 ```bash
 sudo snap install matcha
@@ -65,13 +46,11 @@ sudo snap install matcha
 
 ### Flatpak
 
-You can install Matcha via Flatpak using the following command:
-
 ```bash
 flatpak install https://matcha.email/matcha.flatpakref
 ```
 
-Flatpak apps are not added to your `PATH`, so start Matcha with:
+Flatpak doesn't add apps to your `PATH`, so start Matcha like this:
 
 ```bash
 flatpak run com.floatpane.matcha
@@ -79,25 +58,21 @@ flatpak run com.floatpane.matcha
 
 ### AUR (Arch Linux) (unofficial)
 
-::: info This is an unofficial package, not maintained by the Matcha team. Use
-at your own risk. For any issues with the AUR package, please contact the
-maintainer ([Dominiquini](https://github.com/Dominiquini)). :::
-
-If you're using Arch Linux, you can install Matcha from the AUR:
-
 ```bash
 yay -S matcha-client-bin
 ```
 
+We don't maintain this package, so use it at your own risk. If something is wrong with it, please contact its maintainer, [Dominiquini](https://github.com/Dominiquini).
+
 ### Nix
 
-You can run Matcha directly using [Nix](https://nixos.org/) flakes:
+To try Matcha without installing it, run the [Nix](https://nixos.org/) flake:
 
 ```bash
 nix run github:floatpane/matcha
 ```
 
-Or install it into your profile:
+To keep it, add it to your profile:
 
 ```bash
 nix profile install github:floatpane/matcha
@@ -105,24 +80,19 @@ nix profile install github:floatpane/matcha
 
 ### Manual Binary Download
 
-You can download pre-compiled binaries from the
-[Releases page](https://github.com/floatpane/matcha/releases).
+Download the archive for your processor from the [releases page](https://github.com/floatpane/matcha/releases). The names end in `linux_amd64.tar.gz` or `linux_arm64.tar.gz`. Extract it and move the program into your path:
 
-1. Download the appropriate archive for your architecture (e.g.,
-   `matcha_0.17.0_linux_amd64.tar.gz` or `matcha_0.17.0_linux_arm64.tar.gz`).
-2. Extract the archive.
-3. Move the binary to your path:
-   ```bash
-   mv matcha /usr/local/bin/
-   ```
-4. Run it:
-   ```bash
-   matcha
-   ```
+```bash
+mv matcha /usr/local/bin/
+```
 
-## 🪟 Windows
+Then run `matcha`.
 
-### Winget is the recommended way to install Matcha on Windows.
+## Windows
+
+### WinGet
+
+This is the easiest way to install Matcha on Windows:
 
 ```powershell
 winget install --id=floatpane.matcha
@@ -130,41 +100,19 @@ winget install --id=floatpane.matcha
 
 ### Manual Binary Download
 
-You can download pre-compiled binaries from the
-[Releases page](https://github.com/floatpane/matcha/releases).
+Download Matcha from the [releases page](https://github.com/floatpane/matcha/releases) and put the executable in a folder where it can stay, such as `C:\CLI Tools\Matcha\`.
 
-1. Move the executable to a permanent, dedicated location on your computer
-   (e.g., C:\CLI Tools\MyTool\).
-2. Open the System Properties window by searching for "environment variables" in
-   the Windows Start menu and selecting "Edit the system environment variables".
-3. Click the "Environment Variables..." button at the bottom of the System
-   Properties window, under the "Advanced" tab.
-4. Locate the "Path" variable in the "User variables for [Your Username]"
-   section (for access only by your user account) or the "System variables"
-   section (for all users).
-5. Double-click on the "Path" variable to edit it.
-6. Add the path to your executable's folder:
+Windows also needs to know where to look for it. Search the Start menu for "environment variables" and open "Edit the system environment variables", then click "Environment Variables..." near the bottom of the window. Double-click `Path` under the user variables to change it for yourself only, or under the system variables to change it for everyone on the computer. Click "New", enter the folder you put Matcha in, and close all the windows with "OK".
 
-   In the "Edit environment variable" window, click "New". Type or paste the
-   full path to the folder where your executable is located (e.g., C:\CLI
-   Tools\MyTool\). Click "OK" on all open windows to save the changes.
+Open a new terminal afterwards, since the ones already open still have the old path.
 
 ### WSL
 
-You can run Matcha on Windows using
-[WSL (Windows Subsystem for Linux)](https://learn.microsoft.com/en-us/windows/wsl/install).
+Matcha also runs in the [Windows Subsystem for Linux](https://learn.microsoft.com/en-us/windows/wsl/install). Once WSL is set up, follow the [Linux instructions](#linux) in its terminal.
 
-Once you have WSL installed and set up, you can follow the [Linux](#-linux)
-installation instructions inside your WSL terminal.
+## Building from Source
 
-## 🏗️ Building from Source
-
-::: warning Building from source is not recommended for most users, as it
-requires additional dependencies and setup. Only proceed if you are comfortable
-with development tools and want to contribute to the project or need a custom
-build. :::
-
-If you have Go installed, you can build Matcha from source:
+Most people don't need this. It's useful if you want to work on Matcha or need a build of your own. You need Go and a copy of the repository, and then:
 
 ```bash
 go build .

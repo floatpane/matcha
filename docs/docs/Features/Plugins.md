@@ -1,53 +1,14 @@
 # Plugins
 
-Matcha supports Lua plugins for extending functionality. Plugins can react to events like receiving emails, sending messages, switching folders, and more.
+You can extend Matcha with plugins written in Lua. A plugin can react when mail arrives, change how emails are shown, add keyboard shortcuts, help you write and talk to web services.
 
-## Architecture
-
-```mermaid
-flowchart TD
-    subgraph PM["Plugin Manager"]
-        L["gopher-lua VM"]
-        API["matcha.* API bindings"]
-        REG["registeredHook registry"]
-    end
-
-    subgraph PLUGS["~/.config/matcha/plugins/"]
-        P1["hello.lua"]
-        P2["notify_github.lua"]
-        P3["my_plugin/init.lua"]
-    end
-
-    subgraph TUI["Matcha Core"]
-        E["Event Bus"]
-        C["Composer"]
-        I["Inbox"]
-        S["Storage"]
-    end
-
-    P1 -->|"loaded on startup"| L
-    P2 -->|"loaded on startup"| L
-    P3 -->|"loaded on startup"| L
-    L --> API
-    API --> REG
-    REG --> E
-    E -->|"startup / shutdown"| L
-    E -->|"email_received / email_viewed"| I
-    E -->|"composer_updated"| C
-    API --> S
-    S -->|"per-plugin data.json"| PLUGS
-```
+If you only want to use plugins that others have made, have a look at the [marketplace](/marketplace). The rest of this page is mostly about writing your own.
 
 ## Getting Started
 
 ### Plugin Location
 
-Place your plugins in `~/.config/matcha/plugins/`. Matcha loads them automatically on startup.
-
-A plugin can be either:
-
-- A single `.lua` file (e.g. `my_plugin.lua`)
-- A directory with an `init.lua` entry point (e.g. `my_plugin/init.lua`)
+Plugins go in `~/.config/matcha/plugins/`, and Matcha loads them when it starts. A plugin is either a single `.lua` file or a directory with an `init.lua` in it:
 
 ```
 ~/.config/matcha/plugins/
@@ -59,7 +20,7 @@ A plugin can be either:
 
 ### Your First Plugin
 
-Create `~/.config/matcha/plugins/hello.lua`:
+Save this as `~/.config/matcha/plugins/hello.lua`:
 
 ```lua
 local matcha = require("matcha")
@@ -69,11 +30,11 @@ matcha.on("startup", function()
 end)
 ```
 
-Restart Matcha and check the log output. You should see `hello plugin loaded`.
+Restart Matcha, and `hello plugin loaded` appears in the log.
 
 ## API Reference
 
-All plugin functions are accessed through the `matcha` module:
+Everything is in the `matcha` module:
 
 ```lua
 local matcha = require("matcha")
@@ -81,7 +42,7 @@ local matcha = require("matcha")
 
 ### matcha.on(event, callback)
 
-Register a function to be called when an event occurs.
+Runs your function whenever something happens. The [events](#events) are listed further down.
 
 ```lua
 matcha.on("email_received", function(email)
@@ -91,7 +52,7 @@ end)
 
 ### matcha.log(message)
 
-Write a message to Matcha's log output (stderr). Useful for debugging.
+Writes a message to Matcha's log, which goes to stderr. This is handy when you're looking for a mistake.
 
 ```lua
 matcha.log("something happened")
@@ -99,38 +60,21 @@ matcha.log("something happened")
 
 ### matcha.set_status(area, text)
 
-Set a persistent status string displayed in a specific part of the UI. Pass an empty string to clear it.
-
-**Available areas:**
-
-| Area           | Where it appears                          |
-| -------------- | ----------------------------------------- |
-| `"inbox"`      | Inbox help bar, at its right end          |
-| `"composer"`   | Composer help bar at the bottom           |
-| `"email_view"` | Email viewer help bar at the bottom       |
+Shows a short text in a help bar until you change it. The area is `"inbox"`, `"composer"` or `"email_view"`. In the inbox, the text is at the right end of the bar. An empty text removes it.
 
 ```lua
-matcha.set_status("inbox", "5 unread")      -- shows at the right of the inbox help bar
-matcha.set_status("composer", "420 chars")  -- shows in composer help bar
-matcha.set_status("inbox", "")              -- clears the inbox status
+matcha.set_status("inbox", "5 unread")
+matcha.set_status("composer", "420 chars")
+matcha.set_status("inbox", "")
 ```
 
 ### matcha.set_compose_field(field, value)
 
-Set a compose field value from a plugin. Only works when the composer is active (e.g. inside a `composer_updated` callback). The change is applied after the hook returns.
+Changes a field of the email that's being written. The field is `"to"`, `"cc"`, `"bcc"`, `"subject"` or `"body"`. This only works while the composer is open, for example in a `composer_updated` callback, and the change is made after your function returns.
 
-**Available fields:**
-
-| Field       | Description              |
-| ----------- | ------------------------ |
-| `"to"`      | Recipient(s)             |
-| `"cc"`      | CC recipient(s)          |
-| `"bcc"`     | BCC recipient(s)         |
-| `"subject"` | Subject line             |
-| `"body"`    | Email body               |
+This adds a Bcc to every email:
 
 ```lua
--- Auto-add a BCC on every new email
 matcha.on("composer_updated", function(state)
   if state.bcc == "" then
     matcha.set_compose_field("bcc", "archive@example.com")
@@ -140,31 +84,19 @@ end)
 
 ### matcha.bind_key(key, area, description, callback)
 
-Register a custom keyboard shortcut. The shortcut is scoped to a specific view area and shows up in the help bar. The callback receives a context table when the key is pressed. A key that types a character, such as `"g"`, never runs while text is typed, so use a key such as `"ctrl+g"` in the composer.
+Adds a keyboard shortcut. `key` is written as in [keybinds](/Features/Keybinds#key-syntax), such as `"g"` or `"ctrl+k"`. `area` is `"inbox"`, `"email_view"` or `"composer"`, and `description` is the short text for the help bar.
 
-**Parameters:**
+In the inbox and the email view, your function gets the selected email, with the same fields as in [`email_received`](#email-received). In the composer it gets what has been written so far, as in [`composer_updated`](#composer-updated).
 
-| Parameter     | Type     | Description                                                    |
-| ------------- | -------- | -------------------------------------------------------------- |
-| `key`         | string   | Key string (e.g. `"ctrl+k"`, `"g"`, `"ctrl+shift+a"`)         |
-| `area`        | string   | View area: `"inbox"`, `"email_view"`, or `"composer"`          |
-| `description` | string   | Short text shown in the help bar                               |
-| `callback`    | function | Called when the key is pressed; receives a context table        |
-
-**Context tables by area:**
-
-- **inbox / email_view**: Same email table as `email_viewed` (`uid`, `from`, `to`, `subject`, `date`, `is_read`, `account_id`, `folder`)
-- **composer**: Same state table as `composer_updated` (`body`, `body_len`, `subject`, `to`, `cc`, `bcc`)
+Keys that type a character don't work while someone is typing, so use something like `"ctrl+g"` in the composer.
 
 ```lua
--- Add a shortcut to show email subject in inbox
 matcha.bind_key("ctrl+i", "inbox", "info", function(email)
   if email then
     matcha.notify("Subject: " .. email.subject, 3)
   end
 end)
 
--- Add a shortcut to insert a greeting in the composer
 matcha.bind_key("ctrl+g", "composer", "greeting", function(state)
   matcha.set_compose_field("body", "Hi there,\n\n" .. state.body)
 end)
@@ -172,138 +104,124 @@ end)
 
 ### matcha.http(options)
 
-Make an HTTP request. Takes a single options table and returns two values: a response table on success, or `nil` plus an error string on failure.
+Makes an HTTP request. The options are `url`, `method`, `headers` and `body`. Only `url` is required, and the method is `"GET"` unless you say otherwise.
 
-**Options table:**
-
-| Field     | Type   | Required | Description                              |
-| --------- | ------ | -------- | ---------------------------------------- |
-| `url`     | string | yes      | Request URL (http or https only)         |
-| `method`  | string | no       | HTTP method (default `"GET"`)            |
-| `headers` | table  | no       | Request headers as key-value pairs       |
-| `body`    | string | no       | Request body                             |
-
-**Response table:**
-
-| Field     | Type   | Description                                  |
-| --------- | ------ | -------------------------------------------- |
-| `status`  | number | HTTP status code (e.g. 200)                  |
-| `body`    | string | Response body (capped at 1 MB)               |
-| `headers` | table  | Response headers (lowercase keys)            |
-
-**Limits:** Requests time out after 10 seconds. Response bodies are capped at 1 MB. Only `http://` and `https://` URLs are allowed.
+If it works, you get a table with the `status` (a number), the `body` and the `headers`, whose names are in lowercase. If it doesn't, you get `nil` and an error message.
 
 ```lua
--- GET request
 local res, err = matcha.http({ url = "https://api.example.com/status" })
 if err then
   matcha.log("error: " .. err)
   return
 end
 matcha.log("status: " .. res.status)
+```
 
--- POST request with headers and body
+This one sends JSON:
+
+```lua
 local res, err = matcha.http({
-  url     = "https://hooks.slack.com/services/xxx",
+  url     = "https://example.com/webhook",
   method  = "POST",
   headers = { ["Content-Type"] = "application/json" },
   body    = '{"text":"New email received!"}',
 })
 ```
 
+Requests are given up after 10 seconds, and you get at most 1 MB of the response. Only `http` and `https` addresses are allowed.
+
 ### matcha.prompt(placeholder, callback)
 
-Open a text input overlay in the composer. When the user presses Enter, the callback is called with their input string. If the user presses Esc, the prompt is cancelled and the callback is not called.
+Asks for some text in the composer. Your function gets it when the user presses `enter`. If they press `esc`, it isn't called.
 
-This function only works inside a `bind_key` callback for the `"composer"` area.
+This only works inside a `bind_key` callback for the composer.
 
 ```lua
 matcha.bind_key("ctrl+r", "composer", "rewrite", function(state)
   matcha.prompt("Enter instruction:", function(input)
     matcha.log("User typed: " .. input)
-    -- Use matcha.http() + matcha.set_compose_field() to process and update the body
   end)
 end)
 ```
 
 ### matcha.mark_read(uid, account_id, folder)
 
-Mark an email as read. The change is applied after the hook or keybinding callback returns — both the local UI and the server (IMAP/JMAP/Maildir) are updated. POP3 servers cannot store it, so Matcha remembers it on this computer.
+Marks an email as read, in Matcha and on the server, after your function returns. POP3 servers can't store this, so for them Matcha only remembers it on your computer.
 
 ```lua
-matcha.bind_key("r", "inbox", "Mark read", function(email)
-    if email then
-        matcha.mark_read(email.uid, email.account_id, email.folder)
-    end
+matcha.bind_key("ctrl+r", "inbox", "mark read", function(email)
+  if email then
+    matcha.mark_read(email.uid, email.account_id, email.folder)
+  end
 end)
 ```
 
 ### matcha.mark_unread(uid, account_id, folder)
 
-Mark an email as unread. Same dispatch behaviour as `mark_read`.
+The same, but marks the email as unread.
 
 ```lua
-matcha.bind_key("U", "inbox", "Mark unread", function(email)
-    if email then
-        matcha.mark_unread(email.uid, email.account_id, email.folder)
-    end
+matcha.bind_key("ctrl+u", "inbox", "mark unread", function(email)
+  if email then
+    matcha.mark_unread(email.uid, email.account_id, email.folder)
+  end
 end)
 ```
 
 ### matcha.suppress_auto_read()
 
-Prevent the currently viewed email from being automatically marked as read. Must be called inside an `email_viewed` callback; calling it elsewhere is a no-op.
+Matcha marks an email as read when you open it. Call this in an `email_viewed` callback to prevent that. Anywhere else, it does nothing.
 
 ```lua
--- Keep newsletter emails unread after opening them
 matcha.on("email_viewed", function(email)
-    if email.from:find("newsletter@") then
-        matcha.suppress_auto_read()
-    end
+  if email.from:find("newsletter@") then
+    matcha.suppress_auto_read()
+  end
 end)
 ```
 
 ### matcha.notify(message [, seconds])
 
-Show a notification box in the top-right corner of Matcha (see [Notifications](/Features/UI#notifications)). The optional second argument sets how long it stays (default 2 seconds).
+Shows a [notification](/Features/UI#notifications) in the corner of the screen. It stays for 2 seconds unless you pass another number.
 
 ```lua
-matcha.notify("You have new mail!")       -- shows for 2 seconds
-matcha.notify("Important!", 5)            -- shows for 5 seconds
-matcha.notify("Quick flash", 0.5)         -- shows for half a second
+matcha.notify("You have new mail!")
+matcha.notify("Important!", 5)
+matcha.notify("Quick flash", 0.5)
 ```
 
 ### matcha.store_set(key, value)
 
-Store a string value persistently for this plugin. Each plugin has its own isolated key/value space, so different plugins cannot read or overwrite each other's keys.
+Saves a string that's still there after a restart. Every plugin has its own storage and can't see what others have saved.
 
 ```lua
-matcha.store_set("api_key", "sk-...")
 matcha.store_set("last_seen_uid", "12345")
 ```
 
 ### matcha.store_get(key)
 
-Retrieve a previously stored string value, or `nil` if the key does not exist.
+Returns a saved string, or `nil` if there isn't one.
 
 ```lua
-local key = matcha.store_get("api_key")
-if key then
-  matcha.log("found api key")
+local uid = matcha.store_get("last_seen_uid")
+if uid then
+  matcha.log("last seen: " .. uid)
 end
 ```
 
 ### matcha.store_delete(key)
 
-Remove a key from this plugin's storage. Calling `store_delete` on a key that does not exist is a no-op. When called from outside a plugin context (matching `store_get`'s behavior), it is also a silent no-op — only `store_set` raises an error in that case, so missing-context writes are surfaced loudly.
+Deletes a saved string. It's fine if it doesn't exist.
 
 ```lua
-matcha.store_delete("api_key")
+matcha.store_delete("last_seen_uid")
 ```
+
+Storage belongs to a plugin, so these functions need to know which one is calling. If they can't tell, `store_set` raises an error so that you don't lose data without noticing, while `store_get` and `store_delete` do nothing.
 
 ### matcha.store_keys()
 
-Return a 1-indexed table of all keys currently stored by this plugin, sorted lexicographically. Useful for iterating over plugin state on startup with a stable order.
+Returns the names of everything your plugin has saved, in alphabetical order.
 
 ```lua
 for _, key in ipairs(matcha.store_keys()) do
@@ -315,7 +233,7 @@ end
 
 ### startup
 
-Fired once when Matcha starts, after all plugins are loaded.
+Happens once, when Matcha has started and all plugins are loaded.
 
 ```lua
 matcha.on("startup", function()
@@ -325,7 +243,7 @@ end)
 
 ### shutdown
 
-Fired when Matcha exits.
+Happens when Matcha closes.
 
 ```lua
 matcha.on("shutdown", function()
@@ -335,7 +253,7 @@ end)
 
 ### email_received
 
-Fired for each email that arrived since the folder was last fetched. Receives an email table.
+Happens for every email that has arrived since the folder was last fetched.
 
 ```lua
 matcha.on("email_received", function(email)
@@ -343,39 +261,32 @@ matcha.on("email_received", function(email)
 end)
 ```
 
-**Email table fields:**
+The email is a table with these fields:
 
-| Field        | Type    | Description                    |
-| ------------ | ------- | ------------------------------ |
-| `uid`        | number  | Unique email ID                |
-| `from`       | string  | Sender address                 |
-| `to`         | table   | List of recipient addresses    |
-| `subject`    | string  | Email subject line             |
-| `date`       | string  | ISO 8601 date string           |
-| `is_read`    | boolean | Whether the email has been read |
-| `account_id` | string  | ID of the account              |
-| `folder`     | string  | Folder name (e.g. "INBOX")     |
+```
+uid           number     ID of the email
+from          string     sender
+to            table      list of recipients
+subject       string     subject
+date          string     date, in ISO 8601 format
+is_read       boolean    whether it has been read
+account_id    string     ID of the account
+folder        string     name of the folder, such as "INBOX"
+```
 
 ### email_viewed
 
-Fired when you open an email to read it. Receives the same email table as `email_received`.
-
-Call `matcha.suppress_auto_read()` inside this callback to prevent Matcha from automatically marking the email as read.
+Happens when you open an email. You get the same table as in `email_received`.
 
 ```lua
 matcha.on("email_viewed", function(email)
   matcha.log("Reading: " .. email.subject)
 end)
-
--- Keep all emails unread after viewing
-matcha.on("email_viewed", function(email)
-  matcha.suppress_auto_read()
-end)
 ```
 
 ### email_send_before
 
-Fired just before an email is sent. Receives a send table.
+Happens just before an email is sent.
 
 ```lua
 matcha.on("email_send_before", function(email)
@@ -383,18 +294,11 @@ matcha.on("email_send_before", function(email)
 end)
 ```
 
-**Send table fields:**
-
-| Field        | Type   | Description            |
-| ------------ | ------ | ---------------------- |
-| `to`         | string | Recipient(s)           |
-| `cc`         | string | CC recipient(s)        |
-| `subject`    | string | Email subject line     |
-| `account_id` | string | Sending account ID     |
+The table has the fields `to`, `cc`, `subject` and `account_id`. All of them are strings, including the recipients.
 
 ### email_send_after
 
-Fired after an email is sent successfully. No arguments.
+Happens after an email was sent. If sending fails, it doesn't happen. Your function gets no arguments.
 
 ```lua
 matcha.on("email_send_after", function()
@@ -404,7 +308,7 @@ end)
 
 ### folder_changed
 
-Fired when you switch to a different folder. Receives the folder name as a string.
+Happens when you go to another folder. You get its name.
 
 ```lua
 matcha.on("folder_changed", function(folder)
@@ -414,7 +318,7 @@ end)
 
 ### composer_updated
 
-Fired on every keystroke while the composer is active. Receives a state table with the current composer content.
+Happens on every keystroke in the composer, so keep your function fast.
 
 ```lua
 matcha.on("composer_updated", function(state)
@@ -422,43 +326,27 @@ matcha.on("composer_updated", function(state)
 end)
 ```
 
-**State table fields:**
-
-| Field      | Type   | Description                          |
-| ---------- | ------ | ------------------------------------ |
-| `body`     | string | Current body text                    |
-| `body_len` | number | Length of the body in bytes           |
-| `subject`  | string | Current subject line                 |
-| `to`       | string | Current recipient(s)                 |
-| `cc`       | string | Current CC recipient(s)              |
-| `bcc`      | string | Current BCC recipient(s)             |
+You get a table with `body`, `subject`, `to`, `cc` and `bcc`, all strings, and `body_len`, the length of the text in bytes.
 
 ### email_body_render
 
-Fired right before an email body is displayed in the email view. Receives `(email, rendered, raw)`:
+Happens right before the text of an email is shown, and lets you change it. Your function gets three things: the email, the text as it's about to be shown, and the original text or HTML of the message. Return a new text to show that, or `nil` to leave everything as it is.
 
-- `email`: same table as `email_viewed`
-- `rendered`: the ANSI-styled display string (post HTML→terminal conversion)
-- `raw`: the original message body (HTML or plain text) — parse this when you need the source instead of the rendered output
-
-Return a new string to replace the rendered body, or `nil` to leave it unchanged. You can recolor, bold/italicize, remove parts, or fully replace the displayed body with parsed output.
+This one makes every TODO red and removes a footer:
 
 ```lua
 matcha.on("email_body_render", function(email, rendered, raw)
-  -- highlight TODO red bold
   rendered = rendered:gsub("TODO", function(m)
     return matcha.style(m, { color = "#ff0000", bold = true })
   end)
-  -- italicize *asterisked* spans
-  rendered = rendered:gsub("%*([^%*]+)%*", function(m)
-    return matcha.style(m, { italic = true })
-  end)
-  -- strip a tracking footer entirely
   rendered = rendered:gsub("%-%-%-%s*Sent via Tracker.*$", "")
   return rendered
 end)
+```
 
--- Full replacement: parse raw source, prepend a URL summary.
+And this one uses the original message to count the links in it:
+
+```lua
 matcha.on("email_body_render", function(email, rendered, raw)
   local urls = {}
   for url in raw:gmatch("https?://[%w%-_%.~%?=&/%%#:]+") do
@@ -470,112 +358,68 @@ matcha.on("email_body_render", function(email, rendered, raw)
 end)
 ```
 
-`matcha.style(text, opts)` wraps `text` in lipgloss styling. `opts` is a table with optional keys:
+`matcha.style(text, opts)` gives a text colors and other styles. `color` and `bg` can be hex values (`"#rrggbb"`), names (`"red"`) or ANSI color numbers as strings. `bold`, `italic`, `underline`, `strikethrough`, `faint`, `blink` and `reverse` are either `true` or `false`.
 
-| Key                                                                  | Type   | Description                                                  |
-| -------------------------------------------------------------------- | ------ | ------------------------------------------------------------ |
-| `color`, `bg`                                                        | string | Hex (`"#rrggbb"`), name (`"red"`), or ANSI 256 number string |
-| `bold`, `italic`, `underline`, `strikethrough`, `faint`, `blink`, `reverse` | bool   | Toggle the corresponding attribute                           |
-
-Caveat: the body string already contains ANSI escape sequences from the HTML→terminal conversion. Patterns that straddle existing escapes will not match. Match plain text spans for predictable behavior.
+Keep in mind that the text you get already contains the codes for colors and styles. A pattern won't match if one of those codes is in the middle, so look for short pieces of plain text.
 
 ## Marketplace
 
-Matcha includes a built-in plugin marketplace with 35+ community plugins. You can browse and install plugins from the terminal or from the [online marketplace](/marketplace).
-
 ### Browse Plugins
 
-Open the interactive TUI marketplace:
+You can find plugins on the [website](/marketplace) or in Matcha. Open Plugin Marketplace in the main menu, or run:
 
 ```bash
 matcha marketplace
 ```
 
-Use `j/k` or arrow keys to navigate, `Enter` to install a plugin, and `q` to quit. You can also access it from Matcha's main menu.
-
 ### Install a Plugin
 
-Install from the marketplace or directly by URL:
+`matcha install` takes a name, an address or a file:
 
 ```bash
+matcha install ai_rewrite
 matcha install https://raw.githubusercontent.com/floatpane/matcha/master/plugins/hello.lua
-```
-
-Install from a local file:
-
-```bash
 matcha install path/to/my_plugin.lua
 ```
 
-Plugins are saved to `~/.config/matcha/plugins/` and loaded on next startup.
+Restart Matcha to load the plugin.
 
 ### Configure a Plugin
 
-Open an installed plugin in your editor to change its settings:
+Look in Settings → Plugins first. Plugins that don't have options there usually keep them at the top of their own file, which this opens in your editor:
 
 ```bash
-matcha config hello          # opens ~/.config/matcha/plugins/hello.lua
-matcha config                # opens ~/.config/matcha/config.json
+matcha config ai_rewrite
 ```
 
 ### Submit Your Plugin
 
-Anyone can add their plugin to the Matcha marketplace by submitting a pull request to the [matcha repository](https://github.com/floatpane/matcha).
+If you've made something others could use, please share it. Before you do, put a comment at the top of the file that says what it does, and try it with the latest version of Matcha. A plugin that does one thing well is better than one that does five.
 
-1. Write your plugin as a `.lua` file following the API documented on this page.
+The best way is to [submit it to the marketplace](/marketplace#submitting-plugins).
 
-2. Add an entry to [`plugins/registry.json`](https://github.com/floatpane/matcha/blob/master/plugins/registry.json):
+You can also open a pull request in the [Matcha repository](https://github.com/floatpane/matcha) and add your plugin to [`plugins/registry.json`](https://github.com/floatpane/matcha/blob/master/plugins/registry.json). That's the older list, which the marketplace is replacing:
 
-   ```json
-   {
-     "name": "my_plugin",
-     "title": "My Plugin",
-     "description": "A short description of what your plugin does.",
-     "file": "my_plugin.lua",
-     "url": "https://raw.githubusercontent.com/YOUR_USER/YOUR_REPO/main/my_plugin.lua"
-   }
-   ```
+```json
+{
+  "name": "my_plugin",
+  "title": "My Plugin",
+  "description": "A short description of what your plugin does.",
+  "file": "my_plugin.lua",
+  "url": "https://raw.githubusercontent.com/YOUR_USER/YOUR_REPO/main/my_plugin.lua"
+}
+```
 
-   The `url` field points to where your plugin file is hosted. If you include the `.lua` file directly in the Matcha repo, you can omit `url` and it will default to the `plugins/` directory.
-
-3. Submit your pull request. Once merged, your plugin will appear in the TUI marketplace, the CLI, and the [online marketplace](/marketplace).
-
-**Guidelines:**
-- Keep plugins focused — one plugin, one purpose.
-- Include a comment header in your `.lua` file with a description.
-- Test your plugin with the latest version of Matcha before submitting.
-- Plugins run in a sandboxed environment — no external dependencies are available.
+`url` is the place where your file is. Leave it out if you add the file to `plugins/` in our repository.
 
 ## Example Plugins
 
-The repository includes 35+ example plugins. Here are a few to get started:
+The [`plugins/`](https://github.com/floatpane/matcha/tree/master/plugins) directory of the repository has more than 35 plugins that you can use, read and copy from.
 
-| Plugin               | Description                                  |
-| -------------------- | -------------------------------------------- |
-| `hello.lua`          | Minimal example that logs startup/shutdown   |
-| `notify_github.lua`  | Notifies when GitHub emails arrive           |
-| `send_logger.lua`    | Logs outgoing email details                  |
-| `folder_announcer.lua` | Shows a notification on folder switch      |
-| `unread_counter.lua` | Displays the unread count at the right of the inbox help bar |
-| `char_counter.lua`   | Live character count in the composer         |
-| `webhook_notify.lua` | Posts to a webhook when emails arrive        |
-| `weather_status.lua` | Shows the current weather at the right of the inbox help bar |
-| `ai_rewrite.lua`   | AI-powered email rewriting in the composer     |
-| `toggle_read.lua`  | Toggle read/unread on the selected email (configurable keybind) |
-| `prevent_auto_read.lua` | Prevent emails from being auto-marked as read when opened |
-
-Browse the full list in the [Plugin Marketplace](/marketplace) or run `matcha marketplace`.
+`hello.lua` is the smallest one. `unread_counter.lua` and `char_counter.lua` show how to put something in a help bar, and `toggle_read.lua` how to add a key. `notify_github.lua` reacts to new mail, and `prevent_auto_read.lua` to opened mail. For web requests, look at `weather_status.lua` or `webhook_notify.lua`. `ai_rewrite.lua` is a larger one, with requests, a prompt and changes to the text. It has [its own guide](/setup-guides/ai-rewrite).
 
 ## Security
 
-Plugins run in a sandboxed Lua 5.1 environment. The following standard libraries are available:
+Plugins run in a restricted Lua 5.1. They can use `base`, `string`, `table`, `math` and `package`, but not `os`, `io` or `debug`, so they can't read your files or run programs. Other Lua libraries aren't available.
 
-- `base` (print, type, tostring, pairs, ipairs, etc.)
-- `string`
-- `table`
-- `math`
-- `package` (for `require`)
-
-The `os`, `io`, and `debug` libraries are **not** available. Plugins cannot access the filesystem or execute system commands.
-
-Plugins can make HTTP requests via `matcha.http()`, with built-in safety limits: 10-second timeout, 1 MB response cap, and only `http`/`https` schemes.
+They *can* read your emails and make web requests, though. Only install plugins from people you trust.

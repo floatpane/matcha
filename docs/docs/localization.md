@@ -1,39 +1,26 @@
 # Localization Guide
 
-Matcha uses a custom i18n (internationalization) system to support multiple languages. This guide explains how to add new translations or edit existing ones.
+This page is for anyone who wants to translate Matcha or fix a translation. You don't need to know Go to improve an existing one.
 
 ## Changing Language
 
-Matcha uses the language of your system (`LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE`), or English if it is not translated.
+Matcha uses the language of your system, which it reads from `LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE`. If there's no translation for it, you get English.
 
-Set another language in the config file (`~/.config/matcha/config.json`):
+You can pick another language in Settings → General → Language, where it changes at once. You can also set it in `~/.config/matcha/config.json` and restart Matcha:
 
 ```json
 "language": "uk"
 ```
 
-Or in Matcha Settings menu → General → Language.
-
 ## File Structure
 
-```
-i18n/
-├── locales/
-│   ├── en.json       # English (base)
-│   ├── uk.json       # Ukrainian
-│   ├── es.json       # Spanish
-│   └── ...
-└── languages/
-    ├── en.go         # English plural rules
-    ├── uk.go         # Ukrainian plural rules
-    └── ...
-```
+The texts are in `i18n/locales/`, one JSON file per language. `en.json` is the original that all the others are translated from. The files in `i18n/languages/` tell Matcha the name of each language, its writing direction and how it forms plurals.
 
 ## Adding a New Translation
 
 ### 1. Create Translation File
 
-Copy `i18n/locales/en.json` to `i18n/locales/[lang].json`:
+Copy the English file and name it after the code of your language. For Spanish, that would be:
 
 ```bash
 cp i18n/locales/en.json i18n/locales/es.json
@@ -41,7 +28,7 @@ cp i18n/locales/en.json i18n/locales/es.json
 
 ### 2. Update Language Code
 
-Change the `language` field:
+Change `language` at the top of the new file to the same code:
 
 ```json
 {
@@ -54,13 +41,7 @@ Change the `language` field:
 
 ### 3. Translate All Strings
 
-Translate all message values while preserving:
-- JSON structure
-- Placeholder variables: `{count}`, `{latest}`, `{current}`, etc.
-- Technical terms: S/MIME, PGP, IMAP, SMTP, etc.
-- Commands and file paths
-
-**Example:**
+Translate the values and leave the keys as they are:
 
 ```json
 "composer": {
@@ -71,16 +52,12 @@ Translate all message values while preserving:
 }
 ```
 
+Leave placeholders such as `{count}` and `{latest}` alone as well, along with commands, file paths and names like IMAP, SMTP, PGP and S/MIME.
+
 ### 4. Handle Plural Forms
 
-Different languages have different plural rules. Matcha supports:
+Some texts depend on a number and have several forms. English needs two:
 
-- `one` - Singular (1)
-- `few` - Few items (2-4 in some languages)
-- `many` - Many items (5+ in some languages)
-- `other` - Default/all other counts
-
-**English (simple):**
 ```json
 "address_count": {
   "one": "{count} address",
@@ -88,7 +65,8 @@ Different languages have different plural rules. Matcha supports:
 }
 ```
 
-**Ukrainian (complex):**
+Other languages need more. Ukrainian, for example, has a separate form for numbers like 2, 3 and 4:
+
 ```json
 "address_count": {
   "one": "{count} адреса",
@@ -97,9 +75,8 @@ Different languages have different plural rules. Matcha supports:
 }
 ```
 
-In languages where `one` is also used for other numbers, such as 21 in Ukrainian or 0 in French, it needs the `{count}` too.
+Arabic uses all six forms that Matcha knows:
 
-**Arabic (very complex):**
 ```json
 "hours_ago": {
   "zero": "منذ {count} ساعة",
@@ -111,11 +88,12 @@ In languages where `one` is also used for other numbers, such as 21 in Ukrainian
 }
 ```
 
+Watch out for `one`. In some languages it isn't only used for the number 1: Ukrainian also uses it for 21, and French for 0. In those languages it needs the `{count}` too. The [rules for each language](#plural-rules-reference) are further down.
+
 ### 5. Register Language (Optional)
 
-If adding a completely new language not in `i18n/languages/`, create the plural rules file:
+If there's no file for your language in `i18n/languages/`, add one. This is the Spanish one:
 
-**i18n/languages/es.go:**
 ```go
 package languages
 
@@ -132,49 +110,31 @@ func init() {
 }
 ```
 
-Plural function already exists in `i18n/plural_rules.go` for common languages.
+`i18n/plural_rules.go` already has plural functions for the common languages. If none of them fits yours, add one there.
 
 ### 6. Test Translation
 
-1. Build matcha: `go build`
-2. Set language in config: `language = "es"`
-3. Restart matcha
-4. Verify all UI elements display translated text
+Build Matcha with `go build`, start it with `./matcha`, and switch to your language in Settings. Then click through the screens and see how it reads.
 
 ## Editing Existing Translations
 
 ### 1. Find Translation File
 
-Open `i18n/locales/[lang].json` for your language.
+Open `i18n/locales/` and look for the file with your language's code.
 
 ### 2. Locate Translation Key
 
-Translation keys follow dot notation matching UI structure:
+The quickest way is to search the file for the text you see on the screen. The keys are grouped by where they're used: `composer` is the screen where you write, `inbox` the inbox, `choice` the main menu, and `settings`, `settings_general` and `settings_accounts` are parts of Settings. Words that appear all over the place, like "Yes" and "Cancel", are in `common`.
 
-- `composer.*` - Email composer screen
-- `inbox.*` - Inbox view
-- `settings.*` - Settings menu
-- `settings_general.*` - General settings
-- `settings_accounts.*` - Account settings
-- `choice.*` - Main menu
-- `common.*` - Shared UI elements
-
-**Example key paths:**
-```
-composer.title
-inbox.all_accounts
-settings_general.language
-settings_encryption.password_label
-```
+In the code and in this guide, a key is written with dots, so `composer.title` means `title` inside `composer`.
 
 ### 3. Update Translation
 
-Edit the string value:
+Change the text and leave the key alone:
 
 ```json
 "composer": {
-  "title": "Redactar correo nuevo"  // Old
-  "title": "Escribir nuevo correo"  // New
+  "title": "Escribir nuevo correo"
 }
 ```
 
@@ -187,206 +147,71 @@ go build
 
 ## Translation Guidelines
 
-### Do Translate:
-✅ All UI text visible to users  
-✅ Help text and tips  
-✅ Button labels  
-✅ Menu items  
-✅ Error messages shown in UI  
-✅ Status messages  
-
-### Don't Translate:
-❌ Error logs (backend)  
-❌ Debug messages  
-❌ Protocol names (IMAP, SMTP, PGP, S/MIME)  
-❌ File paths  
-❌ Environment variables  
-❌ Command names (`matcha update`)  
-❌ Code/technical identifiers  
+Translate everything people see in the interface: labels, buttons, menus, tips, status messages and errors. Don't translate log and debug messages, commands such as `matcha update`, environment variables, file paths or other technical names.
 
 ### Placeholder Variables
 
-Keep variables intact:
+Matcha replaces the words in curly brackets when it shows the text. You can move them around in the sentence, but don't translate, rename or remove them. This is right:
 
 ```json
-// ✅ Correct
 "update_available": "Mise à jour disponible: {latest} (installé: {current})"
+```
 
-// ❌ Wrong - renamed variable
+This isn't, because Matcha doesn't know `{derniere}` or `{actuel}`:
+
+```json
 "update_available": "Mise à jour disponible: {derniere} (installé: {actuel})"
-
-// ❌ Wrong - removed variable
-"update_available": "Mise à jour disponible (installé)"
 ```
 
 ### Context-Aware Translation
 
-Some keys need context:
+The same English word can need different translations, depending on where it appears. `send` is a button, so it's a command. `sent` is a message that tells you something has happened:
 
 ```json
-// Button in composer
 "send": "Enviar"
-
-// Status message
 "sent": "Enviado correctamente"
-
-// Different contexts, different translations
 ```
 
-## Common Translation Keys
-
-### Navigation
-```json
-"common": {
-  "yes": "Sí",
-  "no": "No",
-  "cancel": "Cancelar",
-  "save": "Guardar",
-  "delete": "Eliminar",
-  "back": "Volver"
-}
-```
-
-### Relative Time
-```json
-"inbox": {
-  "just_now": "Ahora mismo",
-  "minute_ago": {
-    "one": "Hace {count} minuto",
-    "other": "Hace {count} minutos"
-  },
-  "hour_ago": {
-    "one": "Hace {count} hora",
-    "other": "Hace {count} horas"
-  }
-}
-```
+If you aren't sure where a text is used, search the code for its key.
 
 ## Plural Rules Reference
 
-### English, Spanish, Portuguese
-```
-one:   1
-other: 0, 2-∞
-```
+English, Spanish and German use `one` for 1 and `other` for everything else, including 0.
 
-### French
-```
-one:   0, 1
-other: 2-∞
-```
+French and Portuguese use `one` for 0 and 1, and `other` from 2 on.
 
-### German
-```
-one:   1
-other: 0, 2-∞
-```
+Russian and Ukrainian use `one` for 1, 21, 31 and so on (but not 11), `few` for 2 to 4, 22 to 24 and so on (but not 12 to 14), and `many` for the rest. If you leave out `many`, Matcha uses `other`.
 
-### Russian, Ukrainian
-```
-one:   1, 21, 31, 41...
-few:   2-4, 22-24, 32-34...
-other: 0, 5-20, 25-30...
-```
+Polish is the same, except that `one` is only used for 1.
 
-### Polish
-```
-one:   1
-few:   2-4, 22-24, 32-34... (not 12-14)
-many:  0, 5-21, 25-31...
-other: fractions
-```
+Arabic uses `zero` for 0, `one` for 1 and `two` for 2. After that the last two digits count: `few` for 3 to 10, `many` for 11 to 99, and `other` for what's left, such as 100.
 
-### Arabic
-```
-zero:  0
-one:   1
-two:   2
-few:   3-10
-many:  11-99
-other: 100+, fractions
-```
+Japanese and Chinese only have `other`.
 
-### Japanese, Chinese
-```
-other: all numbers (no plural distinction)
-```
+Unicode has [the rules for all languages](https://cldr.unicode.org/index/cldr-spec/plural-rules).
 
 ## Testing Checklist
 
-When adding/editing translations:
-
-- [ ] All UI screens display in target language
-- [ ] Plural forms work correctly (test with 0, 1, 2, 5, 21 items)
-- [ ] Variable interpolation works (`{count}`, `{latest}`, etc.)
-- [ ] No English text visible (except technical terms)
-- [ ] Help text fits in UI (not truncated)
-- [ ] Special characters display correctly
-- [ ] RTL languages render properly (Arabic)
+Before you send in a translation, go through all the screens and look for English text that's left over. Try counts like 0, 1, 2, 5 and 21, since that's where plurals tend to go wrong. Check that the numbers and names appear where the placeholders were, that special characters look right, and that the longer texts aren't cut off, especially in the help bar. If your language is written from right to left, check that it's shown that way.
 
 ## Contributing Translations
 
-1. Fork the repository
-2. Add/edit translation file in `i18n/locales/`
-3. Test thoroughly
-4. Submit pull request with:
-   - Translation file changes
-   - Screenshots showing translated UI
-   - Note about plural form testing
+Fork the repository, make your changes in `i18n/locales/`, and open a pull request. Please add a few screenshots of the translated screens and mention which plural forms you tried.
 
 ## Dynamic Language Switching
 
-Language changes currently require restart. To make dynamic:
-
-1. Save language to config
-2. Call `i18n.GetManager().SetLanguage(lang)`
-3. Trigger full UI re-render
-
-**Implementation:**
-
-```go
-// In settings handler
-func (m *Settings) changeLanguage(newLang string) tea.Cmd {
-    m.cfg.Language = newLang
-    config.SaveConfig(m.cfg)
-    i18n.GetManager().SetLanguage(newLang)
-    
-    // Force complete UI rebuild
-    return func() tea.Msg {
-        return LanguageChangedMsg{Language: newLang}
-    }
-}
-```
-
-Full dynamic switching requires rebuilding all TUI models with new translations.
+If you work on the code: when someone picks a language in Settings, Matcha saves it, calls `i18n.GetManager().SetLanguage()` and sends a `LanguageChangedMsg`. The app then rebuilds the current screen with the new texts, so no restart is needed. The first half is in `tui/settings_general.go` and the second in `app/app.go`.
 
 ## Troubleshooting
 
 ### Translation Not Showing
 
-1. Check language code matches file name (`uk.json` → `language = "uk"`)
-2. Verify JSON syntax is valid
-3. Rebuild: `go build`
-4. Clear cache: `rm -rf ~/.cache/matcha`
-5. Restart matcha
+Check that the code in your config matches the name of the file, so `"language": "uk"` for `uk.json`, and that the file is valid JSON. The translations are built into the program, so you also have to run `go build` again after every change.
 
 ### Missing Translations
 
-If key missing, falls back to:
-1. Base language (English)
-2. Translation key itself (e.g., `composer.title`)
-
-Check logs for fallback warnings.
+If a text isn't translated, Matcha shows the English one. If there's no English one either, you see the key itself, such as `composer.title`. That usually means there's a typo in it.
 
 ### Plural Forms Not Working
 
-1. Verify plural rules defined for language in `i18n/plural_rules.go`
-2. Check JSON structure matches expected forms (`one`, `few`, `many`, `other`)
-3. Use `tn()` function in code, not `t()`
-
-## Reference
-
-- Translation files: `i18n/locales/*.json`
-- Plural rules: `i18n/plural_rules.go`
-- Language registry: `i18n/languages/*.go`
-- Unicode CLDR: https://cldr.unicode.org/index/cldr-spec/plural-rules
+Look in `i18n/plural_rules.go` to see which forms your language uses, and check that the JSON has all of them. If the forms are fine, the code may be using `t()` where it needs `tn()`, which is the one that knows about plurals.

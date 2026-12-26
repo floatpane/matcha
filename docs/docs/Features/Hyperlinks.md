@@ -1,14 +1,7 @@
-## Hyperlink Support (OSC 8)
+# Hyperlink Support (OSC 8)
 
-Matcha supports OSC 8 hyperlinks for clickable links in the terminal.
+In most modern terminals, you can click the links in an email. Matcha uses a terminal feature called OSC 8 for this and finds out by itself whether your terminal has it. If it doesn't, you see the full address as text and can copy it.
 
-**Supported Terminals:**
-- Kitty, Ghostty, WezTerm, Alacritty, Foot
-- iTerm2, Hyper, Warp
-- VS Code integrated terminal
-- GNOME Terminal, Tilix (VTE-based terminals)
-- tmux, screen (when properly configured)
+It works in Kitty, Ghostty, WezTerm, Alacritty, Foot, iTerm2, Hyper, Warp and the terminal in VS Code, and also in GNOME Terminal, Tilix and others that are based on VTE. tmux and screen can pass links on, but you may have to configure them for it.
 
-**Behavior:**
-- **Smart Detection**: Automatically detects terminal capabilities.
-- **Fallback Mode**: Shows plain text URLs in unsupported terminals.
+You can also open links without the mouse: press `o` in an email to see a list of them.

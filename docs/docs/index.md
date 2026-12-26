@@ -1,39 +1,27 @@
 # Welcome to Matcha
 
-**Matcha** is a modern, beautiful, and feature-rich email client for the terminal, designed for speed and efficiency.
+Matcha is an email client that runs in your terminal. You can read and answer mail, write messages in Markdown, and use several accounts side by side, all from the keyboard. There's mouse support too, if you want it.
 
 ![Matcha UI](assets/overview/matchaui.png)
 
 ## Getting Started
 
-Ready to dive in? Here are a few places to start:
+[Install Matcha](/installation) first, then start it with `matcha`. It asks for your email account the first time. Gmail, iCloud and Outlook need a little preparation on their side, which the [Gmail](/setup-guides/gmail), [iCloud](/setup-guides/icloud) and [Outlook](/setup-guides/outlook) guides walk you through.
 
-- [Installation Guide](/installation) - Get Matcha running on your machine
-- [Usage & Shortcuts](/usage) - Learn how to navigate the interface
-- [Configuration](/Configuration) - Set up your accounts and preferences
-- [Localization](/localization) - Add or edit translations for your language
+After that, the [usage page](/usage) has the keys you'll need on the first day, and the [configuration page](/Configuration) explains the settings.
 
 ## Core Features
 
-Matcha is packed with features to make email management in the terminal a breeze:
+Most of what you do in Matcha is [reading and sorting mail](/Features/EMAIL_MANAGEMENT) and [writing it](/Features/COMPOSING). Unfinished messages are kept as [drafts](/Features/DRAFTS), and people you've been in touch with are suggested from your [contacts](/Features/CONTACTS). If you have more than one address, see [accounts](/Features/ACCOUNTS).
 
-- [Email Management](/Features/EMAIL_MANAGEMENT) - Read, reply, delete, and archive emails.
-- [Composing](/Features/COMPOSING) - Write emails in Markdown with rich formatting support.
-- [Account Management](/Features/ACCOUNTS) - Seamlessly manage multiple accounts.
-- [Contacts](/Features/CONTACTS) - Keep your contacts organized and easily accessible.
-- [Drafts](/Features/DRAFTS) - Save unfinished emails and pick them up later.
-- [UI](/Features/UI) - A responsive, tabbed interface with color-coding and clear focus management.
-- [Advanced](/Features/ADVANCED) - Automatic updates, smart image rendering, and performance optimization.
-- [CLI](/Features/CLI) - Send emails and manage accounts from the command line.
-- [AI Agents](/Features/AI_AGENTS) - Let AI coding agents send emails through Matcha.
-- [AI Rewrite](/setup-guides/ai-rewrite) - Rewrite email drafts using your favorite AI models.
-- [Plugins](/Features/Plugins) - Extend Matcha with Lua plugins.
+The [user interface page](/Features/UI) goes through each screen. You can change the [colors](/Features/Themes) and the [keys](/Features/Keybinds), and add features with [Lua plugins](/Features/Plugins).
+
+You can also send mail without opening the interface, using the [command line](/Features/CLI). That works well in scripts, and [AI agents](/Features/AI_AGENTS) can use it too. If you'd like a model to help with your wording, there's a plugin for [rewriting drafts](/setup-guides/ai-rewrite).
 
 ### Image & Hyperlink Support
 
-- [Image Protocol Compatibility](/Features/Images)
-- [Hyperlink Compatibility](/Features/Hyperlinks)
+Pictures and clickable links depend on your terminal. The pages on [images](/Features/Images) and [hyperlinks](/Features/Hyperlinks) list the terminals that support them.
 
----
+## Helping out
 
-Join the community and contribute on [GitHub](https://github.com/floatpane/matcha)!
+Matcha is open source, and the code is on [GitHub](https://github.com/floatpane/matcha). If Matcha isn't available in your language, or a translation reads oddly, the [localization guide](/localization) explains how to fix that.

@@ -4,113 +4,25 @@ title: Patch Email Support
 
 # Patch Email Support
 
-Matcha has first-class support for the **git mail workflow** — sending,
-receiving, viewing, and applying patches over email, without ever shelling out
-to `git apply` or `git send-email` for the core operations.
+Some projects, such as the Linux kernel, review code by email. Matcha can send, show and apply patches, so you can take part without any other tools for it.
 
-This covers four user-facing flows:
-
-| Flow | CLI | TUI key |
-|------|-----|---------|
-| Send a patch | `matcha send-patch` | `P` (from any email) |
-| Apply a received patch | `matcha apply` | `p` (from a patch email) |
-| View a patch with syntax-highlighted diff | — | automatic |
-| Apply + commit in one step | — | `p` then confirm |
-
----
-
-## Architecture
-
-Two standalone libraries do the heavy lifting:
-
-| Library | Role |
-|---------|------|
-| [`go-mailpatch`](https://github.com/floatpane/go-mailpatch) | Parses RFC 5322 `git format-patch` emails into structured diffs, series metadata, and commit messages |
-| [`go-patchapply`](https://github.com/floatpane/go-patchapply) | Applies structured diffs to a directory filesystem (no git), generates patches via `git format-patch --stdout` |
-
-The `gitmail` package (`gitmail/gitmail.go`) is the thin bridge that combines
-both: `mailpatch.ParseBytes()` → `patchapply.ApplyPatch()`.
-
-### Key source files
-
-| File | Responsibility |
-|------|----------------|
-| `gitmail/gitmail.go` | Core bridge: `Apply`, `ApplySeries`, `GeneratePatch`, `ParsePatch`, `IsPatch` |
-| `cli/gitmail_apply.go` | `matcha apply` CLI command |
-| `cli/gitmail_send.go` | `matcha send-patch` CLI command |
-| `view/patch.go` | Patch detection (`DetectPatch`) and TUI rendering (`RenderPatchBody`) |
-| `view/diffview/diffview.go` | Full-width solid-block diff rendering with line numbers and syntax highlighting |
-| `view/highlight.go` | Fallback diff highlighting (`HighlightDiff`) |
-| `tui/email_view.go` | Email viewer — patch display, keybinding dispatch for `p` / `P` |
-| `tui/patch_send.go` | Patch-send form (repo, range, to, cc, preview) |
-| `internal/send/send.go` | `ApplyPatchCmd`, `CommitPatchCmd`, `SendPatchCmd`, `SendRawPatchCmd` |
-| `app/app.go` | Orchestrates TUI messages between email viewer, patch-send form, and send commands |
-
----
+If you only want to use this, the first three sections are for you. The rest explains the code.
 
 ## Receiving & Viewing Patches
 
-### Detection
-
-When an email is opened, `view.DetectPatch()` checks whether the body contains
-a git patch:
-
-1. **MIME gate** — only `text/plain` bodies are checked. HTML emails are
-   rejected immediately.
-2. **Content sniff** — looks for `diff --git` in the body. This is the primary
-   signal, not content-type headers or subject alone.
-3. **CRLF normalization** — `\r` is stripped from `\r\n` line endings before
-   parsing. This is critical: `go-mailpatch`'s body/diff separator (`---`)
-   detection fails on `\r\n`, which would cause the diffstat block to leak
-   into the commit message.
-4. **Subject prefix parsing** — `parseSubjectPrefix()` extracts series
-   metadata from `[PATCH]`, `[PATCH v2]`, `[PATCH 1/3]`, `[RFC PATCH v3 2/5]`,
-   etc., yielding the clean subject, series index, series total, and version.
-
-### Rendering
-
-If a patch is detected, the email viewer renders a rich layout:
-
-- **Patch badge** — a `[📮 Patch]` badge appears in the email header.
-- **Metadata banner** — a bordered box showing "📮 Git Patch", the subject,
-  author, series info (e.g. `3/5 v2`), and a colorized diffstat summary
-  ("Files: N changed, N insertions(+), N deletions(-)").
-- **Commit message** — rendered as plain text below the banner.
-- **Diffstat block** — each file entry is colorized: file paths in secondary
-  color, `+` in green, `-` in red.
-- **Diff section** — rendered by `diffview.RenderUnified()` as full-width
-  solid blocks with background colors per line type (green = added, red =
-  deleted, dark gray = context), line-number columns, and per-language syntax
-  highlighting (Go, Python, JS/TS, Rust, C/C++, Java, Ruby, Bash, HTML, CSS,
-  JSON, YAML, SQL, Markdown — detected from file extension).
-
-The help bar shows `p: apply patch` only when the email is a patch with an
-actual diff (not a cover letter).
-
----
+When you open an email with a patch, Matcha shows it as a colored diff with line numbers. Above that you see the author, the commit message, how many files and lines change, and the position in the series, if there is one.
 
 ## Applying Patches
 
 ### From the TUI (`p` key)
 
-Press `p` in the email viewer when viewing a patch:
+Press `p` while you're looking at a patch. Matcha applies it to *the directory you started Matcha in*, and then commits it. The commit has the original author's name and the full message, without the `[PATCH]` in front of the subject. If you sign your commits, git asks for your passphrase as usual.
 
-1. **Apply to working tree** — `internal/send.ApplyPatchCmd()` strips CRLF,
-   splits the body from the diff via `mailpatch.SplitBodyDiff()`, parses the
-   diff into structured `FileChange` objects, then calls
-   `patchapply.Apply()` on a `DirFS` confined to the current directory.
-   Changes are **transactional per file**: every hunk is matched in memory
-   before anything is written. If a hunk conflicts, the file is left
-   untouched.
-2. **Stage** — `git add -A` stages all changes.
-3. **Commit** — `CommitPatchCmd()` builds a commit message by stripping the
-   `[PATCH...]` prefix from the subject and appending the commit message body
-   (including trailers like `Signed-off-by`, `Co-developed-by`). The original
-   author's name and email are extracted from the `From:` line at the start of
-   the text, if there is one, or the `From:` header and passed as
-   `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`. The commit runs via
-   `tea.ExecProcess`, which releases the terminal so GPG pinentry can run for
-   signed commits, then restores the TUI.
+If a part of the patch doesn't fit a file, that file isn't changed.
+
+The commit only contains the files from the patch. If you've been working on something else in the same directory, that's left alone. Your own changes to one of the patched files are committed along with it, though.
+
+The key isn't offered for cover letters, since there's nothing to apply.
 
 ### From the CLI (`matcha apply`)
 
@@ -118,25 +30,13 @@ Press `p` in the email viewer when viewing a patch:
 matcha apply [patch-file] [flags]
 ```
 
-The CLI apply **never runs git** — it only writes files. No commit, no index,
-no HEAD movement. See the [CLI docs](../Features/CLI.md#matcha-apply) for
-flags and examples.
-
----
+This only changes the files. It never runs git, so nothing is committed. The [CLI page](../Features/CLI.md#matcha-apply) has the options and some examples.
 
 ## Sending Patches
 
 ### From the TUI (`P` key)
 
-Press `P` in the email viewer to open the patch-send form:
-
-- **Fields**: repo path, commit range, To, Cc.
-- **Preview** — press `ctrl+p` to generate the patch and preview the output
-  before sending.
-- **Send** — generates the patches via `git format-patch --stdout`, turns them
-  into one email each (`gitmail.PatchEmails()`), rewrites the `From:` header to
-  your account's sending identity, collects recipients from the patch headers +
-  form fields, and delivers via SMTP.
+Press `P` in any email to open the form. Enter the path to the repository, the range of commits and the recipients. `ctrl+p` shows you what will be sent.
 
 ### From the CLI (`matcha send-patch`)
 
@@ -144,42 +44,57 @@ Press `P` in the email viewer to open the patch-send form:
 matcha send-patch [flags]
 ```
 
-See the [CLI docs](../Features/CLI.md#matcha-send-patch) for flags and
-examples.
+The [CLI page](../Features/CLI.md#matcha-send-patch) has the options and some examples.
 
 ### From-rewriting
 
-SMTP servers reject messages whose `From:` header doesn't match the
-authenticated account. Matcha rewrites the `From:` header to your configured
-account's sending identity before sending. If somebody else wrote the commit,
-the text starts with a `From:` line that names the author, as with `git
-send-email`, so the patch is still applied under the author's name.
-
----
-
-## Detection Summary
-
-| Signal | Where | How |
-|--------|-------|-----|
-| MIME type | `view/patch.go` | Must be `text/plain`; HTML rejected |
-| Body content | `view/patch.go` | `diff --git` presence — primary detection |
-| Subject prefix | `view/patch.go` (`parseSubjectPrefix`) | Parses `[PATCH]`, `[RFC PATCH]`, `[PATCH vN]`, `[PATCH n/m]` for series metadata |
-| Full RFC 5322 parse | `gitmail/gitmail.go` (`IsPatch`) | `mailpatch.ParseBytes()` + `HasDiff()` — used for CLI |
-| CRLF handling | `view/patch.go`, `internal/send/send.go` | `\r` stripped before `SplitBodyDiff` to prevent diffstat leaking into commit message |
-
-No content-type header inspection is done at the email protocol level —
-detection is purely body-content-based (`diff --git` presence) gated by MIME
-type being plain text.
-
----
+Mail servers reject emails whose sender doesn't match the account, so patches always come from your own address. If someone else wrote the commit, the text starts with a `From:` line that names them, as with `git send-email`. The patch is then still applied under their name.
 
 ## Keybindings
 
-| Key | Context | Action |
-|-----|---------|--------|
-| `p` | Email viewer (patch email) | Apply patch to working tree + commit |
-| `P` | Email viewer (any email) | Open patch-send form |
-| `ctrl+p` | Patch-send form | Preview generated patch |
+`p` and `P` are called `apply_patch` and `send_patch` in your [keybinds](../Features/Keybinds.md), and you can change them there.
 
-These can be customized via `apply_patch` and `send_patch` in your
-[keybindings config](../Features/Keybinds.md).
+## Architecture
+
+Two of our libraries do most of the work. [`go-mailpatch`](https://github.com/floatpane/go-mailpatch) reads the emails that `git format-patch` makes and returns the diff, the message and the place in the series. [`go-patchapply`](https://github.com/floatpane/go-patchapply) applies a diff to a directory without git, and runs `git format-patch` when you send one. The `gitmail` package connects the two.
+
+### Key source files
+
+```
+gitmail/gitmail.go           reads, applies and generates patches
+cli/gitmail_apply.go         matcha apply
+cli/gitmail_send.go          matcha send-patch
+view/patch.go                recognizes patches and draws them
+view/diffview/diffview.go    draws the diff
+view/highlight.go            simpler highlighting, as a fallback
+tui/email_view.go            the email reader, including p and P
+tui/patch_send.go            the form for sending
+internal/send/send.go        applies, commits and sends from the interface
+app/app.go                   passes messages between all of these
+```
+
+### Detection
+
+`view.DetectPatch()` decides whether an email is a patch. The email has to be plain text and contain `diff --git`. HTML emails are never treated as patches, and other headers don't matter.
+
+Before it reads the patch, it changes the line endings from `\r\n` to `\n`. This is easy to overlook, but it's important: `go-mailpatch` looks for the `---` between the message and the diff, and doesn't find it with the wrong line endings. The list of changed files would then end up in the commit message.
+
+`parseSubjectPrefix()` gets the version and the place in the series from subjects such as `[PATCH v2]`, `[PATCH 1/3]` or `[RFC PATCH v3 2/5]`.
+
+The command line has the whole message to work with, so it uses `IsPatch` in `gitmail/gitmail.go`, which parses it in full.
+
+### Rendering
+
+`RenderPatchBody` draws the box at the top, the message and the list of files. The diff comes from `diffview.RenderUnified()`. It fills the whole width and uses different backgrounds for added, deleted and unchanged lines. The language is taken from the file name and highlighted as in [code blocks](./code-blocks.md).
+
+### Applying
+
+`ApplyPatchCmd()` splits the message from the diff, parses the diff and passes it to `patchapply.Apply()`, which can't leave the current directory. Each file is checked in memory before it's written.
+
+Only the files the patch touched are staged, so unrelated work doesn't end up in the commit.
+
+`CommitPatchCmd()` then builds the commit message, including lines such as `Signed-off-by`. The author comes from the `From:` line in the text or, if there isn't one, from the header, and is given to git in environment variables such as `GIT_AUTHOR_NAME`. Git runs through `tea.ExecProcess`, which hands it the terminal for a while so that it can ask for a passphrase.
+
+### Sending
+
+`gitmail.PatchEmails()` turns the output of `git format-patch` into one email per commit. After that the sender is replaced, the recipients from the form and the patch are put together, and the emails are sent over SMTP.

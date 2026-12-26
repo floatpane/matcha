@@ -1,159 +1,127 @@
 # User Interface
 
-Matcha features a modern terminal interface built for efficiency and aesthetics. Most screens are built from the same parts: rounded panels with a title in the top border, lists where `▌` marks the selected row, and a help bar of key hints along the bottom of the screen.
+This page goes through Matcha screen by screen. You don't have to read it to use Matcha, but it's a good place to look if you wonder what a symbol means or whether something can be clicked.
 
-Colors come from your [theme](/Features/Themes), and primary text keeps your terminal's own text color. Theme colors that wouldn't read on your terminal's background, such as pale grays on a light terminal, are adjusted to suit it. When the theme leaves out the optional `border`, `selection_bg` and `hover_bg` colors, Matcha works them out from the theme and the background (see [Optional Colors](/Features/Themes#optional-colors)).
+Most screens work the same way. Lists and emails are in panels with a title at the top, `▌` marks the selected row, and the panel that has the focus has a colored border. The bar at the bottom shows the most important keys. If the terminal is small, Matcha leaves out the logo, some columns and the borders, so there's more room for your mail.
 
-## Key Features
+The colors come from your [theme](/Features/Themes), and normal text has the color you've set in your terminal. If a color would be hard to read on your background, Matcha adjusts it.
 
-- **🎨 Beautiful TUI**: Clean, modern, customizable terminal interface built with Bubble Tea, with a consistent look across screens.
-- **⌨️ Vim-like Keybindings**: Efficient keyboard navigation (`j/k`, `h/l`, etc.) that you can remap in [`keybinds.json`](/Features/Keybinds).
-- **🖱️ Mouse Support**: Optional clicks, hover highlights, wheel scrolling and draggable scrollbars. See [Mouse Support](#mouse-support).
-- **📱 Responsive Design**: Adapts to your terminal window size. On small terminals the logo, extra columns and panel borders make room for the content.
-- **🎯 Focus Management**: The focused pane has an accent-colored border, and `▌` marks the selected row.
-- **📑 Tabbed Interface**: With several accounts, tabs above the inbox switch between **All Accounts** and each account.
-- **🎭 Styled Elements**: Unread mail is bold, read mail is muted, and warnings and errors stand out in their own colors.
-- **💬 Contextual Help**: The help bar along the bottom of each screen shows the main keys that work there. With [mouse support](#mouse-support) on, you can click most of them.
+Matcha uses icons from Nerd Fonts. If you see empty boxes in their place, set your terminal to a Nerd Font.
 
 ## Screens
 
-::: tip
-The icons in Matcha's menus, lists, composer, help bars and notifications come from Nerd Fonts. Use a Nerd Font in your terminal to see them.
-:::
-
 ### Main Menu
 
-The main menu shows, from the top:
+At the top is the logo, with your name and address below it, or the number of accounts if you have several. If there's something you should know, such as a new version or a [conflict between your keys](/Features/Keybinds#conflict-warning), it's shown next.
 
-- The Matcha logo, with your account's name and address (or how many accounts you have) under it.
-- Notices, such as a [keybind conflict](/Features/Keybinds#conflict-warning) or a new version with the `matcha update` command that installs it.
-- A card titled "What would you like to do?" with **View Inbox**, **Compose Email**, **Drafts** (only when you have saved drafts), **Plugin Marketplace** and **Settings**. Each entry shows its number at the right edge: press the number to open it, or move with `↑/↓` and press `enter`.
+Below that is the menu: View Inbox, Compose Email, Drafts, Plugin Marketplace and Settings. Drafts is only there if you have any. Press the number at the end of a row to open it, or use the arrow keys and `enter`.
 
 ### Inbox
 
-Each email takes one row: sender, subject and date, plus the account on the **All Accounts** tab. When the list is narrow, dates get shorter: `8h` instead of `8 hours ago`, and older emails show just the day and month in your date format, such as `15/11`, plus the year for emails from earlier years. With **Settings** → **General** → **Detailed Dates** on, dates stay in full. The date and account columns make way for the subject when space runs out.
+Every email has a row with the sender, the subject and the date. Unread emails are bold and have a `●`. On the All Accounts tab, you also see which account an email belongs to.
 
-- **Marks**: unread emails are bold and marked `●`, and emails picked in [visual mode](/usage#visual-mode-multi-select) are marked `✓`.
-- **Borders**: the list's top border shows the folder name and, on the right, the number of emails and, when they apply, the unread count, the active filter, `threaded` and how many emails are picked. The bottom border shows your position, such as `12/250`.
-- **Tabs**: with several accounts, tabs above the list switch between accounts and, when there is room, show their unread counts.
-- **Folders**: unless the terminal is very narrow, a sidebar on the left lists the account's folders with their unread counts. With several accounts, **All Accounts** lists the folders of all of them and adds up their counts.
-- **Threads**: in [threaded view](/Features/THREADED_VIEW), a conversation with more than one email takes one row that starts with `▸` and ends with its number of emails, such as `▸ Lunch plans (3)`. Press `enter` on it to show its emails, each marked `↳`, under a `▴ Close thread (3)` row. Single emails look as usual.
-- **Preview**: with [split view](/Features/SPLIT_VIEW), the email you open appears in a preview pane beside the list, or below it when **Settings** → **General** → **Split Pane Orientation** is **Vertical**. The pane shows the email's subject in its top border. The help bar's `switch pane` key moves the focus between the list and the preview.
+If there isn't much room, dates get shorter, so "8 hours ago" becomes `8h`, and older emails only show the day and month. After that, the date and the account make way for the subject. If you'd rather always have full dates, turn on Settings → General → Detailed Dates.
+
+The top border of the list has the name of the folder and the number of emails. It also shows how many are unread, whether a filter is on and how many emails you've [selected](/usage#visual-mode-multi-select). The bottom border tells you where you are, for example `12/250`.
+
+If you have several accounts, they're in tabs above the list, with their unread counts if there's room. The folders are on the left, unless the terminal is very narrow. All Accounts shows the folders of all your accounts and adds up the unread emails.
+
+In [threaded view](/Features/THREADED_VIEW), a conversation is a single row such as `▸ Lunch plans (3)`, and `enter` opens it. In [split view](/Features/SPLIT_VIEW), emails open beside the list or below it.
 
 ### Email Reader
 
-The email reader shows, from the top:
+The subject, the sender, the recipients and the date are at the top. After the date you can see whether the email was signed or encrypted with [S/MIME](/Features/SMIME) or [PGP](/Features/PGP), whether it's a git patch, and how many attachments it has.
 
-- **Header**: the subject, the sender and the recipients, then the date and how long ago it was. Badges after the date show the [S/MIME](/Features/SMIME) or [PGP](/Features/PGP) status (such as `✅ PGP verified` or `⚠ PGP unverified`), a git patch (`📮 patch`) and the number of attachments (`📎 2`).
-- **Calendar invite**: a [calendar invite](/Features/CALENDAR) appears as a card with the event's details and the keys that answer it.
-- **Body**: the message itself, with a scrollbar at the right edge when it is longer than the screen. An email without any text, such as a scan sent as a PDF, says `(no text)`.
-- **Attachments**: press `tab` to move into the list and `enter` to download one.
-- **Help bar**: the keys for this email, such as `r: reply` and `d: delete`, on up to two rows.
+If the email is a [calendar invite](/Features/CALENDAR), the event comes next, with the keys to answer it. Then comes the text, with a scrollbar if it's longer than the screen. Emails without any text, such as a scan sent as a PDF, say `(no text)`.
 
-On short terminals the help bar, the header and the attachment list shrink to one line each, and the invite card is hidden if needed, to leave the body a few rows.
+The attachments are below the text. Press `tab` to get there and `enter` to download one.
+
+If the terminal is very low, the top, the attachments and the help bar shrink to one line each, and the invite is hidden if that isn't enough.
 
 ### Composer
 
-The composer is a bordered card that fills the screen above its help bar, at most 110 columns wide and centered on wider terminals. On terminals narrower than 60 columns or shorter than 14 rows it fills the screen without a border.
+At the top it says whether you're writing a new message, a reply or a forward, and which address you're sending from. Then come the fields for the sender, the recipients and the subject. If an address isn't valid, its field turns red and tells you what's wrong.
 
-- **Title**: says what you are writing (**Reply**, **Forward** or **New message**), with the address you send from at the top right.
-- **Fields**: From, To, Cc, Bcc and Subject come first, with their labels on the left. A field with an invalid address shows its label in the `danger` color and the error under it.
-- **Links**: while Cc and Bcc are hidden, a `Cc · Bcc` link at the end of the To row shows them when you click it. With several accounts, a `⇄ switch` link on the From row opens the account picker when you click it.
-- **Body**: fills the rest of the card. Your signature is folded into one line under it and opens into a small editor when you focus or click it.
-- **Attachments row**: under the signature, a row lists your attachments (name and size), a `+ Attach` button that opens the file picker, and the **Sign** and **Encrypt** toggles for [PGP](/Features/PGP) and [S/MIME](/Features/SMIME) when they are available, marked `✓` when on and `○` when off.
-- **Send**: the help bar and the **Send** button share the row under the card.
-- **Tips**: the tip for the focused field is in the card's bottom border unless **Settings** → **General** → **Hide Contextual Tips** is on.
-- **Dialogs**: questions, such as whether to exit and save the draft, open as small dialogs over the dimmed form.
+Cc and Bcc are hidden at first. You can bring them up from the command palette or by clicking `Cc · Bcc` at the end of the To row. If you have several accounts, there's a `⇄ switch` on the From row that you can click to choose another one.
 
-With **Settings** → **General** → **Show Original on Reply** on, a reply shows the email you are answering in a pane beside it, with the email's subject in the top border (**Original message** when it has none). The reply's card fills its side, and the original's pane ends on the same row as the card. When **Split Pane Orientation** is **Vertical**, the original goes under the reply instead. Press `ctrl+]` to move between the two.
+The rest is for your text. Your signature is folded into one line below it. Go there or click it if you want to change it for this email.
+
+The next row has your attachments, the `+ Attach` button and, if you've set up [PGP](/Features/PGP) or [S/MIME](/Features/SMIME), the switches for signing and encrypting. `✓` means on and `○` means off. The Send button is at the very bottom, next to the help bar.
+
+Matcha shows a tip for the field you're in. When you know your way around, you can turn on Settings → General → Hide Contextual Tips.
+
+When you reply, you can have the original email next to your text. Turn on Settings → General → Show Original on Reply. If Split Pane Orientation is set to Vertical, the original is below your reply. `ctrl+]` moves between the two.
 
 ### Settings and Lists
 
-Settings has two panels: the categories on the left (**General**, **Accounts**, **Theme**, **Mailing Lists**, **App Encryption**, **Plugins** and **Contacts**) and a preview of the selected page on the right.
+The categories are on the left: General, Accounts, Theme, Mailing Lists, App Encryption, Plugins and Contacts. On the right you see what's in the selected one. Press `enter` or the right arrow to go there. In General, a tip below the list explains the selected option.
 
-- Press `enter` or `→` to step into the page.
-- On/off options are switches (`● ON` / `○ OFF`). On the **General** page, the tip for the selected option appears under the list unless tips are hidden.
-- Drafts, the Plugin Marketplace and the file pickers share this look: a titled panel, `▌` on the selected entry, and your position in the bottom border.
-- Questions such as "Delete this draft?" open a small panel with **Yes** and **No** buttons, and `y` and `n` answer them too.
+The drafts, the marketplace and the file pickers look much the same. When Matcha asks you something, such as "Delete this draft?", you can answer with `y` or `n` or use the buttons.
 
 ### Forms and Prompts
 
-Adding or editing an account opens a card with labeled fields:
+When you add an account, the first field is the protocol: `imap`, `jmap`, `pop3` or `maildir`. Change it with the left and right arrows, and the fields below change with it. The forms for contacts, mailing lists and signatures work in the same way.
 
-- Under a short description, the first field picks the protocol: a button for each of `imap`, `jmap`, `pop3` and `maildir`, or a compact `‹ imap ›` control on narrow terminals.
-- While that field is focused, `←/→` changes the protocol, and the fields below change to match.
-- When there is room, a tip for the focused field appears at the bottom of the card, below a divider, unless tips are hidden.
+If you use [app encryption](/Features/Encryption), Matcha asks for your password before it shows anything.
 
-The contact, mailing list and signature editors use the same kind of card. With [app encryption](/Features/Encryption) on, Matcha starts with a password prompt under its logo.
-
-The first time you start Matcha with an account set up, a setup guide:
-
-- introduces Matcha's features,
-- on macOS offers the menu bar helper, and on macOS and Linux the `mailto:` redirect,
-- walks you through a demo inbox,
-- asks whether to turn on [mouse support](#mouse-support).
-
-The dots under the guide's card show your progress: `●` is the current step, `◉` a step you finished and `○` a step still to come.
+The first time you start Matcha with an account, a short guide shows you around in a demo inbox and asks whether you want to use the mouse. On macOS and Linux it also offers to make Matcha the program that opens `mailto:` links, and on macOS it offers a helper for the menu bar.
 
 ### Command Palette
 
-Press `ctrl+k` to open the [command palette](/Features/Keybinds#command-palette) in the middle of the screen. The screen behind it is dimmed while it is open. Type to filter the commands, press `enter` to run one, or `esc` to close the palette.
+`ctrl+k` opens a list of everything you can do on the current screen. Type to search it, press `enter` to run a command or `esc` to close it. There's more about it under [keybinds](/Features/Keybinds#command-palette).
 
 ### Notifications
 
-Errors, confirmations and plugin messages appear as small boxes in the top-right corner, stacked when there are several. They stay on top of everything, the command palette included, and go away by themselves after a few seconds.
+Errors, confirmations and messages from plugins appear in the top right corner and go away after a few seconds. Press `x` to close one sooner.
 
-- Most of them show an `x: close` hint: press `x` or click the hint to close one sooner.
-- After you send, delete, archive or move email, a notice such as **Message sent** offers `u: undo` for a few seconds (see `undo_delay_seconds` in [Configuration](/Configuration)). Press `u` or click the hint to undo.
-- If the mail server does not answer when an email is to be deleted, archived or moved, a notice says that Matcha will do it later. The email stays off the list, and Matcha tries again when it next fetches the folder, three times in all, and once more when you quit. Press `u` to put the email back instead. If the last try fails too, or if the server refuses, the email comes back and a notice gives the reason.
-- When you quit, Matcha first finishes the removals and the emails that are on their way. Press `ctrl+c` again to quit at once: an email that was not sent stays in your drafts. If you close the terminal window, Matcha saves the email you are writing in your drafts and finishes the rest for up to five seconds.
+After you send, delete, archive or move an email, you can press `u` to undo it while the notification is there. You can [set how long that is](/Configuration#timing-and-storage). Neither key does this while you're typing in a text field, and you can [change both](/Features/Keybinds).
 
-The two keys are `global.dismiss_notification` and `composer.undo_send` in [`keybinds.json`](/Features/Keybinds). They do nothing while you type in a text field.
+If the mail server doesn't answer when you delete, archive or move an email, Matcha takes the email off the list and tries again later. It tries three times, when it next fetches the folder, and once more when you quit. Until then, `u` brings the email back. If all of that fails, or if the server says no, the email returns to the list and a notification tells you why.
+
+When you quit, Matcha first finishes what it's doing. If you can't wait, press `ctrl+c` again. An email that hasn't been sent by then stays in your drafts. If you close the terminal window instead, Matcha saves what you're writing as a draft and takes up to five seconds to finish the rest.
 
 ## Mouse Support
 
-Mouse support is off until you turn it on. With it on, you can click, scroll and drag in Matcha, and every key works as before.
+You can use Matcha with a mouse as well. This is off unless you turn it on, and all the keys keep working.
 
 ### Turning It On
 
-- **Setup guide**: the first time you start Matcha with an account set up, the setup guide asks. Press `y` to enable the mouse or `n` to stay keyboard only. With [app encryption](/Features/Encryption) on, Matcha skips the setup guide, so use **Settings** instead.
-- **Settings**: open **Settings** → **General** and switch **Mouse Support** on. The change takes effect immediately and is saved. With app encryption on, the saved setting applies each time you unlock Matcha.
-- **Configuration file**: add `"mouse_enabled": true` to `~/.config/matcha/config.json` (see [Configuration](/Configuration)). Changes to the file apply the next time you start Matcha.
+The guide you see on the first start asks about it. Later, you can change it in Settings → General → Mouse Support, and it works right away.
+
+You can also add `"mouse_enabled": true` to your [config](/Configuration) and restart Matcha. If you use app encryption, Matcha skips the guide, so turn it on in Settings.
 
 ### What You Can Do
 
-- **Hover**: rows, tabs, folders, buttons, links and key hints light up under the pointer. Rows use the theme's `hover_bg` color. Hovering never changes the selection, except in the command palette, where the highlight follows the pointer. Pressing a key hides the highlight until you move the mouse again.
-- **Click key hints**: a hint that lights up under the pointer can be clicked, and the click does exactly what pressing its key does, including keys you remapped. A hint that names two keys for the same action, such as `esc/tab: back to email body`, presses the first one. These hints never light up and can't be clicked:
-  - hints for moving around, such as `↑/↓: navigate`, `←/→: accounts` and the composer's `tab/shift+tab: navigate`,
-  - the main menu's `1-5: jump`, since a click can't tell which number you mean,
-  - plain notes, such as the composer's `Markdown/HTML`.
-- **Click and double-click**: in lists, such as the inbox, drafts, the marketplace, the file pickers and the lists in Settings, a click selects an entry and a double-click does what `enter` does. On the main menu, the Settings categories, the folder sidebar and the account tabs, a single click is enough.
-- **Wheel**: the wheel scrolls the pane under the pointer, even when another pane has the focus. In the inbox it scrolls the list and keeps the selected email unless it would leave the screen, and it loads more emails when you reach the end. The folder sidebar and the search results scroll without changing anything. In menus and other lists the wheel moves the selection.
-- **Scrollbars**: lists and panes that hold more than fits, such as the inbox, the preview, the composer's body and the command palette, show a scrollbar in their right border. The full-screen email reader shows it at the right edge of the screen. Click the scrollbar to jump there, or drag its handle (the heavy `┃`), which turns the accent color under the pointer.
-- **Buttons and dialogs**: **Send**, **Yes**/**No** and other buttons can be clicked. A click outside the command palette, the search box, the move or jump folder lists, or one of the composer's dialogs closes it like `esc`.
+Anything that can be clicked lights up when you point at it. In lists, a click selects a row and a double-click opens it. The main menu, the folders, the tabs and the categories in Settings only need a single click.
+
+The hints in the help bar can be clicked too, and do the same as their key. If a hint has two keys, as in `esc/tab: back to email body`, you get the first one. Some hints only describe how to move around, such as `↑/↓: navigate`, or are just a note. Those don't light up.
+
+The wheel scrolls whatever is under the pointer, even if the focus is somewhere else. In the inbox, the selected email stays selected until it's off the screen, and more emails load when you get to the end. In menus and most other lists, the wheel moves the selection.
+
+You can click a scrollbar to jump to a place or drag its handle. To close the command palette, the search or a dialog, click somewhere next to it.
 
 ### Screen by Screen
 
-| Screen | With the mouse |
-| ------ | -------------- |
-| Main menu | Click an entry to open it. The wheel moves the selection. |
-| Inbox | Click an email to select it and double-click to open it. Click a tab to switch accounts. In visual mode, a click moves the end of the selection. |
-| Folder sidebar | Click a folder to open it. The wheel scrolls the folders without switching. |
-| Split view | Click the list or the preview to focus it. In the preview, attachments, key hints and the scrollbar work as in the email reader. |
-| Search | Click a result to show the results with that email selected. The wheel scrolls the results. |
-| Email reader | Click an attachment to select it and double-click it to download it. Click elsewhere to go back to the body. The wheel scrolls the message. |
-| Composer | Click a field to focus it, or click in the body to place the cursor. Click `Cc · Bcc`, `⇄ switch`, `+ Attach`, **Send**, the signature line, or a **Sign** or **Encrypt** toggle. Point at an attachment and click its `✕` to remove it. Click a contact, spelling or emoji suggestion to accept it. |
-| Reply with the original | With **Show Original on Reply** on, click the reply or the original email to focus it. The original's attachments and scrollbar work as in the email reader. The wheel scrolls the side under the pointer. |
-| Settings | Click a category or its preview to open it. Click a list entry to select it and double-click to activate it. A single click flips a switch or picks an option. The wheel over the categories moves between them. |
-| Command palette | Point at a command and click to run it. The wheel moves the selection. |
-| Move or jump to folder | Click a folder to select it, then click it again to confirm. The wheel moves the selection. |
-| Forms | Click a field to focus it and a protocol to pick it. In the contact editor, click a suggestion to accept it. |
-| Notifications | Click `x: close` to close one or `u: undo` to undo. A click on a notification never reaches what is under it. |
+Most of it works as you'd expect. These are the things you may not find on your own.
+
+In the inbox, if you're selecting several emails, a click extends the selection up to that row. Scrolling over the folders doesn't open any of them.
+
+When you search, click a result to go to the list of results with that email selected.
+
+In an email, click an attachment to select it and double-click to download it. A click anywhere else takes you back to the text. The split preview and the original next to a reply work the same way.
+
+In the composer, click in the text to put the cursor there. To remove an attachment, point at it and click the `✕`. Suggestions for contacts, spelling and emoji can be clicked as well.
+
+In Settings, one click is enough to flip a switch or pick an option.
+
+When you move an email, click the folder once to select it and again to confirm.
+
+A click on a notification never reaches what's underneath, so you can't hit something by accident.
 
 ### Pointer Shapes
 
-Some terminals let applications change the mouse pointer (the OSC 22 escape sequence). In those, the pointer becomes a hand over most things you can click and a text cursor over the composer's text fields. Other terminals ignore the request and keep their usual pointer. Matcha restores the default pointer when it quits.
+In some terminals, the pointer turns into a hand over things you can click and into a text cursor over text fields. This needs a feature called OSC 22. If your terminal doesn't have it, the pointer stays the way it is.
 
-::: tip Selecting text
-With mouse support on, Matcha receives your clicks and drags, so the terminal's own text selection doesn't start. Many terminals still let you select text while you hold `Shift`. Some use another key, so check your terminal's documentation, or turn mouse support off in **Settings** → **General**.
-:::
+### Selecting text
+
+With mouse support on, dragging no longer selects text in your terminal, because Matcha gets the clicks. In many terminals you can still do it while holding `shift`. If that doesn't work, look for the right key in your terminal's documentation. When you only want to copy an email, `y` is quicker.

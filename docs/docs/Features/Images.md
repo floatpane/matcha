@@ -1,63 +1,44 @@
 # Image Protocol Compatibility
 
-::: tip
-This feature is optional. To disable image display, go to Settings > General > Disable Image Display: ON. Press `i` to toggle image display for one email. Matcha blocks remote images by default; press `I` while viewing an email to load its remote images. This permission lasts only for the current message view. To load them in every email, see [Remote Images](#remote-images). Image decoding uses a sandboxed subprocess on Linux (via Landlock + seccomp) through [termimage](https://github.com/floatpane/termimage).
-:::
-Matcha supports modern terminal image protocols for displaying images directly in your terminal. This allows for rich email viewing with inline images, including those embedded in HTML emails (CID references), remote images, and base64-encoded data URIs.
+Matcha can show pictures right in the terminal, both the ones that are part of an email and the ones it links to. Your terminal has to support one of the three protocols below.
 
+If you don't want to see pictures, turn on Settings → General → Disable Image Display. To show or hide them in just one email, press `i`.
 
 ## Supported Protocols
 
-### 🖼️ Kitty Graphics Protocol
+### Kitty Graphics Protocol
 
-Full support is provided for terminals implementing the Kitty Graphics Protocol.
+This one works in [Kitty](https://sw.kovidgoyal.net/kitty/), [Ghostty](https://ghostty.org/), [WezTerm](https://wezfurlong.org/wezterm/), [Wayst](https://github.com/91861/wayst) and [Konsole](https://konsole.kde.org/).
 
-**Supported Terminals:**
-- [Kitty](https://sw.kovidgoyal.net/kitty/)
-- [Ghostty](https://ghostty.org/)
-- [WezTerm](https://wezfurlong.org/wezterm/)
-- [Wayst](https://github.com/91861/wayst)
-- [Konsole](https://konsole.kde.org/)
+### Sixel
 
-### 🖼️ Sixel
+Sixel is an older format that works in [Foot](https://codeberg.org/dnkl/foot) and [mlterm](https://github.com/arakiken/mlterm), and in [Zellij](https://zellij.dev/) on top of any terminal. If your terminal supports Sixel, has `xterm` in its `TERM` variable and still shows no pictures, set `SIXEL=1` before you start Matcha.
 
-Support for the Sixel graphics format, a bitmap protocol widely supported across terminal emulators and multiplexers.
+### iTerm2 Inline Images
 
-**Supported Terminals:**
-- [Foot](https://codeberg.org/dnkl/foot)
-- [mlterm](https://github.com/arakiken/mlterm)
-- [Zellij](https://zellij.dev/) (multiplexer — works on top of any terminal)
-- Any terminal with `TERM` containing `xterm` and `SIXEL=1` environment variable set
+This works in [iTerm2](https://iterm2.com/) and [Warp](https://www.warp.dev/).
 
-### 🖼️ iTerm2 Inline Images
-
-Native support is included for the iTerm2 inline image protocol.
-
-**Supported Terminals:**
-- [iTerm2](https://iterm2.com/)
-- [Warp](https://www.warp.dev/)
-
-## Features
-
-- **Inline Email Images**: Display images embedded in HTML emails. The text shows at once, and the images follow in the room kept for them.
-- **Remote Image Fetching**: Fetches remote images only after you press `I` for the current message, or by itself when [Load Remote Images](#remote-images) is on.
-- **Data URI Support**: Renders base64-encoded inline images.
-- **Smart Fallback**: Gracefully falls back to clickable links when images aren't supported.
+In any other terminal, you get links in place of the pictures.
 
 ## Remote Images
 
-Remote images are pictures that an email loads from the internet. By default, Matcha does not load them until you ask.
+Many emails don't contain their pictures but load them from the internet. The sender can use that to see when you read the email, so Matcha doesn't load them unless you ask. The text appears first, with room left for the pictures.
 
-- Press `I` in an email to load its remote images, or pick **Load remote images** in the command palette. This works for that email only.
-- To load them in every email, turn on **Settings** → **General** → **Load Remote Images**, or set `"auto_load_remote_images": true` in the [config](/Configuration). Remote images then load as soon as an email opens: full screen, in the split preview and next to a reply. The sender can see when you read the email, so this is off by default.
-- When **Disable Image Display** is also on, an email opens with its images hidden. Its remote images load when you press `i` to show the images.
-- Encrypted emails (S/MIME or PGP) never load remote images by themselves. Press `I` to load them. In an email that someone changed on the way, remote images can send the decrypted text to that person.
-- Remote images only load in a terminal that can show images.
-- If an image does not load, Matcha does not try again by itself. Press `I` to try again. When Matcha loaded the images by itself, it shows no error.
+Press `I` to load the remote images of the email you're reading, or choose "Load remote images" in the command palette. This only counts for that one email, and only until you close it.
+
+If you want them in every email, turn on Settings → General → Load Remote Images, or set `"auto_load_remote_images": true` in the [config](/Configuration). They then load as soon as you open an email, including in the split preview and next to a reply. If you've also turned on Disable Image Display, they load when you press `i`.
+
+Encrypted emails (S/MIME or PGP) are always an exception, and you have to press `I` in each of them. The reason is a known attack: someone who changes an encrypted email on its way to you can use a remote image to *send themselves the decrypted text*.
+
+If an image doesn't load, press `I` to try again. Matcha doesn't retry by itself, and when it loaded the images on its own it doesn't show an error either. In terminals that can't show pictures, nothing is loaded at all.
+
+## Security
+
+Broken or malicious image files are a common way to attack programs. On Linux, Matcha therefore decodes images in a separate process that is locked down with Landlock and seccomp. This is part of our [termimage](https://github.com/floatpane/termimage) library.
 
 ## Debugging
 
-If images aren't displaying correctly, you can enable debug logging to troubleshoot:
+If pictures don't show up or look wrong, have Matcha write a log:
 
 ```bash
 export DEBUG_IMAGE_PROTOCOL=1
@@ -65,4 +46,4 @@ export DEBUG_IMAGE_PROTOCOL_LOG=/tmp/matcha-images.log
 matcha
 ```
 
-Check the log file at `/tmp/matcha-images.log` for detailed information about image rendering.
+Open the email again, then look in `/tmp/matcha-images.log`. If you report a bug about images, please include it.

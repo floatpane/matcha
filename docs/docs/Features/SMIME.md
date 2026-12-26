@@ -1,34 +1,20 @@
 # S/MIME Email Security
 
-Matcha supports S/MIME (Secure/Multipurpose Internet Mail Extensions) for signing and encrypting your emails. S/MIME provides end-to-end security, ensuring your messages are authentic and private.
+S/MIME lets you sign emails, so that people can check they're really from you, and encrypt them, so that only the recipients can read them. It's mostly used in companies. If you're wondering whether you need this or PGP, see [the comparison](/Features/PGP#pgp-vs-s-mime).
 
-## Features
-
-- **🔏 Digital Signing**: Cryptographically sign outgoing emails so recipients can verify they came from you.
-- **🔐 Encryption**: Encrypt emails so only the intended recipients can read them.
-- **✅ Signature Verification**: Automatically verify S/MIME signatures on incoming emails.
-- **📬 Encrypted Email Decryption**: Decrypt incoming S/MIME-encrypted emails using your private key.
-- **⚙️ Per-Account Configuration**: Configure separate certificates and keys for each email account.
-- **🔄 Sign by Default**: Optionally enable automatic signing for all outgoing emails.
-- **📎 Recipient Certificates**: Store recipient public certificates for encryption.
+Matcha also checks the signatures on emails you receive and decrypts the ones that were encrypted for you. Each account can have its own certificate.
 
 ## Setting Up S/MIME
 
 ### 1. Obtain a Certificate
 
-You can either get a certificate from a trusted Certificate Authority (CA) or create a self-signed certificate for testing and personal use.
+You need a certificate and its private key. Your company may give you one, or you can get one from a certificate authority. To try things out, you can also [make your own](#creating-a-self-signed-certificate).
 
 ### 2. Configure in Matcha
 
-Open **Settings** and select an account to configure S/MIME. You will need to provide:
+Open Settings, select your account and enter the paths to your certificate and your private key, both in PEM format. If you want to sign everything you send, turn on Sign by Default.
 
-| Field | Description |
-|-------|-------------|
-| **Certificate (PEM) Path** | Path to your public certificate file (e.g. `~/.certs/cert.pem`) |
-| **Private Key (PEM) Path** | Path to your private key file (e.g. `~/.certs/private.pem`) |
-| **Sign by Default** | Toggle to automatically sign all outgoing emails |
-
-Your configuration is stored per-account in `~/.config/matcha/config.json`:
+In `~/.config/matcha/config.json`, it looks like this:
 
 ```json
 {
@@ -45,50 +31,38 @@ Your configuration is stored per-account in `~/.config/matcha/config.json`:
 
 ### 3. Sending Signed Emails
 
-When **Sign by Default** is enabled, all outgoing emails are automatically signed with your certificate. Recipients with S/MIME-capable email clients will see a verification indicator confirming the email came from you and hasn't been tampered with.
+With Sign by Default on, there's nothing else to do. Otherwise, turn on Sign in the row under the text when you write an email. Most mail programs show the recipient that the email came from you and wasn't changed on the way.
 
 ### 4. Sending Encrypted Emails
 
-To encrypt an email, turn on the **Encrypt S/MIME** toggle in the composer's attachments row, under the body (`✓` means on). Move to it with `tab` and press `space` or `enter`, or click it. It shows once you have a certificate for one of the recipients. In a reply to an encrypted email, or a forward of one, it is on from the start.
+In the same row, there's a switch called Encrypt S/MIME. Move to it with `tab` and press `space` or `enter`, or click it. A check mark shows that it's on. It only appears once you have a certificate for at least one of the recipients. When you reply to an encrypted email or forward it, it's on from the start.
 
-While the toggle is on, the email is never sent in clear. If the certificate of a recipient is missing, sending fails and names the recipient: add the certificate, or turn encryption off. For encryption to work, you need the recipient's public certificate stored in:
+While it's on, the email is *never sent unencrypted*. If a recipient's certificate is missing, Matcha doesn't send the email and tells you whose it needs. You can then add it or turn encryption off.
 
-```
-~/.config/matcha/certs/<recipient-email>.pem
-```
-
-For example, to encrypt an email to `alice@example.com`, place her public certificate at:
+To encrypt an email to someone, you need their public certificate. Save it under their address:
 
 ```
 ~/.config/matcha/certs/alice@example.com.pem
 ```
 
-Matcha automatically includes your own certificate when encrypting, so you can still read the email in your Sent folder.
+Matcha always encrypts to your own certificate as well, so you can read the email in your Sent folder.
 
 ## Creating a Self-Signed Certificate
 
-If you don't have a certificate from a CA, you can create a self-signed one using OpenSSL. This is useful for personal use or testing.
+A certificate you made yourself is fine for testing, or between people who know each other. Nobody else will trust it.
 
 ### Generate the Certificate and Key
 
+Put in your own name and address:
+
 ```bash
-# Create a directory for your certificates
 mkdir -p ~/.certs
 
-# Generate a private key and self-signed certificate in one step
 openssl req -x509 -newkey rsa:4096 -keyout ~/.certs/private.pem -out ~/.certs/cert.pem \
   -days 365 -nodes -subj "/CN=Your Name/emailAddress=you@example.com"
 ```
 
-| Flag | Description |
-|------|-------------|
-| `-x509` | Generate a self-signed certificate instead of a certificate request |
-| `-newkey rsa:4096` | Create a new 4096-bit RSA key |
-| `-keyout` | Path to write the private key |
-| `-out` | Path to write the certificate |
-| `-days 365` | Certificate validity period |
-| `-nodes` | Do not encrypt the private key with a passphrase |
-| `-subj` | Certificate subject (replace with your name and email) |
+The certificate is valid for a year. Change `-days` if you want it to last longer. `-nodes` means that the private key isn't protected by a passphrase, so the next step matters.
 
 ### Protect the Private Key
 
@@ -98,17 +72,18 @@ chmod 600 ~/.certs/private.pem
 
 ### Trusting Your Self-Signed Certificate
 
-Recipients won't automatically trust a self-signed certificate. To avoid signature warnings, you (and your recipients) need to add the certificate to the system trust store.
+Mail programs will warn about your signature until the certificate is added to the list of trusted ones. You have to do that on your computer, and your recipients on theirs.
 
 #### macOS
 
+For everyone who uses the computer:
+
 ```bash
-# Add the certificate to the System keychain
 sudo security add-trusted-cert -d -r trustRoot \
   -k /Library/Keychains/System.keychain ~/.certs/cert.pem
 ```
 
-To trust it only for your user instead of system-wide:
+Only for yourself:
 
 ```bash
 security add-trusted-cert -r trustRoot \
@@ -131,20 +106,13 @@ sudo update-ca-trust
 
 ### Verify the Certificate
 
-```bash
-# View certificate details
-openssl x509 -in ~/.certs/cert.pem -text -noout
+The first command shows what's in the certificate, and the second checks whether your system trusts it:
 
-# Verify the certificate is valid
+```bash
+openssl x509 -in ~/.certs/cert.pem -text -noout
 openssl verify ~/.certs/cert.pem
 ```
 
 ## Supported Key Formats
 
-Matcha supports the following private key formats:
-
-- **PKCS#8** (recommended) — `BEGIN PRIVATE KEY`
-- **PKCS#1 RSA** — `BEGIN RSA PRIVATE KEY`
-- **EC** — `BEGIN EC PRIVATE KEY` (for decryption of incoming emails)
-
-All certificates and keys must be in **PEM format**.
+Certificates and keys have to be PEM files, which are text. The first line of the private key tells you its format. `BEGIN PRIVATE KEY` (PKCS#8) is the best choice, and `BEGIN RSA PRIVATE KEY` (PKCS#1) works as well. Keys that start with `BEGIN EC PRIVATE KEY` can only be used to decrypt emails.

@@ -5,102 +5,62 @@ sidebar_position: 11
 
 # AI Agent Integration
 
-Matcha can be used by AI coding agents (like Claude Code) to send emails on your behalf. This is powered by the [`matcha send`](./CLI.md) CLI command and an optional Claude Code skill.
+Coding agents such as Claude Code can send email for you through Matcha. They use the same [`matcha send`](./CLI.md#matcha-send) command you'd use in a script, so there's nothing to connect or sign in to.
+
+## Prerequisites
+
+You need at least one account in Matcha. If you don't have one yet, run `matcha` and set it up. The agent never sees your password, since Matcha gets it from the keyring or your [password command](./PassCmd.md) by itself.
 
 ## How It Works
 
-```mermaid
-sequenceDiagram
-    participant A as AI Agent / Skill
-    participant M as matcha send CLI
-    participant C as Config
-    participant S as Sender
-    participant I as SMTP/IMAP Server
-
-    A->>M: Construct matcha send command with --to, --subject, --body, etc.
-    M->>C: Load accounts from ~/.config/matcha/config.json
-    alt --from is provided
-        M->>C: Get account by email address
-    else no --from
-        M->>C: Use first configured account
-    end
-    M->>M: Resolve credentials (keyring / PassCmd / OAuth2)
-    opt Signing/Encryption requested
-        M->>M: Sign with PGP/S-MIME or encrypt with S-MIME
-    end
-    M->>M: Convert Markdown body to HTML, inline images to CID
-    M->>S: Build MIME message and send via SMTP
-    S->>I: Transmit email
-    I-->>S: Accept / bounce
-    opt Account supports sent folder
-        M->>I: Append copy to Sent mailbox (IMAP)
-    end
-    S-->>M: Result
-    M-->>A: Return success / error
-```
-
-The `matcha send` command provides a non-interactive interface for sending emails. AI agents can construct and execute this command to send emails without launching the TUI.
+The agent puts together a command and runs it:
 
 ```bash
 matcha send --to alice@example.com --subject "Meeting notes" --body "Here are the notes from today."
 ```
 
-The agent can:
+Matcha then sends the email from the account in `--from`, or from your first account if that's missing. It turns Markdown into HTML, attaches files, and signs or encrypts the email if you asked for that. When it's done, it saves a copy in your Sent folder and tells the agent whether it worked.
 
-- Send to one or multiple recipients (`--to`, `--cc`, `--bcc`)
-- Choose which account to send from (`--from`)
-- Attach files (`--attach`)
-- Pipe in long message bodies from stdin (`--body -`)
-- Control signing and encryption (`--sign-smime`, `--sign-pgp`, `--encrypt-smime`)
+Long texts can be piped in with `--body -`. The [CLI page](./CLI.md#matcha-send) lists the other options.
 
-See the full [CLI reference](./CLI.md) for all available flags.
+## The send-email skill
 
-Matcha ships with a built-in skill at `SKILLS/send-email/`.
-
-### What the Skill Does
-
-When you ask an AI agent to send an email, the skill provides it with:
-
-- The correct `matcha send` command syntax
-- All available flags and their usage
-- Instructions to confirm with you before sending
-- Examples for common scenarios
-
-### Usage
-
-Just ask the agent naturally:
-
-> "Send an email to alice@example.com about the project deadline"
-
-> "Email the team the weekly report from my work account"
-
-> "Send bob the meeting notes with the slides attached"
-
-The agent will compose the appropriate `matcha send` command, show it to you for confirmation, and execute it.
+Agents that support skills can learn all this from the one in our repository, in `SKILLS/send-email/`. It explains the command and its options, and tells the agent to *check with you before it sends anything*.
 
 ### Installing the Skill Globally for Claude Code
 
-The skill is included in the matcha repository at `./SKILLS/send-email/SKILL.md`. To make it available in all your projects, symlink it to your global Claude Code skills directory:
+Clone the Matcha repository and link the skill into your Claude Code directory. Replace `/path/to/matcha` with the place you cloned it to:
 
 ```bash
 mkdir -p ~/.claude/skills
-ln -s /path/to/matcha/.claude/skills/send-email ~/.claude/skills/send-email
+ln -s /path/to/matcha/SKILLS/send-email ~/.claude/skills/send-email
 ```
 
-After linking, the `send-email` skill will be available in any project where you use Claude Code.
+It's then available in all of your projects.
+
+### Usage
+
+Ask for what you want in your own words, for example:
+
+> Send an email to alice@example.com about the project deadline
+
+> Email the team the weekly report from my work account
+
+> Send bob the meeting notes with the slides attached
+
+The agent shows you the command first and runs it once you agree.
 
 ## Scripting and Automation
 
-Beyond AI agents, `matcha send` works in any automation context:
+`matcha send` doesn't care who runs it, so it's just as useful without an agent.
 
-**Cron job for daily reports:**
+This cron job sends a report every morning at 9:
 
 ```bash
-# Send a daily digest at 9am
 0 9 * * * cat /tmp/daily-report.md | matcha send --to team@company.com --subject "Daily Report" --body -
 ```
 
-**Git hook for notifications:**
+This git hook tells a reviewer about a new commit:
 
 ```bash
 #!/bin/sh
@@ -108,14 +68,9 @@ matcha send --to reviewer@company.com --subject "New commit pushed" \
   --body "A new commit was pushed to the repository."
 ```
 
-**CI/CD pipeline notifications:**
+And this could be the last step of a deployment:
 
 ```bash
 matcha send --to devops@company.com --subject "Deploy complete" \
   --body "Version $VERSION deployed to production." --signature=false
 ```
-
-## Prerequisites
-
-- At least one email account must be configured in matcha. Run `matcha` (the TUI) to set up an account if you haven't already.
-- The account's password or OAuth2 tokens must be stored in the system keyring.
