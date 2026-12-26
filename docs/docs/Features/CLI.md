@@ -7,6 +7,12 @@ sidebar_position: 10
 
 Matcha has commands that work without opening the interface, so you can use them in scripts and cron jobs. If a command can't do what you asked, or doesn't know one of its arguments, it prints the reason to stderr and exits with a status other than `0`.
 
+## Bash completion
+
+From a Matcha checkout, run `source completions/matcha.bash` to complete commands and global flags. Try typing `matcha --deb` and pressing Tab.
+
+To enable completion in new shells, add `source /path/to/matcha/completions/matcha.bash` to `~/.bashrc` using the absolute path to your checkout.
+
 ## matcha send
 
 Sends an email.
