@@ -32,6 +32,7 @@ func (m *Settings) updateTheme(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			selected := themes[m.themeCursor]
 			theme.SetTheme(selected.Name)
 			RebuildStyles()
+			m.refreshSignatures() // their previews are drawn in the theme's colors
 			m.cfg.Theme = selected.Name
 			return m, m.saveConfig()
 		}

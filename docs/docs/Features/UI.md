@@ -54,7 +54,7 @@ When you reply, you can have the original email next to your text. Turn on Setti
 
 ### Settings and Lists
 
-The categories are on the left: General, Accounts, Theme, Mailing Lists, App Encryption, Plugins and Contacts. On the right you see what's in the selected one. Press `enter` or the right arrow to go there. In General, a tip below the list explains the selected option.
+The categories are on the left: General, Accounts, Theme, Mailing Lists, App Encryption, Plugins and Contacts. On the right you see what's in the selected one. Press `enter` or the right arrow to go there. In General, a tip below the list explains the selected option. When you select your signature there, or an account with its own signature in Accounts, you also see what it looks like in an email.
 
 The drafts, the marketplace and the file pickers look much the same. When Matcha asks you something, such as "Delete this draft?", you can answer with `y` or `n` or use the buttons.
 

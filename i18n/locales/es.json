@@ -322,6 +322,8 @@
       "signature": "Editar Firma",
       "signature_configured": "configurada",
       "signature_not_configured": "no configurada",
+      "signature_preview": "Vista previa:",
+      "signature_error": "No se pudo leer la firma: {error}",
       "show_cc_bcc_by_default": "Mostrar CC/BCC por defecto",
       "suggest_contacts_from_all_accounts": "Sugerir contactos de todas las cuentas",
       "on": "ACTIVADO",

@@ -328,6 +328,8 @@
       "signature": "Редагувати підпис",
       "signature_configured": "налаштовано",
       "signature_not_configured": "не налаштовано",
+      "signature_preview": "Попередній перегляд:",
+      "signature_error": "Не вдалося прочитати підпис: {error}",
       "mouse_support": "Підтримка миші",
       "show_original_on_reply": "Показувати оригінал під час відповіді",
       "show_cc_bcc_by_default": "Показувати CC/BCC за замовчуванням",

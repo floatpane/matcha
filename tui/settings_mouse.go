@@ -356,6 +356,14 @@ func (m *Settings) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	}
 	f := m.frame()
 	target := m.targetAt(f, msg.X, msg.Y)
+	last := m.lastClickPos
+	m.lastClickPos = pointerPos{x: msg.X, y: msg.Y, inside: true}
+	if m.lastClickPos == last && f.dialog == nil && m.lastClickKey == f.page.key &&
+		m.lastClickIdx == f.page.selected && time.Since(m.lastClickTime) < settingsDoubleClick {
+		// Selecting the row showed its tip or preview, which may have
+		// scrolled it away from the pointer: the second click is on it still.
+		target = settingsTarget{kind: settingsTargetRow, index: m.lastClickIdx}
+	}
 	switch target.kind {
 	case settingsTargetMenu:
 		return m.openCategory(SettingsCategory(target.index))
