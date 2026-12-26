@@ -119,7 +119,8 @@ func (m *Settings) enterCryptoConfig() {
 }
 
 // accountsPage lists the configured accounts followed by "Add New Account",
-// for a panel width cells wide inside. The rows are drawn when shown.
+// for a panel width cells wide inside, and previews the signature of the
+// selected one if it has its own. The rows are drawn when shown.
 func (m *Settings) accountsPage(width int) settingsPage {
 	if m.isCryptoConfig {
 		return m.cryptoPage()
@@ -135,6 +136,10 @@ func (m *Settings) accountsPage(width int) settingsPage {
 		// The add row has no account to edit or delete: enter adds one.
 		inert = []string{keyEnter, "e", "s", "d"}
 	}
+	var preview []string
+	if m.accountsCursor < len(accounts) {
+		preview = m.accountPreviews[accounts[m.accountsCursor].ID].rows(settingsTextWidth(width))
+	}
 	return settingsPage{
 		key:      "accounts",
 		header:   header,
@@ -145,6 +150,7 @@ func (m *Settings) accountsPage(width int) settingsPage {
 		inert:    inert,
 		rows:     true,
 		selected: selected,
+		preview:  preview,
 		line: func(i int) string {
 			if i == len(accounts) {
 				return settingsAddRow(t("settings_accounts.add_account"), i == selected)

@@ -331,6 +331,8 @@
       "signature": "Edytuj Podpis",
       "signature_configured": "skonfigurowany",
       "signature_not_configured": "nieskonfigurowany",
+      "signature_preview": "Podgląd:",
+      "signature_error": "Nie udało się odczytać podpisu: {error}",
       "mouse_support": "Obsługa myszy",
       "show_original_on_reply": "Pokaż oryginał przy odpowiedzi",
       "show_cc_bcc_by_default": "Pokaż CC/BCC domyślnie",

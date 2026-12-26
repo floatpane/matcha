@@ -319,6 +319,8 @@
       "signature": "署名を編集",
       "signature_configured": "設定済み",
       "signature_not_configured": "未設定",
+      "signature_preview": "プレビュー:",
+      "signature_error": "署名を読み込めませんでした: {error}",
       "mouse_support": "マウスサポート",
       "show_original_on_reply": "返信時に元のメールを表示",
       "show_cc_bcc_by_default": "デフォルトでCC/BCCを表示",

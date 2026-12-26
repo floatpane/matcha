@@ -111,17 +111,21 @@ type Settings struct {
 	// Values read from disk, cached so drawing (which hover repeats on
 	// every pointer move) does no disk I/O: the themes, whether the
 	// global signature is set and which accounts have their own, by
-	// account ID, and whether encryption is on. refreshCaches reloads them
-	// when a page is entered; the encryption results update secureMode.
+	// account ID, the previews of these signatures, and whether encryption
+	// is on. refreshCaches reloads them when a page is entered; the
+	// encryption results update secureMode.
 	themes            []theme.Theme
 	hasSignature      bool
 	accountSignatures map[string]bool
+	signaturePreview  signaturePreview
+	accountPreviews   map[string]signaturePreview
 	secureMode        bool
 
 	// Double-click detection for content rows.
 	lastClickTime time.Time
 	lastClickKey  string
 	lastClickIdx  int
+	lastClickPos  pointerPos
 }
 
 type SettingsState struct {
@@ -182,11 +186,7 @@ func NewSettings(cfg *config.Config) *Settings {
 // drawing.
 func (m *Settings) refreshCaches() {
 	m.themes = theme.AllThemes()
-	m.hasSignature = config.HasSignature()
-	m.accountSignatures = make(map[string]bool, len(m.cfg.Accounts))
-	for i := range m.cfg.Accounts {
-		m.accountSignatures[m.cfg.Accounts[i].ID] = config.HasAccountSignature(&m.cfg.Accounts[i])
-	}
+	m.refreshSignatures()
 	m.secureMode = config.IsSecureModeEnabled()
 }
 

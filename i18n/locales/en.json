@@ -323,6 +323,8 @@
       "signature": "Edit Signature",
       "signature_configured": "configured",
       "signature_not_configured": "not configured",
+      "signature_preview": "Preview:",
+      "signature_error": "Could not read the signature: {error}",
       "mouse_support": "Mouse Support",
       "show_original_on_reply": "Show Original on Reply",
       "show_cc_bcc_by_default": "Show CC/BCC by Default",

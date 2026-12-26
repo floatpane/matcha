@@ -334,6 +334,8 @@
       "signature": "تعديل التوقيع",
       "signature_configured": "مكوّن",
       "signature_not_configured": "غير مكوّن",
+      "signature_preview": "معاينة:",
+      "signature_error": "تعذّرت قراءة التوقيع: {error}",
       "mouse_support": "دعم الفأرة",
       "show_original_on_reply": "عرض الرسالة الأصلية عند الرد",
       "show_cc_bcc_by_default": "إظهار CC/BCC افتراضياً",
