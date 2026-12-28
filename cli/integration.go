@@ -73,7 +73,31 @@ func SetupProtocolHandlerTo(w io.Writer) error {
 	}
 }
 
+// Keep a package manager's stable PATH entry across upgrades. On Linux
+// os.Executable resolves the symlink to a version-specific binary.
+func linuxHandlerExecutable(exe string) string {
+	path, err := exec.LookPath("matcha")
+	if err != nil || !filepath.IsAbs(path) {
+		return exe
+	}
+	// The desktop entry uses an unquoted Exec token. Avoid reserved
+	// characters, field codes and argument separators in a PATH entry.
+	if strings.ContainsAny(path, " \t\r\n\"'\\><~|&;$*?#()`%=") {
+		return exe
+	}
+	current, err := os.Stat(exe)
+	if err != nil {
+		return exe
+	}
+	candidate, err := os.Stat(path)
+	if err != nil || !os.SameFile(current, candidate) {
+		return exe
+	}
+	return path
+}
+
 func setupMailtoLinux(w io.Writer, exe string) error {
+	exe = linuxHandlerExecutable(exe)
 	desktopContent := fmt.Sprintf(`[Desktop Entry]
 Name=Matcha Email
 Comment=Terminal-based email client
@@ -228,6 +252,7 @@ func setupMailtoDarwin(w io.Writer, exe string) error {
 }
 
 func setupProtocolLinux(w io.Writer, exe string) error {
+	exe = linuxHandlerExecutable(exe)
 	desktopContent := fmt.Sprintf(`[Desktop Entry]
 Name=Matcha
 Comment=Terminal-based email client
