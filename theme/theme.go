@@ -219,6 +219,23 @@ var Dracula = Theme{
 	Contrast:   lipgloss.Color("#282A36"),
 }
 
+var Gruvbox = Theme{
+	Name:       "Gruvbox",
+	Accent:     lipgloss.Color("#FABD2F"),
+	AccentDark: lipgloss.Color("#AF3A03"),
+	AccentText: lipgloss.Color("#FBF1C7"),
+	Secondary:  lipgloss.Color("#928374"),
+	SubtleText: lipgloss.Color("#928374"),
+	MutedText:  lipgloss.Color("#A89984"),
+	DimText:    lipgloss.Color("#D5C4A1"),
+	Danger:     lipgloss.Color("#FB4934"),
+	Warning:    lipgloss.Color("#FE8019"),
+	Tip:        lipgloss.Color("#FABD2F"),
+	Link:       lipgloss.Color("#83A598"),
+	Directory:  lipgloss.Color("#FABD2F"),
+	Contrast:   lipgloss.Color("#282828"),
+}
+
 var Native = Theme{
 	Name:       "Native",
 	Accent:     lipgloss.Color("42"),
@@ -246,6 +263,7 @@ var BuiltinThemes = []Theme{
 	Peach,
 	CatppuccinMocha,
 	Dracula,
+	Gruvbox,
 }
 
 // ActiveTheme is the currently active theme used for styling.

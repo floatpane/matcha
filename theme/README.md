@@ -6,7 +6,7 @@ The `theme` package defines the color palette system for Matcha's terminal UI. I
 
 Each theme is a set of named colors (accent, danger, warning, link, etc.) used consistently across all UI components. The package:
 
-- Defines 8 built-in themes: Matcha, Native, Rose, Lavender, Ocean, Peach, Catppuccin Mocha, and Dracula
+- Defines 9 built-in themes: Matcha, Native, Rose, Lavender, Ocean, Peach, Catppuccin Mocha, Dracula, and Gruvbox
 - Supports custom themes loaded from `~/.config/matcha/themes/*.json`
 - Maintains a global `ActiveTheme` variable that all UI components reference
 - Uses Lip Gloss color values for terminal-compatible color rendering
