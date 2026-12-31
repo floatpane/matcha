@@ -72,9 +72,9 @@ const maxTransmittedImages = 48
 // GraphicsPainter keeps out-of-band terminal images in sync with the UI.
 //
 // Kitty, Sixel and iTerm2 images cannot go through Bubble Tea's cell
-// renderer, so they are written as raw escape sequences. Doing that from View() races the
-// renderer's own output and draws images before the frame they belong to.
-// The painter instead routes every sequence through tea.Raw (serialized with
+// renderer, so they are written as raw escape sequences. Doing that from
+// View() races the renderer's own output and draws images before the frame
+// they belong to. The painter instead routes every sequence through tea.Raw (serialized with
 // the renderer), removes stale placements immediately, and paints new ones a
 // frame later, once the text layout they align with is on screen.
 type GraphicsPainter struct {
