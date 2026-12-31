@@ -1670,6 +1670,9 @@ func TestEditAccountWithPassCmd(t *testing.T) {
 	}
 
 	edit := editAccount(t, m, "New name")
+	if !strings.Contains(ansi.Strip(m.current.View().Content), "saved, leave blank to keep") {
+		t.Error("the form does not say that the account has a password")
+	}
 	edit.SMTPPassword = "smtp"
 	m.Update(edit)
 	if acc := m.config.Accounts[0]; acc.PassCmd != "pass show me" || acc.Password != "from pass_cmd" || acc.SMTPPassword != "" {

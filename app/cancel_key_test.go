@@ -61,3 +61,48 @@ func TestCancelClosesBeforeItLeaves(t *testing.T) {
 		})
 	}
 }
+
+// The cancel key, whichever it is, leaves an untouched account form at once
+// and asks before it throws away what was typed.
+func TestCancelAsksBeforeDiscardingAccount(t *testing.T) {
+	orig := config.Keybinds
+	t.Cleanup(func() { config.Keybinds = orig })
+	for _, cancel := range []string{"esc", "ctrl+g"} {
+		t.Run(cancel, func(t *testing.T) {
+			config.Keybinds.Global.Cancel = cancel
+			cfg := &config.Config{HasSeenSetupGuide: true, Accounts: []config.Account{{
+				ID: "acc", Name: "Me", Email: "me@example.com", ServiceProvider: "gmail", AuthMethod: "password",
+			}}}
+			m := NewModel(cfg, nil, nil, false, nil, nil)
+			open := tui.GoToEditAccountMsg{AccountID: "acc", Provider: "gmail", Name: "Me", Email: "me@example.com", AuthMethod: "password"}
+			onForm := func() bool {
+				_, ok := m.current.(*tui.Login)
+				return ok
+			}
+
+			m.Update(open)
+			press(m, cancel)
+			if onForm() {
+				t.Fatal("the untouched form did not close")
+			}
+
+			m.Update(open)
+			press(m, "tab", "tab", "x", cancel)
+			if !onForm() {
+				t.Fatal("the change was thrown away without asking")
+			}
+			press(m, cancel) // closes the question
+			if !onForm() || !m.current.(*tui.Login).CancelCloses() {
+				t.Fatal("closing the question left the form or lost the change")
+			}
+			press(m, cancel)
+			_, cmd := m.Update(palette.KeyMsgFromBinding("y"))
+			for _, msg := range runBatch(cmd) {
+				m.Update(msg)
+			}
+			if onForm() {
+				t.Fatal("y did not leave the form")
+			}
+		})
+	}
+}

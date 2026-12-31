@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -627,9 +630,9 @@ func TestLoginPasswordHintFollowsVisibility(t *testing.T) {
 	}
 }
 
-// The footer says what enter does on the focused field: it saves on the
-// form's last field only (elsewhere enter moves on, as tab does, and gets no
-// hint of its own), and a click on a hint presses the key it shows.
+// The footer always says how to save: enter does on the form's last field
+// (elsewhere it moves on, as tab does, and the hint names the last field),
+// and a click on a hint presses the key it shows.
 func TestLoginHintsMatchTheirKeys(t *testing.T) {
 	m := sizedLogin(120, 36)
 	m.inputs[inputProvider].SetValue("custom")
@@ -645,6 +648,9 @@ func TestLoginHintsMatchTheirKeys(t *testing.T) {
 		last := i == len(visible)-1
 		if savesOnEnter(s) != last {
 			t.Errorf("%s: footer says enter saves: %v, want %v", name, savesOnEnter(s), last)
+		}
+		if i := hintIndex(s, keyEnter); !last && (i < 0 || s.hints[i].Desc != overriddenT("login.save_on_last_field")) {
+			t.Errorf("%s: the footer does not say how to save: %+v", name, s.hints)
 		}
 		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if !last {
@@ -685,11 +691,13 @@ func TestLoginFooterStaysPut(t *testing.T) {
 			m.focusField(f)
 			stays(fmt.Sprintf("focus on %d", f))
 		}
+		m.inputs[inputProvider].SetValue("custom") // fields follow the password
+		m.updateFlags()
 		m.focusField(inputPassword)
 		m.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
 		stays("with the password shown")
-		// Shown on the last field, the password has the widest hints: they
-		// are centred.
+		// Shown before the last field, the password has the widest hints:
+		// they are centred.
 		s := m.layout().screen
 		if _, natural := layoutHints(s.hints, 0); natural == m.footer().width && natural <= w {
 			if left, right := s.footerX, w-s.footerX-natural; left-right < -1 || left-right > 1 {
@@ -800,5 +808,171 @@ func TestLoginAsksForMissingFields(t *testing.T) {
 				m.inputs[field].SetValue(fill[field])
 			}
 		})
+	}
+}
+
+// editedLogin returns the form of a stored account as the root opens it,
+// with the display name focused.
+func editedLogin(w, h int) *Login {
+	m := sizedLogin(w, h)
+	m.SetEditMode("acc", "", "custom", "Me", "me@example.com", "", "", "imap.example.com", 993, "smtp.example.com", 587, false, "", "", 0, false, "")
+	m.SetAuthMethod("password")
+	m.SetSMTPUsername("jdoe")
+	m.SetStoredPasswords(true, false)
+	m.focusField(inputName)
+	return m
+}
+
+// leavesLogin reports whether cmd leaves the form.
+func leavesLogin(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(GoToChoiceMenuMsg)
+	return ok
+}
+
+var (
+	escPress       = tea.KeyPressMsg{Code: tea.KeyEscape}
+	xPress         = tea.KeyPressMsg{Code: 'x', Text: "x"}
+	backspacePress = tea.KeyPressMsg{Code: tea.KeyBackspace}
+)
+
+// esc used to throw away everything typed. It asks now, but only when the
+// form differs from how it was opened.
+func TestLoginAsksBeforeDiscarding(t *testing.T) {
+	for name, open := range map[string]func() *Login{
+		"add": func() *Login {
+			m := sizedLogin(80, 24)
+			m.focusField(inputName)
+			return m
+		},
+		"edit": func() *Login { return editedLogin(80, 24) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := open()
+			if _, cmd := m.Update(escPress); !leavesLogin(cmd) {
+				t.Fatal("esc on the untouched form should leave")
+			}
+			m.Update(xPress)
+			m.Update(backspacePress)
+			if _, cmd := m.Update(escPress); !leavesLogin(cmd) {
+				t.Fatal("esc after undoing the change should leave")
+			}
+
+			m.Update(xPress)
+			want := m.values()
+			for _, no := range []tea.KeyPressMsg{{Code: 'n', Text: "n"}, escPress} {
+				if _, cmd := m.Update(escPress); leavesLogin(cmd) || !m.confirmingDiscard {
+					t.Fatal("esc after a change should ask")
+				}
+				// Nothing reaches the form while the question is open.
+				l := m.layout()
+				for _, msg := range []tea.Msg{
+					xPress, backspacePress, tea.KeyPressMsg{Code: tea.KeyTab}, tea.PasteMsg{Content: "pasted"},
+					tea.MouseClickMsg{Button: tea.MouseLeft, X: l.innerX + 2, Y: l.rowOf(inputProtocol)},
+					tea.MouseClickMsg{Button: tea.MouseLeft, X: l.screen.footerX, Y: l.screen.footerY},
+				} {
+					if _, cmd := m.Update(msg); cmd != nil || !m.confirmingDiscard {
+						t.Fatalf("%#v reached past the question", msg)
+					}
+				}
+				m.Update(no)
+				if m.confirmingDiscard || m.focusIndex != inputName || !slices.Equal(m.values(), want) {
+					t.Fatalf("%s should go back to the form as it was", no)
+				}
+			}
+
+			m.Update(escPress)
+			if _, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"}); !leavesLogin(cmd) {
+				t.Fatal("y should leave")
+			}
+
+			m.MarkSaved()
+			if _, cmd := m.Update(escPress); !leavesLogin(cmd) {
+				t.Fatal("esc on the saved form should leave")
+			}
+		})
+	}
+}
+
+// The question fits the screen, its buttons light up and answer it, and the
+// form behind it does not react to the pointer.
+func TestLoginDiscardButtons(t *testing.T) {
+	for _, sz := range [][2]int{{120, 50}, {80, 24}, {40, 12}} {
+		name := fmt.Sprintf("@%dx%d", sz[0], sz[1])
+		m := editedLogin(sz[0], sz[1])
+		m.Update(xPress)
+		m.Update(hintKey(t, clickHint(t, m.layout().screen, "esc", m.Update)))
+		view := m.View().Content
+		assertFillsScreen(t, name, view, sz[0], sz[1])
+		cellOf(t, view, i18nT("login.discard_confirm"))
+		yesX, noX, y := confirmButtonCells(t, view)
+
+		if l := m.layout(); m.Hover(l.screen.footerX, l.screen.footerY) || m.PointerShape() != "" {
+			t.Errorf("%s: a footer hint behind the question lights up", name)
+		}
+		if !m.Hover(noX, y) || m.PointerShape() != pointerShapeHand || m.View().Content == view {
+			t.Errorf("%s: No does not light up", name)
+		}
+		if m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: noX, Y: y}); m.confirmingDiscard {
+			t.Fatalf("%s: clicking No should close the question", name)
+		}
+		m.Update(escPress)
+		if _, cmd := m.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: yesX, Y: y}); !leavesLogin(cmd) {
+			t.Fatalf("%s: clicking Yes should leave", name)
+		}
+	}
+}
+
+// Editing an account, the empty password fields say whether one is stored,
+// also after updateFlags ran for another protocol.
+func TestLoginSaysWhetherPasswordIsStored(t *testing.T) {
+	saved, notSet := overriddenT("login.password_saved"), overriddenT("login.password_not_set")
+	m := editedLogin(120, 50)
+	for _, protocol := range []string{protocolIMAP, protocolJMAP, protocolPOP3} {
+		m.inputs[inputProtocol].SetValue(protocol)
+		m.updateFlags()
+		if got := m.inputs[inputPassword].Placeholder; got != saved {
+			t.Errorf("%s: password placeholder %q, want %q", protocol, got, saved)
+		}
+	}
+	if got := m.inputs[inputSMTPPassword].Placeholder; got != notSet {
+		t.Errorf("SMTP password placeholder %q, want %q", got, notSet)
+	}
+	if m.submitForm()().(Credentials).Password != "" {
+		t.Error("the placeholder was submitted as the password")
+	}
+	m.SetStoredPasswords(false, true)
+	if p, s := m.inputs[inputPassword].Placeholder, m.inputs[inputSMTPPassword].Placeholder; p != notSet || s != saved {
+		t.Errorf("placeholders %q and %q, want %q and %q", p, s, notSet, saved)
+	}
+}
+
+// Every locale translates the texts about saving and discarding.
+func TestLoginSaveTextsAreTranslated(t *testing.T) {
+	paths, err := filepath.Glob("../i18n/locales/*.json")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no locales found: %v", err)
+	}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var l struct {
+			Messages struct {
+				Login map[string]any `json:"login"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(data, &l); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		for _, key := range []string{"save_on_last_field", "discard_confirm", "password_saved", "password_not_set"} {
+			text, _ := l.Messages.Login[key].(string)
+			if text == "" || (filepath.Base(path) != "en.json" && text == i18nT("login."+key)) {
+				t.Errorf("%s: login.%s is not translated: %q", path, key, text)
+			}
+		}
 	}
 }

@@ -191,7 +191,11 @@
       "oauth2_note": "已选择 OAuth2 — 提交后将在浏览器中打开授权。",
       "change_protocol": "协议",
       "show_password": "显示密码",
-      "hide_password": "隐藏密码"
+      "hide_password": "隐藏密码",
+      "save_on_last_field": "在最后一项保存",
+      "discard_confirm": "放弃更改？",
+      "password_saved": "已保存，留空则保持不变",
+      "password_not_set": "未设置"
     },
     "setup": {
       "next": "下一步",

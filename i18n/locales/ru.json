@@ -200,7 +200,11 @@
       "oauth2_note": "Выбран OAuth2 — авторизация откроется в браузере после отправки.",
       "change_protocol": "протокол",
       "show_password": "показать пароль",
-      "hide_password": "скрыть пароль"
+      "hide_password": "скрыть пароль",
+      "save_on_last_field": "сохранить в последнем поле",
+      "discard_confirm": "Отменить изменения?",
+      "password_saved": "сохранён, оставьте пустым, чтобы не менять",
+      "password_not_set": "не задан"
     },
     "setup": {
       "next": "далее",

@@ -68,6 +68,9 @@ func (m *Settings) updateAccounts(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					POP3Port:     acc.POP3Port,
 					MaildirPath:  acc.MaildirPath,
 					AuthMethod:   acc.AuthMethod,
+
+					HasPassword:     acc.Password != "" || acc.PassCmd != "",
+					HasSMTPPassword: acc.SMTPPassword != "",
 				}
 			}
 		}

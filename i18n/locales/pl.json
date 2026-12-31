@@ -200,7 +200,11 @@
       "oauth2_note": "Wybrano OAuth2 — autoryzacja otworzy się w przeglądarce po wysłaniu.",
       "change_protocol": "protokół",
       "show_password": "pokaż hasło",
-      "hide_password": "ukryj hasło"
+      "hide_password": "ukryj hasło",
+      "save_on_last_field": "zapisz w ostatnim polu",
+      "discard_confirm": "Odrzucić zmiany?",
+      "password_saved": "zapisane, zostaw puste, aby zachować",
+      "password_not_set": "nie ustawiono"
     },
     "setup": {
       "next": "dalej",

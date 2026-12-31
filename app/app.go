@@ -2043,6 +2043,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 		lastAccount := m.config.Accounts[len(m.config.Accounts)-1]
 		isEdit := false
 		if login, ok := m.current.(*tui.Login); ok {
+			login.MarkSaved() // an OAuth2 account's form stays open
 			isEdit = login.IsEditMode()
 			if acc := m.config.GetAccountByID(login.GetAccountID()); acc != nil {
 				lastAccount = *acc
@@ -2673,6 +2674,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) { //nolint:gocyclo
 			login.SetAuthMethod(msg.AuthMethod)
 		}
 		login.SetSMTPUsername(msg.SMTPUsername)
+		login.SetStoredPasswords(msg.HasPassword, msg.HasSMTPPassword)
 		m.current = login
 		m.updateCurrentWindowSize()
 		return m, m.current.Init()

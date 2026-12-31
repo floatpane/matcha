@@ -95,14 +95,16 @@ type loginLayout struct {
 	start, visible int      // lines[start : start+visible] are drawn
 	tip            []string // tip rows under a divider; none when left out
 	segments       []loginSegment
+	// dialog is the open question about discarding the changes, if any.
+	dialog *lsConfirmBox
 }
 
 // loginHover is what hover draws on the login screen: the field row (unless
 // it is the focused one, which looks the same either way), the protocol
 // segment (unless it is the selected one) and the clickable footer hint
-// under the pointer, -1 for none.
+// under the pointer, or the button of the open question, -1 for none.
 type loginHover struct {
-	field, segment, hint int
+	field, segment, hint, button int
 }
 
 // loginInnerWidth returns the width of the card's rows on a screen width x
@@ -190,6 +192,10 @@ func (m *Login) layout() loginLayout {
 	x, y, _, _ := l.card.Inner()
 	l.innerX, l.innerY = l.screen.cardX+x, l.screen.cardY+y
 	l.segments = m.protocolSegments(l)
+	if m.confirmingDiscard {
+		box := lsConfirm{Lines: []lsLine{{Text: t("login.discard_confirm"), Style: lsStyles.dangerBold}}}.layout(l.screen.width, l.screen.height)
+		l.dialog = &box
+	}
 	return l
 }
 
@@ -423,35 +429,38 @@ func (m *Login) tipLines(inner int) []string {
 }
 
 // footerHints are the key hints on the last row for the focused field: the
-// next field and leaving, saving when enter saves (on the last field; on
-// the others enter moves on as tab does) and the field's own key.
+// next field, leaving, how to save (enter does on the last field; on the
+// others it moves on as tab does) and the field's own key.
 func (m *Login) footerHints() []keyHint {
 	visible := m.visibleFields()
 	return loginHints(m.focusIndex == visible[len(visible)-1], m.fieldKey())
 }
 
 // footer is the login's footer, kept as wide as its widest hints, which a
-// field with a key of its own gets: the protocol, or the password when
-// enter saves there. The hints that stay then keep their place while the
-// focus moves through the form.
+// field with a key of its own gets: the protocol, or the password when it
+// is not the last field. The hints that stay then keep their place while
+// the focus moves through the form.
 func (m *Login) footer() formFooter {
 	return footerOf(m.footerHints(),
 		loginHints(false, loginProtocolKey()),
-		loginHints(true, loginPasswordKey(false)),
-		loginHints(true, loginPasswordKey(true)),
+		loginHints(false, loginPasswordKey(false)),
+		loginHints(false, loginPasswordKey(true)),
 	)
 }
 
-// loginHints are the login footer's hints: the next field and leaving,
-// then saving when saves is set, then the focused field's own key (none
-// when its key is empty). The hints that always show come first.
+// loginHints are the login footer's hints: the next field, leaving and
+// saving, which enter does now when saves is set and otherwise once on the
+// last field, then the focused field's own key (none when its key is
+// empty). The hints that always show come first.
 func loginHints(saves bool, field [2]string) []keyHint {
+	save := t("login.save_on_last_field")
+	if saves {
+		save = t("editor.save")
+	}
 	pairs := [][2]string{
 		{"tab", t("editor.next_field")},
 		{"esc", t("editor.back")},
-	}
-	if saves {
-		pairs = append(pairs, [2]string{keyEnter, t("editor.save")})
+		{keyEnter, save},
 	}
 	if field[0] != "" {
 		pairs = append(pairs, field)
@@ -572,11 +581,15 @@ func (l loginLayout) onScrollbar(x, y int) (trackY int, ok bool) {
 
 // hovered returns what hover draws with the pointer where it was last seen.
 func (m *Login) hovered(l loginLayout) loginHover {
-	h := loginHover{field: -1, segment: -1, hint: -1}
+	h := loginHover{field: -1, segment: -1, hint: -1, button: -1}
 	if !m.pointer.inside {
 		return h
 	}
 	x, y := m.pointer.x, m.pointer.y
+	if l.dialog != nil {
+		h.button = l.dialog.buttonAt(x, y)
+		return h
+	}
 	if s := l.segmentAt(x, y); s >= 0 && !l.segments[s].selected {
 		h.segment = s
 	}
@@ -588,27 +601,35 @@ func (m *Login) hovered(l loginLayout) loginHover {
 }
 
 // Hover implements Hoverer: it records the pointer and reports whether that
-// changes what is drawn (a field's label, a protocol segment, a footer hint
-// or the scrollbar lighting up). It never moves the focus. Motion without a
-// button also proves a scrollbar drag is over.
+// changes what is drawn (a field's label, a protocol segment, a footer hint,
+// the scrollbar or a button of the open question lighting up). It never
+// moves the focus. Motion without a button also proves a scrollbar drag is
+// over.
 func (m *Login) Hover(x, y int) bool {
 	released := m.scrollbar.Release()
 	l := m.layout()
 	before := m.hovered(l)
 	moved := m.pointer.set(x, y)
 	_, onBar := l.onScrollbar(x, y)
-	bar := m.scrollbar.SetHovered(onBar && m.pointer.inside)
+	bar := m.scrollbar.SetHovered(onBar && m.pointer.inside && l.dialog == nil)
 	return released || bar || (moved && m.hovered(l) != before)
 }
 
 // PointerShape implements PointerShaper: the hand over the fields, the
-// protocol control, the scrollbar and the hints a click presses.
+// protocol control, the scrollbar and the hints a click presses, or the
+// buttons of the open question.
 func (m *Login) PointerShape() string {
 	if !m.pointer.inside {
 		return ""
 	}
 	l := m.layout()
 	x, y := m.pointer.x, m.pointer.y
+	if l.dialog != nil {
+		if l.dialog.buttonAt(x, y) >= 0 {
+			return pointerShapeHand
+		}
+		return ""
+	}
 	_, onBar := l.onScrollbar(x, y)
 	if onBar || l.fieldAt(x, y) >= 0 || l.segmentAt(x, y) >= 0 || l.screen.clickableHintAt(x, y) >= 0 {
 		return pointerShapeHand
@@ -678,7 +699,8 @@ func (m *Login) scrollTo(offset int) {
 }
 
 // View renders the login card centred on the screen with the key hints on
-// the last row, at exactly the screen's size once it is known.
+// the last row, at exactly the screen's size once it is known, and the open
+// question about discarding the changes over them.
 func (m *Login) View() tea.View {
 	l := m.layout()
 	hover := m.hovered(l)
@@ -696,7 +718,11 @@ func (m *Login) View() tea.View {
 	card := l.card
 	card.Lines = rows
 	canvas := l.screen.draw(strings.Split(card.Render(), "\n"), hover.hint)
-	return tea.NewView(canvas.render(l.screen.width))
+	screen := canvas.render(l.screen.width)
+	if l.dialog != nil {
+		screen = l.dialog.place(screen, hover.button)
+	}
+	return tea.NewView(screen)
 }
 
 // renderLine draws one row of the form. A field's row shows the input's
