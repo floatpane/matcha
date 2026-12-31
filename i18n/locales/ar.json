@@ -203,7 +203,11 @@
       "oauth2_note": "تم اختيار OAuth2 — سيُفتح التفويض في المتصفح بعد الإرسال.",
       "change_protocol": "البروتوكول",
       "show_password": "إظهار كلمة المرور",
-      "hide_password": "إخفاء كلمة المرور"
+      "hide_password": "إخفاء كلمة المرور",
+      "save_on_last_field": "الحفظ في الحقل الأخير",
+      "discard_confirm": "تجاهل التغييرات؟",
+      "password_saved": "محفوظة، اتركها فارغة للإبقاء عليها",
+      "password_not_set": "غير معيّنة"
     },
     "setup": {
       "next": "التالي",

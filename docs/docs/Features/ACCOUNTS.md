@@ -2,6 +2,8 @@
 
 You can use as many email accounts in Matcha as you like. Each one gets its own tab above the inbox, and the All Accounts tab shows them together. Switch between tabs with the left and right arrows or `h` and `l`. To add, edit or remove an account, go to Settings → Accounts.
 
+In the account form, `tab` and `shift+tab` move between the fields, and `enter` on the last one saves the account. `esc` leaves without saving, but asks first if you've changed something. Your password is never shown there. When you edit an account, the empty field says whether one is saved, and leaving it empty keeps it.
+
 ## Supported Email Providers
 
 Matcha works with any provider that supports IMAP and SMTP, and also with JMAP, POP3 and local Maildir folders.

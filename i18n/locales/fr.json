@@ -194,7 +194,11 @@
       "oauth2_note": "OAuth2 sélectionné : l'autorisation s'ouvrira dans le navigateur après l'envoi.",
       "change_protocol": "protocole",
       "show_password": "afficher le mot de passe",
-      "hide_password": "masquer le mot de passe"
+      "hide_password": "masquer le mot de passe",
+      "save_on_last_field": "enregistrer au dernier champ",
+      "discard_confirm": "Abandonner les modifications ?",
+      "password_saved": "enregistré, laisser vide pour le conserver",
+      "password_not_set": "non défini"
     },
     "setup": {
       "next": "suivant",

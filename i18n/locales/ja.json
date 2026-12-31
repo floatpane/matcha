@@ -191,7 +191,11 @@
       "oauth2_note": "OAuth2 が選択されています。送信後にブラウザで認証が開きます。",
       "change_protocol": "プロトコル",
       "show_password": "パスワード表示",
-      "hide_password": "パスワード非表示"
+      "hide_password": "パスワード非表示",
+      "save_on_last_field": "最後の項目で保存",
+      "discard_confirm": "変更を破棄しますか？",
+      "password_saved": "保存済み（空欄のままで維持）",
+      "password_not_set": "未設定"
     },
     "setup": {
       "next": "次へ",

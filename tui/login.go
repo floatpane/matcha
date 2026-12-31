@@ -35,6 +35,14 @@ type Login struct {
 
 	oauthStatus []string
 
+	// savedValues are the inputs' values as the form was opened or last
+	// saved: leaving with others asks first (confirmingDiscard).
+	savedValues       []string
+	confirmingDiscard bool
+	// passwordPlaceholder says whether the edited account has a password
+	// stored; empty when adding one.
+	passwordPlaceholder string
+
 	// freeScroll is set while the user scrolls the form with the mouse
 	// (wheel or scrollbar): scroll is then the first form row drawn.
 	// Otherwise the form follows the focused field (see loginLayout).
@@ -93,6 +101,7 @@ func NewLogin(hideTips bool) *Login {
 		}
 		m.inputs[i] = in
 	}
+	m.MarkSaved()
 
 	return m
 }
@@ -201,6 +210,14 @@ func (m *Login) visibleFields() []int {
 
 // Update handles messages for the login model.
 func (m *Login) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.confirmingDiscard {
+		switch msg.(type) {
+		case tea.WindowSizeMsg, tea.MouseReleaseMsg:
+		default:
+			return m, m.updateDiscard(msg)
+		}
+	}
+
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -247,10 +264,15 @@ func (m *Login) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // control, the password visibility toggle and moving between fields. It
 // reports false for keys the focused input should type.
 func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	switch msg.String() {
-	case "esc":
-		return m, func() tea.Msg { return GoToChoiceMenuMsg{} }, true
+	if isLoginCancel(msg.String()) {
+		if m.changed() {
+			m.confirmingDiscard = true
+			return m, nil, true
+		}
+		return m, m.answerDiscard(true), true
+	}
 
+	switch msg.String() {
 	case keyLeft, keyRight, "h", "l", "space":
 		// On the protocol control, left/right (or h/l, space) cycle the
 		// selection instead of editing text. Elsewhere, fall through so the
@@ -296,6 +318,72 @@ func (m *Login) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		return m, m.moveFocus(-1), true
 	}
 	return m, nil, false
+}
+
+// isLoginCancel reports whether key leaves the form: esc, or the configured
+// cancel key unless it types text.
+func isLoginCancel(key string) bool {
+	return key == "esc" || (key == cancelKey() && !IsTypeableKey(key))
+}
+
+// MarkSaved takes the form as it is filled in now as saved: leaving it like
+// this discards nothing.
+func (m *Login) MarkSaved() {
+	m.savedValues = m.values()
+}
+
+// values returns the value of every input.
+func (m *Login) values() []string {
+	values := make([]string, len(m.inputs))
+	for i := range m.inputs {
+		values[i] = m.inputs[i].Value()
+	}
+	return values
+}
+
+// changed reports whether leaving the form would discard something.
+func (m *Login) changed() bool {
+	return !slices.Equal(m.values(), m.savedValues)
+}
+
+// CancelCloses reports whether the cancel key opens or closes the question
+// about discarding the changes instead of leaving the form.
+func (m *Login) CancelCloses() bool {
+	return m.changed()
+}
+
+// updateDiscard answers the open question about discarding the changes with
+// a key or a click. It is modal: nothing else, such as pasted text, does
+// anything.
+func (m *Login) updateDiscard(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		switch key := msg.String(); {
+		case key == "y" || key == "Y":
+			return m.answerDiscard(true)
+		case key == "n" || key == "N" || isLoginCancel(key):
+			return m.answerDiscard(false)
+		}
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft {
+			return nil
+		}
+		if button := m.layout().dialog.buttonAt(msg.X, msg.Y); button >= 0 {
+			return m.answerDiscard(button == lsDialogYes)
+		}
+	}
+	return nil
+}
+
+// answerDiscard closes the question about discarding the changes: yes leaves
+// the form, no goes back to the focused field, whose cursor stopped blinking
+// meanwhile.
+func (m *Login) answerDiscard(yes bool) tea.Cmd {
+	m.confirmingDiscard = false
+	if yes {
+		return func() tea.Msg { return GoToChoiceMenuMsg{} }
+	}
+	return m.focusField(m.focusIndex)
 }
 
 // missingField returns the first field without which the account cannot work,
@@ -369,9 +457,12 @@ func (m *Login) updateFlags() {
 		(provider == "gmail" || provider == "outlook") &&
 		authMethod == "oauth2"
 
-	if m.protocol() == protocolJMAP && (authMethod == "token" || authMethod == "") {
+	switch {
+	case m.passwordPlaceholder != "":
+		m.inputs[inputPassword].Placeholder = m.passwordPlaceholder
+	case m.protocol() == protocolJMAP && (authMethod == "token" || authMethod == ""):
 		m.inputs[inputPassword].Placeholder = "API Token"
-	} else {
+	default:
 		m.inputs[inputPassword].Placeholder = loginPlaceholder(inputPassword)
 	}
 }
@@ -547,12 +638,28 @@ func (m *Login) SetEditMode(accountID, protocol, provider, name, email, fetchEma
 	if maildirPath != "" {
 		m.inputs[inputMaildirPath].SetValue(maildirPath)
 	}
+	m.MarkSaved()
 }
 
 // SetSMTPUsername seeds the SMTP username field when editing an existing
 // account. The SMTP password is never shown: left blank, it is kept.
 func (m *Login) SetSMTPUsername(username string) {
 	m.inputs[inputSMTPUsername].SetValue(username)
+	m.MarkSaved()
+}
+
+// SetStoredPasswords says in the empty password fields whether the account
+// being edited has a password and an SMTP password stored.
+func (m *Login) SetStoredPasswords(password, smtpPassword bool) {
+	placeholder := func(stored bool) string {
+		if stored {
+			return t("login.password_saved")
+		}
+		return t("login.password_not_set")
+	}
+	m.passwordPlaceholder = placeholder(password)
+	m.inputs[inputSMTPPassword].Placeholder = placeholder(smtpPassword)
+	m.updateFlags()
 }
 
 // SetAuthMethod seeds the auth-method field ("oauth2", "password" or "token")
@@ -561,6 +668,7 @@ func (m *Login) SetSMTPUsername(username string) {
 func (m *Login) SetAuthMethod(method string) {
 	m.inputs[inputAuthMethod].SetValue(method)
 	m.updateFlags()
+	m.MarkSaved()
 }
 
 // GetAccountID returns the account ID being edited (if in edit mode).

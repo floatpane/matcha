@@ -194,7 +194,11 @@
       "oauth2_note": "OAuth2 gewählt – die Autorisierung öffnet sich nach dem Absenden im Browser.",
       "change_protocol": "Protokoll",
       "show_password": "Passwort zeigen",
-      "hide_password": "Passwort verbergen"
+      "hide_password": "Passwort verbergen",
+      "save_on_last_field": "im letzten Feld speichern",
+      "discard_confirm": "Änderungen verwerfen?",
+      "password_saved": "gespeichert, zum Behalten leer lassen",
+      "password_not_set": "nicht festgelegt"
     },
     "setup": {
       "next": "weiter",

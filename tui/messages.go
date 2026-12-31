@@ -522,6 +522,10 @@ type GoToEditAccountMsg struct {
 	// AuthMethod is the account's authentication method ("password",
 	// "oauth2", …); editing must keep it, or OAuth accounts lose access.
 	AuthMethod string
+	// HasPassword and HasSMTPPassword tell whether the account has them
+	// stored. The passwords themselves never reach the form.
+	HasPassword     bool
+	HasSMTPPassword bool
 }
 
 // GoToEditMailingListMsg signals navigation to edit an existing mailing list.

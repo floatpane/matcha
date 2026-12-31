@@ -198,7 +198,11 @@
       "oauth2_note": "Вибрано OAuth2 — авторизація відкриється в браузері після надсилання.",
       "change_protocol": "протокол",
       "show_password": "показати пароль",
-      "hide_password": "приховати пароль"
+      "hide_password": "приховати пароль",
+      "save_on_last_field": "зберегти в останньому полі",
+      "discard_confirm": "Скасувати зміни?",
+      "password_saved": "збережено, залиште порожнім, щоб не змінювати",
+      "password_not_set": "не задано"
     },
     "setup": {
       "next": "далі",

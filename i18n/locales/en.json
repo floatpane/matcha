@@ -194,7 +194,11 @@
       "oauth2_note": "OAuth2 selected — browser authorization will open after submit.",
       "change_protocol": "protocol",
       "show_password": "show password",
-      "hide_password": "hide password"
+      "hide_password": "hide password",
+      "save_on_last_field": "save on last field",
+      "discard_confirm": "Discard changes?",
+      "password_saved": "saved, leave blank to keep",
+      "password_not_set": "not set"
     },
     "setup": {
       "next": "next",
