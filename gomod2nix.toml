@@ -62,8 +62,8 @@ schema = 3
     hash = 'sha256-bYWWJ/4+Gg4+w3oVGWJiV25ZBFtFtWpvNvWLipheInU='
 
   [mod.'github.com/charmbracelet/x/ansi']
-    version = 'v0.12.0'
-    hash = 'sha256-T6zJOO2fW3ZPJCBpiUWQ8ac+7U/zY9Rz7P+AP+tewmA='
+    version = 'v0.12.1'
+    hash = 'sha256-9eRwnkkJlE9NOREoS7UBkkzdtpwq7B4rLvqndHc9zXs='
 
   [mod.'github.com/charmbracelet/x/term']
     version = 'v0.2.2'
@@ -222,8 +222,8 @@ schema = 3
     hash = 'sha256-2YMCxv7RO3uqq6OTjvE0kR9nTt+n2cF+MrLtGEW68po='
 
   [mod.'github.com/zalando/go-keyring']
-    version = 'v0.2.8'
-    hash = 'sha256-TnsYicaHuDBFITZGWiAW9L7OxvpQ4XbBFpLpOI7NteI='
+    version = 'v0.2.9'
+    hash = 'sha256-x5iioKCbh1i4nbA1mL+/9U6BB9n0a2HEp55pEtRDxJw='
 
   [mod.'go.mozilla.org/pkcs7']
     version = 'v0.10.0'
