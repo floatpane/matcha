@@ -151,11 +151,12 @@ func (m *Settings) handleGeneralOption(idx int, key string) (*Settings, tea.Cmd)
 }
 
 // generalPage lists the general options for a panel width cells wide
-// inside; the selected option's tip is shown below them when there is
-// room, and the page's key help at the bottom, like every page's. The
-// values line up in a column when the panel is wide enough for it, else
-// each follows its label, which is shortened when the row would not fit.
-// A boolean option's switch is a control: a click on it flips it.
+// inside; the selected option's tip, and the signature's preview, are
+// shown below them when there is room, and the page's key help at the
+// bottom, like every page's. The values line up in a column when the panel
+// is wide enough for it, else each follows its label, which is shortened
+// when the row would not fit. A boolean option's switch is a control: a
+// click on it flips it.
 func (m *Settings) generalPage(width int) settingsPage {
 	options := m.buildGeneralOptions()
 	labels := make([]string, len(options))
@@ -200,6 +201,9 @@ func (m *Settings) generalPage(width int) settingsPage {
 	page.setBody(body)
 	if m.generalCursor < len(options) {
 		page.extra = settingsTip(options[m.generalCursor].tip, m.cfg.HideTips)
+		if options[m.generalCursor].labelKey == "settings_general.signature" {
+			page.preview = m.signaturePreview.rows(settingsTextWidth(width))
+		}
 	}
 	return page
 }

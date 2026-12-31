@@ -57,6 +57,9 @@ type settingsPage struct {
 	focusTop int
 	focusBot int
 	extra    string
+	// preview is a signature's preview, drawn below extra in the rows that
+	// are left there; its rows fit the panel's text width.
+	preview []string
 	// note sits above the key help: errors, tips, the plugin value editor.
 	note string
 	// help is the page's key help, drawn as clickable key hints.
@@ -221,10 +224,11 @@ func (m *Settings) frame() settingsFrame {
 
 // layoutPage fits the page into the content panel's iw x ih inner area:
 // the header on top, the body window below it and the extra block below
-// the body when there is room for it; the note and the key help are pinned
-// to the bottom. The body always keeps a row: the note goes first, then
-// the help, then the header is cut. Everything but the body is text set in
-// from the row lead, so it lines up with the text of the rows.
+// the body when there is room for it, then as much of the preview as there
+// is room for; the note and the key help are pinned to the bottom. The body
+// always keeps a row: the note goes first, then the help, then the header
+// is cut. Everything but the body is text set in from the row lead, so it
+// lines up with the text of the rows.
 func (f *settingsFrame) layoutPage(stored settingsScroll, iw, ih int) {
 	p := f.page
 	tw := settingsTextWidth(iw)
@@ -249,7 +253,9 @@ func (f *settingsFrame) layoutPage(stored settingsScroll, iw, ih int) {
 	} else {
 		f.extra = nil
 	}
-	f.avail = max(0, f.avail)
+	preview := cutPreview(p.preview, f.avail-min(n, settingsMinBodyRows))
+	f.extra = append(f.extra, preview...)
+	f.avail = max(0, f.avail-len(preview))
 	f.bodyTop = len(f.header)
 	f.start = settingsWindow(stored, p.focusTop, p.focusBot, n, f.avail)
 	f.end = min(n, f.start+f.avail)

@@ -103,21 +103,3 @@ func SaveSignatureForAccount(accountID, signature string) error {
 	}
 	return SecureWriteFile(path, []byte(signature), 0600)
 }
-
-// HasSignature checks if a global signature file exists and is non-empty.
-func HasSignature() bool {
-	sig, err := LoadSignature()
-	if err != nil {
-		return false
-	}
-	return sig != ""
-}
-
-// HasAccountSignature checks if an account has its own signature (file or inline).
-func HasAccountSignature(account *Account) bool {
-	sig, err := LoadRawAccountSignature(account)
-	if err != nil {
-		return false
-	}
-	return sig != ""
-}
