@@ -288,7 +288,16 @@ func protocolLines(s loginShape, inner int) []loginLine {
 			loginField(inputInsecure),
 		)
 	case protocolMaildir:
-		return append(common, loginBlank, loginField(inputMaildirPath))
+		return append(common,
+			loginBlank,
+			loginField(inputMaildirPath),
+			loginBlank,
+			loginField(inputSMTPServer),
+			loginField(inputSMTPPort),
+			loginField(inputSMTPUsername),
+			loginField(inputSMTPPassword),
+			loginField(inputInsecure),
+		)
 	default:
 		return imapLines(common, s, inner)
 	}

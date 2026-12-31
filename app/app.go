@@ -1411,7 +1411,7 @@ func applyCredentials(account *config.Account, msg tui.Credentials, fetchEmail s
 		account.IMAPServer = msg.IMAPServer
 		account.IMAPPort = msg.IMAPPort
 	}
-	if msg.Provider == "custom" || msg.Protocol == "pop3" {
+	if msg.Provider == "custom" || msg.Protocol == "pop3" || msg.Protocol == "maildir" {
 		account.SMTPServer = msg.SMTPServer
 		account.SMTPPort = msg.SMTPPort
 		account.Insecure = msg.Insecure

@@ -25,7 +25,9 @@ import (
 	"github.com/floatpane/matcha/internal/emailstore"
 	"github.com/floatpane/matcha/internal/palette"
 	"github.com/floatpane/matcha/internal/testhome"
+	"github.com/floatpane/matcha/internal/testsmtp"
 	"github.com/floatpane/matcha/plugin"
+	"github.com/floatpane/matcha/sender"
 	"github.com/floatpane/matcha/tui"
 	"github.com/floatpane/matcha/view"
 	"github.com/floatpane/termimage"
@@ -1548,6 +1550,38 @@ func TestEditAccountSavesSMTPCredentials(t *testing.T) {
 	acc = m.config.Accounts[0]
 	if acc.SMTPUsername != "" || acc.SMTPPassword != "new" {
 		t.Fatalf("new SMTP password: got username %q, SMTP password %q", acc.SMTPUsername, acc.SMTPPassword)
+	}
+}
+
+// The SMTP server entered for a Maildir account was dropped, so sending from it
+// always failed with "no SMTP server configured".
+func TestMaildirAccountSends(t *testing.T) {
+	useFreshHome(t)
+	keyring.MockInit()
+	srv := testsmtp.Start(t)
+	smtp := srv.Account()
+
+	m := NewModel(&config.Config{HasSeenSetupGuide: true}, nil, nil, false, nil, nil)
+	m.updateConfigFromCredentials(tui.Credentials{
+		Protocol: "maildir", Host: "me@example.com", MaildirPath: t.TempDir(),
+		SMTPServer: smtp.SMTPServer, SMTPPort: smtp.SMTPPort, SMTPUsername: "jdoe", SMTPPassword: "secret",
+	})
+	if err := config.SaveConfig(m.config); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &cfg.Accounts[0]
+	if acc.GetSMTPUsername() != "jdoe" || acc.GetSMTPPassword() != "secret" {
+		t.Errorf("SMTP login = %q, %q", acc.GetSMTPUsername(), acc.GetSMTPPassword())
+	}
+	if err := sender.DeliverRaw(acc, []string{"you@example.com"}, []byte("Subject: hi\r\n\r\nhello\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if mails := srv.Mails(); len(mails) != 1 || mails[0].From != "me@example.com" {
+		t.Fatalf("sent %+v, want one mail from me@example.com", mails)
 	}
 }
 
