@@ -205,7 +205,7 @@ type Model struct {
 	hasFrame  bool
 	reuseView bool
 
-	// graphics keeps out-of-band (Kitty/Sixel) images in sync with the view.
+	// graphics keeps out-of-band (Kitty/Sixel/iTerm2) images in sync with the view.
 	graphics *tui.GraphicsPainter
 	// sizeCmd is what updateCurrentWindowSize left for reconcile to send.
 	sizeCmd tea.Cmd

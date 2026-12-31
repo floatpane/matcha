@@ -41,6 +41,8 @@ const (
 	// image is uploaded through tmux passthrough and drawn with Unicode
 	// placeholder cells that are part of the body text, like half-blocks.
 	ImageProtocolKittyPlaceholder
+	// ImageProtocolITerm2 draws iTerm2 inline images (OSC 1337) out-of-band.
+	ImageProtocolITerm2
 )
 
 // String returns a short human-readable protocol name.
@@ -54,6 +56,8 @@ func (p ImageProtocol) String() string {
 		return "kitty"
 	case ImageProtocolKittyPlaceholder:
 		return "kitty-placeholder"
+	case ImageProtocolITerm2:
+		return "iterm2"
 	case ImageProtocolNone:
 		return "none"
 	}
@@ -64,7 +68,7 @@ func (p ImageProtocol) String() string {
 // cell renderer (and must therefore be positioned and cleared explicitly).
 // Placeholder images are uploaded out-of-band but drawn by the text.
 func (p ImageProtocol) OutOfBand() bool {
-	return p == ImageProtocolKitty || p == ImageProtocolSixel
+	return p == ImageProtocolKitty || p == ImageProtocolSixel || p == ImageProtocolITerm2
 }
 
 // Uploaded reports whether images of this protocol are transmitted to the
@@ -90,6 +94,8 @@ func ActiveImageProtocol() ImageProtocol {
 		return ImageProtocolKitty
 	case sixelSupported():
 		return ImageProtocolSixel
+	case insideITerm2():
+		return ImageProtocolITerm2
 	}
 	switch detect.Best() {
 	case detect.Kitty:
@@ -128,9 +134,9 @@ type preparedImage struct {
 	pixelW   int // pixel size of the encoded image
 	pixelH   int
 	id       uint32 // unique per encoded payload; sent as the Kitty image id
-	// data is the Kitty transmit sequence, the Sixel sequence, the
-	// half-block text (rows joined by "\n") or the line to write in the
-	// room, depending on protocol.
+	// data is the Kitty transmit sequence, the Sixel or iTerm2
+	// sequence, the half-block text (rows joined by "\n") or the line to
+	// write in the room, depending on protocol.
 	data string
 	key  encodedKey // what it was encoded for
 	srcW int        // pixel size of the decoded image
@@ -271,9 +277,9 @@ func prepareImage(data []byte, protocol ImageProtocol, bounds ImageBounds) (*pre
 
 	p := &preparedImage{protocol: protocol, cols: cols, rows: rows, key: key, srcW: sw, srcH: sh}
 	switch protocol {
-	case ImageProtocolKitty:
+	case ImageProtocolKitty, ImageProtocolITerm2:
 		// Never send more pixels than the cell box can show; the terminal
-		// scales the payload to exactly cols×rows cells on placement.
+		// scales the payload to the cols×rows cells on placement.
 		tw, th := fitWithin(sw, sh, cols*cellW, rows*cellH)
 		scaled := scaleImage(src, tw, th)
 		var buf bytes.Buffer
@@ -282,7 +288,11 @@ func prepareImage(data []byte, protocol ImageProtocol, bounds ImageBounds) (*pre
 		}
 		p.id = nextImageID.Add(1)
 		p.pixelW, p.pixelH = tw, th
-		p.data = kittyTransmitSequence(p.id, buf.Bytes())
+		if protocol == ImageProtocolITerm2 {
+			p.data = iterm2ImageSequence(buf.Bytes(), cols, rows)
+		} else {
+			p.data = kittyTransmitSequence(p.id, buf.Bytes())
+		}
 	case ImageProtocolKittyPlaceholder:
 		tw, th := fitWithin(sw, sh, cols*cellW, rows*cellH)
 		scaled := scaleImage(src, tw, th)
@@ -409,8 +419,16 @@ func KittyFreeImageSequence(id uint32) string {
 // KittyDeleteAllSequence removes every visible Kitty image placement.
 const KittyDeleteAllSequence = "\x1b_Ga=d,d=a,q=2\x1b\\"
 
-// SixelPaintSequence draws a Sixel image at the given 0-based screen cell
-// and restores the cursor afterwards.
-func SixelPaintSequence(data string, row, col int) string {
+// iterm2ImageSequence displays a PNG in cols×rows cells at the cursor. iTerm2
+// leaves the cursor on the image's last row, so an image that fits on the
+// screen never scrolls it.
+func iterm2ImageSequence(pngData []byte, cols, rows int) string {
+	return fmt.Sprintf("\x1b]1337;File=inline=1;size=%d;width=%d;height=%d;preserveAspectRatio=1:%s\a",
+		len(pngData), cols, rows, base64.StdEncoding.EncodeToString(pngData))
+}
+
+// PaintSequence draws a Sixel or iTerm2 image at the given 0-based screen
+// cell and restores the cursor afterwards.
+func PaintSequence(data string, row, col int) string {
 	return fmt.Sprintf("\x1b7\x1b[%d;%dH%s\x1b8", row+1, col+1, data)
 }

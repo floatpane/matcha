@@ -255,7 +255,17 @@ func iterm2Supported() bool {
 		return true
 	}
 
-	return false
+	// The only one that ssh forwards.
+	return os.Getenv("LC_TERMINAL") == "iTerm2"
+}
+
+// insideITerm2 reports whether iTerm2 itself is the terminal. Terminals and
+// GNU screen started from iTerm2 inherit its variables, but most of them set
+// their own TERM_PROGRAM or TERM. Over ssh TERM_PROGRAM is missing.
+func insideITerm2() bool {
+	termProgram := strings.ToLower(os.Getenv("TERM_PROGRAM"))
+	return iterm2Supported() && (termProgram == "" || termProgram == "iterm.app") &&
+		strings.HasPrefix(os.Getenv("TERM"), "xterm")
 }
 
 func weztermSupported() bool {
@@ -468,13 +478,13 @@ type InlineImage struct {
 }
 
 // ImagePlacement describes an inline image that is painted out-of-band
-// (Kitty or Sixel) at a line of the rendered body. Half-block images are part
-// of the body text and therefore never produce a placement.
+// (Kitty, Sixel or iTerm2) at a line of the rendered body. Half-block images
+// are part of the body text and therefore never produce a placement.
 type ImagePlacement struct {
 	Line     int           // Line in the rendered body where the image starts
 	Rows     int           // Number of terminal rows the image occupies
 	Cols     int           // Number of terminal columns the image occupies
-	Encoded  string        // Kitty transmit sequence or Sixel sequence
+	Encoded  string        // Kitty transmit sequence, or Sixel or iTerm2 sequence
 	ID       uint32        // Kitty image id (0 for Sixel)
 	Protocol ImageProtocol // Protocol Encoded is written in
 	PixelW   int           // Pixel size of the encoded image
@@ -616,7 +626,7 @@ func (r *RenderedBody) Finalize(text string) (string, []ImagePlacement) {
 				lines[i+j] = row
 			}
 			fallthrough
-		case ImageProtocolKitty, ImageProtocolSixel:
+		case ImageProtocolKitty, ImageProtocolSixel, ImageProtocolITerm2:
 			placements = append(placements, ImagePlacement{
 				Line:     i,
 				Rows:     img.rows,

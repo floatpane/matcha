@@ -479,6 +479,7 @@ func TestEmailViewVisibleImagesClipToViewport(t *testing.T) {
 	ev.imagePlacements = []view.ImagePlacement{
 		{Line: 2, Rows: 6, Cols: 10, ID: 9, Protocol: view.ImageProtocolKitty, PixelW: 80, PixelH: 96},
 		{Line: 30, Rows: 4, Cols: 10, ID: 10, Protocol: view.ImageProtocolSixel, PixelW: 80, PixelH: 64},
+		{Line: 30, Rows: 4, Cols: 10, ID: 11, Protocol: view.ImageProtocolITerm2, PixelW: 80, PixelH: 64},
 	}
 	top := ev.bodyTop()
 
@@ -504,23 +505,15 @@ func TestEmailViewVisibleImagesClipToViewport(t *testing.T) {
 		t.Fatalf("clipped placement = %+v, want the bottom 2 rows (y=64,h=32) at the viewport top", img)
 	}
 
-	// The sixel image is only shown when it is fully visible: at offset 31
-	// its first row (line 30) is scrolled out.
+	// Sixel and iTerm2 images are only shown when fully visible: at offset
+	// 31 their first row (line 30) is scrolled out.
 	ev.viewport.SetYOffset(31)
-	for _, img := range ev.VisibleImages() {
-		if img.Protocol == view.ImageProtocolSixel {
-			t.Fatalf("partially visible sixel image was placed: %+v", img)
-		}
+	if images := ev.VisibleImages(); len(images) != 0 {
+		t.Fatalf("partially visible images were placed: %+v", images)
 	}
 	ev.viewport.SetYOffset(30)
-	found := false
-	for _, img := range ev.VisibleImages() {
-		if img.Protocol == view.ImageProtocolSixel {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("fully visible sixel image was not placed")
+	if images := ev.VisibleImages(); len(images) != 2 {
+		t.Fatalf("fully visible sixel and iTerm2 images were not placed: %+v", images)
 	}
 
 	// Hiding images removes every placement.
@@ -582,17 +575,44 @@ func TestGraphicsPainterKitty(t *testing.T) {
 	}
 }
 
-func TestGraphicsPainterSixelRedraws(t *testing.T) {
-	g := NewGraphicsPainter()
-	img := ScreenImage{ID: 7, Placement: 1, Protocol: view.ImageProtocolSixel, Row: 1, Col: 0, Cols: 4, Rows: 2, Data: "\x1bPq#0~\x1b\\"}
-	g.plan([]ScreenImage{img})
-	paintCmd := g.Paint(GraphicsPaintMsg{gen: g.gen})
-	if paintCmd == nil || !strings.Contains(fmt.Sprint(paintCmd().(tea.RawMsg).Msg), "\x1bPq") {
-		t.Fatal("sixel image was not painted")
-	}
-	_, clearScreen, _, _ := g.plan(nil)
-	if !clearScreen {
-		t.Fatal("removing a sixel image must redraw the screen to erase its pixels")
+func TestGraphicsPainterInCellImagesRedraw(t *testing.T) {
+	for protocol, data := range map[view.ImageProtocol]string{
+		view.ImageProtocolSixel:  "\x1bPq#0~\x1b\\",
+		view.ImageProtocolITerm2: "\x1b]1337;File=inline=1:AA==\a",
+	} {
+		t.Run(protocol.String(), func(t *testing.T) {
+			g := NewGraphicsPainter()
+			img := ScreenImage{ID: 7, Placement: 1, Protocol: protocol, Row: 1, Col: 0, Cols: 4, Rows: 2, Data: data}
+			other := img
+			other.ID, other.Placement, other.Row = 8, 2, 5
+			paint := func() string {
+				t.Helper()
+				cmd := g.Paint(GraphicsPaintMsg{gen: g.gen})
+				if cmd == nil {
+					t.Fatal("nothing was painted")
+				}
+				return fmt.Sprint(cmd().(tea.RawMsg).Msg)
+			}
+			at := func(row int) string { return fmt.Sprintf("\x1b7\x1b[%d;1H%s\x1b8", row, data) }
+
+			if raw, _, _, _ := g.plan([]ScreenImage{img, other}); raw != "" {
+				t.Fatalf("%q was written ahead of the frame", raw)
+			}
+			if got := paint(); got != at(2)+at(6) {
+				t.Fatalf("painted %q", got)
+			}
+			// The redraw that erases the moved image erases the other too.
+			img.Row = 2
+			if _, clearScreen, _, _ := g.plan([]ScreenImage{img, other}); !clearScreen {
+				t.Fatal("moving an image must redraw the screen to erase its pixels")
+			}
+			if got := paint(); got != at(3)+at(6) {
+				t.Fatalf("after the redraw painted %q, want both images", got)
+			}
+			if _, clearScreen, _, _ := g.plan(nil); !clearScreen {
+				t.Fatal("removing the images must redraw the screen to erase their pixels")
+			}
+		})
 	}
 }
 

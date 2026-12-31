@@ -80,6 +80,7 @@ func clearAllTerminalEnv() {
 	os.Unsetenv("WEZTERM_CONFIG_FILE")
 	os.Unsetenv("ITERM_SESSION_ID")
 	os.Unsetenv("ITERM_PROFILE")
+	os.Unsetenv("LC_TERMINAL")
 	os.Unsetenv("WARP_IS_LOCAL_SHELL_SESSION")
 	os.Unsetenv("WARP_COMBINED_PROMPT_COMMAND_FINISHED")
 	os.Unsetenv("KONSOLE_DBUS_SESSION")
@@ -326,6 +327,7 @@ func TestSixelDetection(t *testing.T) {
 }
 
 func TestImageProtocolSupported(t *testing.T) {
+	t.Setenv("LC_TERMINAL", "")
 	// Save original environment variables
 	origTerm := os.Getenv("TERM")
 	origKittyWindow := os.Getenv("KITTY_WINDOW_ID")
@@ -899,9 +901,7 @@ func TestProcessBodyWithImageProtocol(t *testing.T) {
 			expectPlacements:    true,
 		},
 		{
-			// iTerm2 has no Kitty/Sixel support here, so the image is drawn
-			// inline with half-block characters instead of out-of-band.
-			name: "Data URI image with iTerm2 support renders inline half-blocks",
+			name: "Data URI image with iTerm2 support returns placement",
 			setupImageProtocol: func() {
 				os.Setenv("TERM", "xterm")
 				os.Setenv("TERM_PROGRAM", "iterm.app")
@@ -913,8 +913,8 @@ func TestProcessBodyWithImageProtocol(t *testing.T) {
 				os.Unsetenv("WEZTERM_EXECUTABLE")
 			},
 			input:               `<img src="data:image/png;base64,` + testBase64PNG + `" alt="test image">`,
-			expectedContains:    "▀",
 			expectedNotContains: "[Image: test image,",
+			expectPlacements:    true,
 		},
 		{
 			name: "Data URI image without protocol support",
