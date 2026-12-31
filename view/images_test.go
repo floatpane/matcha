@@ -3,6 +3,7 @@ package view
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -19,7 +20,7 @@ const onePixelPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP
 
 func useImageTerminal(t *testing.T, env map[string]string) {
 	t.Helper()
-	for _, key := range []string{"TERM", "TERM_PROGRAM", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "ITERM_SESSION_ID", "ITERM_PROFILE",
+	for _, key := range []string{"TERM", "TERM_PROGRAM", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "ITERM_SESSION_ID", "ITERM_PROFILE", "LC_TERMINAL",
 		"WEZTERM_EXECUTABLE", "WEZTERM_CONFIG_FILE", "KONSOLE_DBUS_SESSION", "KONSOLE_VERSION", "ZELLIJ", "ZELLIJ_SESSION_NAME",
 		"WARP_IS_LOCAL_SHELL_SESSION", "WARP_COMBINED_PROMPT_COMMAND_FINISHED", "SIXEL", "TMUX", "TMUX_PANE"} {
 		t.Setenv(key, "")
@@ -86,8 +87,66 @@ func TestMonstarUsesKittyGraphics(t *testing.T) {
 	}
 }
 
+func TestITerm2Detection(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want ImageProtocol
+	}{
+		"iTerm2":                {map[string]string{"TERM_PROGRAM": "iTerm.app", "ITERM_SESSION_ID": "w0t0p0"}, ImageProtocolITerm2},
+		"over ssh":              {nil, ImageProtocolITerm2},
+		"in tmux":               {map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolHalfBlock},
+		"in tmux as xterm":      {map[string]string{"TMUX": "/tmp/tmux", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolHalfBlock},
+		"in GNU screen":         {map[string]string{"TERM": "screen.xterm-256color", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolHalfBlock},
+		"in Zellij":             {map[string]string{"ZELLIJ": "0", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolSixel},
+		"kitty from iTerm2":     {map[string]string{"TERM": "xterm-kitty", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolKitty},
+		"Ghostty from iTerm2":   {map[string]string{"TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"}, ImageProtocolKitty},
+		"WezTerm from iTerm2":   {map[string]string{"TERM_PROGRAM": "WezTerm"}, ImageProtocolKitty},
+		"VS Code from iTerm2":   {map[string]string{"TERM_PROGRAM": "vscode", "ITERM_SESSION_ID": "w0t0p0"}, ImageProtocolHalfBlock},
+		"Alacritty from iTerm2": {map[string]string{"TERM": "alacritty", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolHalfBlock},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useImageTerminal(t, map[string]string{"TERM": "xterm-256color", "LC_TERMINAL": "iTerm2"})
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if tc.env["TMUX"] != "" {
+				useTmux(t, "xterm-256color|on|iTerm2 3.5.10\n", nil)
+			}
+			if got := ActiveImageProtocol(); got != tc.want {
+				t.Fatalf("protocol = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestITerm2Sequence(t *testing.T) {
+	useImageTerminal(t, nil)
+	p, err := prepareImage(blankPNG(t, 200, 100), ImageProtocolITerm2, ImageBounds{MaxCols: 20, MaxRows: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, payload, _ := strings.Cut(strings.TrimSuffix(p.data, "\a"), ":")
+	data, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("\x1b]1337;File=inline=1;size=%d;width=16;height=4;preserveAspectRatio=1", len(data)); args != want {
+		t.Errorf("arguments %q, want %q", args, want)
+	}
+	if !strings.HasSuffix(p.data, "\a") {
+		t.Error("the sequence is not ended")
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := img.Bounds().Size(); got != image.Pt(128, 64) {
+		t.Errorf("the PNG is %v, want every pixel of 16×4 cells of 8×16", got)
+	}
+}
+
 func TestHalfBlockImagesAreInlineText(t *testing.T) {
-	useImageTerminal(t, map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "iterm.app"})
+	useImageTerminal(t, map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "warp"})
 	if got := ActiveImageProtocol(); got != ImageProtocolHalfBlock {
 		t.Fatalf("protocol = %v, want halfblock", got)
 	}

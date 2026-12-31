@@ -49,7 +49,8 @@ func TestRoomForImagesFitsThem(t *testing.T) {
 	}{
 		"kitty":     {map[string]string{"TERM": "xterm-kitty"}, ImageProtocolKitty},
 		"sixel":     {map[string]string{"TERM": "foot"}, ImageProtocolSixel},
-		"halfblock": {map[string]string{"TERM_PROGRAM": "iterm.app"}, ImageProtocolHalfBlock},
+		"iterm2":    {map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "iTerm.app"}, ImageProtocolITerm2},
+		"halfblock": {map[string]string{"TERM_PROGRAM": "warp"}, ImageProtocolHalfBlock},
 		"tmux":      {map[string]string{"GHOSTTY_RESOURCES_DIR": "/g"}, ImageProtocolKittyPlaceholder},
 	} {
 		t.Run(name, func(t *testing.T) {

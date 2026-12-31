@@ -8,9 +8,10 @@ import (
 	"github.com/floatpane/matcha/view"
 )
 
-// ScreenImage is an out-of-band (Kitty or Sixel) image placement expressed in
-// absolute, 0-based screen cells. Placeholder images (inside tmux) are drawn
-// by the text; they are listed only so that the painter uploads them.
+// ScreenImage is an out-of-band (Kitty, Sixel or iTerm2) image placement
+// expressed in absolute, 0-based screen cells. Placeholder images (inside
+// tmux) are drawn by the text; they are listed only so that the painter
+// uploads them.
 type ScreenImage struct {
 	ID        uint32 // image identity (Kitty image id)
 	Placement uint32 // placement id, unique per image occurrence
@@ -22,7 +23,7 @@ type ScreenImage struct {
 	// images that are partially scrolled out of their pane are clipped.
 	SrcY, SrcW, SrcH int
 	// Data is the Kitty transmit sequence (wrapped for tmux for placeholder
-	// images) or the Sixel sequence.
+	// images), or the Sixel or iTerm2 sequence.
 	Data string
 }
 
@@ -70,10 +71,10 @@ const maxTransmittedImages = 48
 
 // GraphicsPainter keeps out-of-band terminal images in sync with the UI.
 //
-// Kitty and Sixel images cannot go through Bubble Tea's cell renderer, so
-// they are written as raw escape sequences. Doing that from View() races the
-// renderer's own output and draws images before the frame they belong to.
-// The painter instead routes every sequence through tea.Raw (serialized with
+// Kitty, Sixel and iTerm2 images cannot go through Bubble Tea's cell
+// renderer, so they are written as raw escape sequences. Doing that from
+// View() races the renderer's own output and draws images before the frame
+// they belong to. The painter instead routes every sequence through tea.Raw (serialized with
 // the renderer), removes stale placements immediately, and paints new ones a
 // frame later, once the text layout they align with is on screen.
 type GraphicsPainter struct {
@@ -156,8 +157,8 @@ func (g *GraphicsPainter) Sync(desired []ScreenImage) tea.Cmd {
 
 // plan updates the painter for a new set of desired placements. It returns
 // the escape sequences to write right away (deletions and uploads), whether
-// the screen must be redrawn to erase Sixel pixels, and whether a delayed
-// paint is needed.
+// the screen must be redrawn to erase Sixel or iTerm2 images, and whether a
+// delayed paint is needed.
 func (g *GraphicsPainter) plan(desired []ScreenImage) (raw string, clearScreen, paint, changed bool) {
 	if samePlacements(desired, g.desired) {
 		return "", false, false, false
@@ -180,17 +181,17 @@ func (g *GraphicsPainter) plan(desired []ScreenImage) (raw string, clearScreen, 
 		switch p.Protocol {
 		case view.ImageProtocolKitty:
 			b.WriteString(view.KittyDeletePlacementSequence(p.ID, p.Placement))
-		case view.ImageProtocolSixel:
+		case view.ImageProtocolSixel, view.ImageProtocolITerm2:
 			clearScreen = true
 		case view.ImageProtocolNone, view.ImageProtocolHalfBlock, view.ImageProtocolKittyPlaceholder:
 		}
 		delete(g.painted, k)
 	}
 	if clearScreen {
-		// Sixel pixels live in the text cells; the only reliable way to
-		// remove them is a full redraw, which also wipes the other sixels.
+		// Sixel and iTerm2 images live in the text cells; the only reliable
+		// way to remove them is a full redraw, which also wipes the others.
 		for k, p := range g.painted {
-			if p.Protocol == view.ImageProtocolSixel {
+			if !p.Protocol.Uploaded() {
 				delete(g.painted, k)
 			}
 		}
@@ -261,8 +262,8 @@ func (g *GraphicsPainter) Paint(msg GraphicsPaintMsg) tea.Cmd {
 		switch d.Protocol {
 		case view.ImageProtocolKitty:
 			raw.WriteString(view.KittyPlaceSequence(d.ID, d.Placement, d.Row, d.Col, d.Cols, d.Rows, d.SrcY, d.SrcW, d.SrcH))
-		case view.ImageProtocolSixel:
-			raw.WriteString(view.SixelPaintSequence(d.Data, d.Row, d.Col))
+		case view.ImageProtocolSixel, view.ImageProtocolITerm2:
+			raw.WriteString(view.PaintSequence(d.Data, d.Row, d.Col))
 		case view.ImageProtocolNone, view.ImageProtocolHalfBlock, view.ImageProtocolKittyPlaceholder:
 			continue
 		}

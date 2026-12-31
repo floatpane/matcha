@@ -871,8 +871,8 @@ func (m *EmailView) syncLayout() bool {
 // VisibleImages reports where the out-of-band images of this view are on
 // screen: in the body's rows, from its left edge (bodyLeft). Kitty images
 // that are partly scrolled out of the body are clipped to the visible band;
-// Sixel images are only shown while fully visible. The layout is brought up
-// to date first, like View does, so images and text agree.
+// Sixel and iTerm2 images are only shown while fully visible. The layout is
+// brought up to date first, like View does, so images and text agree.
 func (m *EmailView) VisibleImages() []ScreenImage {
 	if !m.showImages || len(m.imagePlacements) == 0 {
 		return nil
@@ -907,7 +907,7 @@ func (m *EmailView) VisibleImages() []ScreenImage {
 			img.SrcW = p.PixelW
 			img.SrcY = (first - p.Line) * p.PixelH / p.Rows
 			img.SrcH = max(1, (last-p.Line)*p.PixelH/p.Rows-img.SrcY)
-		case view.ImageProtocolSixel:
+		case view.ImageProtocolSixel, view.ImageProtocolITerm2:
 			if first != p.Line || last != p.Line+p.Rows {
 				continue
 			}
