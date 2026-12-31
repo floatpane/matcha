@@ -8,7 +8,7 @@ Go to Settings → Theme. As you move through the list, the preview on the right
 
 ## Built-in Themes
 
-Matcha, the default, is green. Rose is pink, Lavender is purple, Ocean is blue, and Peach is a warm orange. Catppuccin Mocha and Dracula follow the well-known [Catppuccin](https://catppuccin.com/) and [Dracula](https://draculatheme.com/) color schemes. Native uses the accent color of your system on macOS.
+Matcha, the default, is green. Rose is pink, Lavender is purple, Ocean is blue, and Peach is a warm orange. Catppuccin Mocha, Dracula and Gruvbox follow the well-known [Catppuccin](https://catppuccin.com/), [Dracula](https://draculatheme.com/) and [Gruvbox](https://github.com/morhetz/gruvbox) (dark) color schemes. Native uses the accent color of your system on macOS.
 
 ## Custom Themes
 

@@ -139,3 +139,33 @@ func TestSetThemeSelectsDracula(t *testing.T) {
 		}
 	}
 }
+
+// TestSetThemeSelectsGruvbox checks that Gruvbox is a built-in preset that
+// can be picked by name without a custom theme file, using the official
+// Gruvbox dark palette (github.com/morhetz/gruvbox).
+func TestSetThemeSelectsGruvbox(t *testing.T) {
+	home := t.TempDir() // no custom themes
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
+	saved := ActiveTheme
+	t.Cleanup(func() { ActiveTheme = saved })
+
+	if !SetTheme("gruvbox") {
+		t.Fatal(`SetTheme("gruvbox") = false, want a built-in Gruvbox theme`)
+	}
+	if ActiveTheme.Name != "Gruvbox" {
+		t.Fatalf("active theme = %q, want Gruvbox", ActiveTheme.Name)
+	}
+	for name, got := range map[string][2]any{
+		"accent (bright yellow)": {ActiveTheme.Accent, lipgloss.Color("#FABD2F")},
+		"secondary (gray)":       {ActiveTheme.Secondary, lipgloss.Color("#928374")},
+		"danger (red)":           {ActiveTheme.Danger, lipgloss.Color("#FB4934")},
+		"warning (orange)":       {ActiveTheme.Warning, lipgloss.Color("#FE8019")},
+		"link (bright blue)":     {ActiveTheme.Link, lipgloss.Color("#83A598")},
+		"contrast (background)":  {ActiveTheme.Contrast, lipgloss.Color("#282828")},
+	} {
+		if got[0] != got[1] {
+			t.Errorf("%s = %v, want %v", name, got[0], got[1])
+		}
+	}
+}

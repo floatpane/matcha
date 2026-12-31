@@ -722,7 +722,8 @@ func TestSettingsCachesRefreshOnPageEntry(t *testing.T) {
 	home := t.TempDir()
 	testhome.Use(t, home)
 	s := NewSettings(&config.Config{})
-	s.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	// Tall enough to show a custom theme below all the built-in ones.
+	s.Update(tea.WindowSizeMsg{Width: 120, Height: 44})
 	shown := func(text string) bool { return strings.Contains(ansi.Strip(s.View().Content), text) }
 
 	dir := filepath.Join(home, ".config", "matcha", "themes")
