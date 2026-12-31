@@ -17,7 +17,7 @@ iCloud    imap.mail.me.com:993    smtp.mail.me.com:587
 
 For everything else, choose `custom` and enter the servers yourself. Your provider's help pages will have them.
 
-POP3 can only receive mail, so those accounts send through the SMTP server you enter for them. JMAP accounts send through their JMAP server, unless you set an `smtp_server` for them in the [config](/Configuration).
+POP3 and Maildir can only receive mail, so those accounts send through the SMTP server you enter for them. If you only want to read a Maildir, leave the SMTP fields empty. JMAP accounts send through their JMAP server, unless you set an `smtp_server` for them in the [config](/Configuration).
 
 ### Using Gmail or iCloud
 

@@ -739,6 +739,26 @@ func TestLoginSMTPCredentials(t *testing.T) {
 	}
 }
 
+// The Maildir form had no SMTP fields, so its accounts could never send.
+// The fields are drawn, filled in when editing, and submitted.
+func TestLoginMaildirSMTP(t *testing.T) {
+	m := sizedLogin(120, 50)
+	m.SetEditMode("acc", protocolMaildir, "", "Me", "me@example.com", "", "", "", 0, "smtp.example.com", 465, true, "", "", 0, false, "/mail")
+	m.SetSMTPUsername("jdoe")
+	m.updateFlags()
+	l := m.layout()
+	for _, f := range []int{inputSMTPServer, inputSMTPPort, inputSMTPUsername, inputSMTPPassword, inputInsecure} {
+		if !slices.Contains(m.visibleFields(), f) || l.rowOf(f) < 0 {
+			t.Errorf("field %d hidden for Maildir", f)
+		}
+	}
+	m.inputs[inputSMTPPassword].SetValue("secret")
+	msg := m.submitForm()().(Credentials)
+	if msg.SMTPServer != "smtp.example.com" || msg.SMTPPort != 465 || msg.SMTPUsername != "jdoe" || msg.SMTPPassword != "secret" || !msg.Insecure {
+		t.Fatalf("submitted %+v", msg)
+	}
+}
+
 // Enter used to save an account that could never work, without an address or a
 // server. The form now goes to the field that is missing and says so.
 func TestLoginAsksForMissingFields(t *testing.T) {

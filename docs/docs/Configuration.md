@@ -75,7 +75,7 @@ Turn on `catch_all` if you own a domain and every address on it is yours. Replie
 
 `smtp_username` is for providers that want a different login for sending, such as a full address for IMAP but a short username for SMTP. Its password is stored in your system's keyring as `<email>:smtp-password`. If there isn't one, Matcha uses the account's main password.
 
-You can set the SMTP login in Settings → Accounts too, for accounts that use the `custom` provider or POP3. Clearing the username there removes it, but leaving the password empty keeps the one you already have.
+You can set the SMTP login in Settings → Accounts too, for accounts that use the `custom` provider, POP3 or Maildir. Clearing the username there removes it, but leaving the password empty keeps the one you already have.
 
 ## Reading and writing
 

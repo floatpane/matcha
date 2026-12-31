@@ -180,8 +180,9 @@ func (m *Login) visibleFields() []int {
 		fields = append(fields, inputName, inputEmail, inputFetchEmail, inputSendAsEmail, inputCatchAll, inputPassword,
 			inputPOP3Server, inputPOP3Port, inputSMTPServer, inputSMTPPort, inputSMTPUsername, inputSMTPPassword, inputInsecure)
 	case protocolMaildir:
-		// Maildir: local filesystem only — no auth, no network.
-		fields = append(fields, inputName, inputEmail, inputFetchEmail, inputSendAsEmail, inputCatchAll, inputMaildirPath)
+		// Maildir: mail is read from the local filesystem; SMTP is for sending
+		fields = append(fields, inputName, inputEmail, inputFetchEmail, inputSendAsEmail, inputCatchAll, inputMaildirPath,
+			inputSMTPServer, inputSMTPPort, inputSMTPUsername, inputSMTPPassword, inputInsecure)
 	default:
 		// IMAP (default): existing flow
 		fields = append(fields, inputProvider, inputName, inputEmail, inputFetchEmail, inputSendAsEmail, inputCatchAll)
@@ -537,8 +538,8 @@ func (m *Login) SetEditMode(accountID, protocol, provider, name, email, fetchEma
 	if pop3Port != 0 {
 		m.inputs[inputPOP3Port].SetValue(strconv.Itoa(pop3Port))
 	}
-	// Also set SMTP for POP3
-	if protocol == protocolPOP3 {
+	// Also set SMTP for POP3 and Maildir, which can only receive mail
+	if protocol == protocolPOP3 || protocol == protocolMaildir {
 		m.inputs[inputSMTPServer].SetValue(smtpServer)
 		if smtpPort != 0 {
 			m.inputs[inputSMTPPort].SetValue(strconv.Itoa(smtpPort))
